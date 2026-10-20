@@ -1,0 +1,229 @@
+# Plan: memory_leak_tool (mlt), ứng dụng chính
+
+## Context
+- **Đã có:** tài liệu học `knowledge/` (A–J). Môi trường MSVC 19.44 + CMake 4.4 đã chạy được.
+- **Trạng thái repo:** nhánh `develop` khớp `origin/develop` (đã kiểm tra bằng `git fetch` vào 2026-10-20). Repo mới có `.gitignore`, chưa có code.
+- **Mục tiêu:** một sản phẩm hoàn chỉnh để chia sẻ. Đó là một **thư viện dò memory leak cho C++ trên Windows/MSVC**. Người dùng link nó vào chương trình *của họ*, tool bắt mọi cấp phát (`new`/`malloc`/`HeapAlloc`) trong process đó, rồi báo leak kèm call stack khi chương trình thoát.
+- **Bạn đã chọn:**
+  - Kiến trúc: thư viện + hook `malloc`/`HeapAlloc`.
+  - Mục tiêu: sản phẩm chia sẻ được.
+  - Báo cáo: console (stderr) + `OutputDebugString`, định dạng `file(line):` click được trong IDE.
+- **Phạm vi:** chỉ theo dõi process đã link mlt (giống Visual Leak Detector). Không có chế độ gắn vào process khác.
+
+## Quy tắc áp dụng (theo `CODING_RULES.md` + luật làm việc)
+- **Build:** luôn `-j 8`. Ví dụ: `cmake --build --preset debug -j 8`.
+- **Lệnh configure:** các lệnh ghi vào build dir (`cmake --preset ...` / `cmake -S . -B ...`) do bạn tự chạy. Build trên dir đã có thì không cần chạy lại.
+- **Git:**
+  - Mỗi sprint một nhánh tách từ `develop` (`feat/<tên>`), MR vào `develop`.
+  - Bạn tự `git add`/`commit`/`push`.
+  - Commit message một dòng, không scope. Ví dụ: `feat: add ptr_table with backward-shift deletion`.
+- **Đặt tên:** file, biến, hàm `snake_case`; biến private hậu tố `_`; class `PascalCase`; namespace `mlt`, `mlt::core`, `mlt::runtime`.
+- **Comment:** tiếng Anh, một dòng, chỉ ở chỗ khó hiểu, không icon.
+- **Test 3 tầng:**
+  - Unit: `mlt_core`, gtest, không temp dir.
+  - Component: các chương trình kịch bản chạy in-process qua CTest.
+  - Manual: binary riêng có bảng `SCENARIOS`, dùng cho thao tác IDE.
+  - Tầng 1 và 2 không có skip (cấm `GTEST_SKIP`). Cổng `MLT_BUILD_TESTS` mặc định **OFF**.
+- **Phạm vi:** mỗi sprint chỉ làm đúng việc đã chốt. Đề xuất ngoài lề ghi riêng vào backlog.
+
+## Kiến trúc tổng thể
+```
+ Chương trình của người dùng (EXE + các DLL của họ)
+   │  #include <mlt/mlt.h>   +   target_link_libraries(app PRIVATE mlt::mlt)
+   ▼
+ ┌──────────────────────── mlt.dll (/MD, x64) ─────────────────────────┐
+ │ hooks/      patch IAT của các module đã nạp + module nạp sau          │
+ │             malloc/calloc/realloc/free/_aligned_*, HeapAlloc/ReAlloc/Free│
+ │ capture/    CaptureStackBackTrace → StackDepot (id 32-bit)            │
+ │ registry/   bảng chia shard, khóa SRWLOCK, cấp phát từ heap riêng      │
+ │ lifetime/   khởi tạo sớm; báo cáo sau khi global của người dùng bị hủy │
+ │ report/     DbgHelp resolve → gom nhóm → stderr + OutputDebugString    │
+ │ options/    MLT_OPTIONS + API mlt_set_option                         │
+ └──────────────────────────────────────────────────────────────────────┘
+         ▲ dùng lại toàn bộ logic thuần (không phụ thuộc Windows hook)
+ ┌──────── mlt_core (STATIC, unit-test được) ────────┐
+ │ PtrTable, StackDepot, Aggregator, Formatter,       │
+ │ OptionParser, Stats                                │
+ └────────────────────────────────────────────────────┘
+ Tầng tùy chọn mlt_new (INTERFACE source biên dịch vào EXE của người dùng):
+   thay operator new/delete để có thêm: loại cấp phát (new/new[]/malloc),
+   mismatch, guard byte/overrun, và file:line khi bật MLT_TRACK_NEW_LOCATION.
+```
+
+**Các quyết định chính** (lý do được giải thích trong tài liệu `knowledge/`):
+
+| Quyết định | Lý do | Lý do để *không* làm (đã cân nhắc) |
+|---|---|---|
+| mlt là **DLL `/MD`** | Chỉ có một trạng thái chung cho mọi module, có heap riêng (`HeapCreate`), hook một lần cho cả process (G.7) | Người dùng phải mang `mlt.dll` theo. Không dùng được trực tiếp cho chương trình build `/MT` |
+| Hook **malloc + HeapAlloc qua IAT** | Với `/MD`, `operator new` gọi `malloc` qua IAT, nên bắt được cả `new`, code C và DLL bên thứ ba (đã kiểm chứng bằng `iat_hook.cpp`) | Không thấy module `/MT` và lời gọi nội bộ trong ucrtbase. Inline hook bắt được nhiều hơn nhưng rủi ro và phức tạp hơn nhiều |
+| Hook `LoadLibrary*` + `GetProcAddress` | Patch được DLL nạp sau; trả hàm hook khi code lấy địa chỉ động | Thêm bề mặt lỗi khi có loader lock. Phải test kỹ |
+| Bỏ qua module hệ thống và `mlt.dll` | Giảm nhiễu, tránh đệ quy | Bỏ sót leak do API hệ thống cấp cho người dùng. Có tùy chọn `hook_system_modules` để bật lại |
+| Chụp stack lúc cấp phát, resolve lúc báo cáo | Hot path không cấp phát, không lock (F.7) | Nếu DLL đã bị unload trước lúc báo cáo thì mất symbol. Cách xử lý: lưu module base + offset |
+| Báo cáo kích hoạt từ EXE (`init_seg(lib)` được ép link) | Resolve symbol **ngoài** loader lock (E.5, G.6) | Thoát bằng `ExitProcess`/`_exit` thì không chạy. Fallback rút gọn ở `DLL_PROCESS_DETACH` |
+
+## Cấu trúc repo
+```
+memory_leak_tool/
+├── CMakeLists.txt, CMakePresets.json, README.md, LICENSE (MIT), CHANGELOG.md
+├── include/mlt/mlt.h            public C API + force-link pragma
+├── src/core/                    ptr_table.*, stack_depot.*, aggregator.*, formatter.*, option_parser.*, stats.*
+├── src/runtime/                 dll_main.cpp, hooks_iat.cpp, hooks_loader.cpp, registry.cpp,
+│                                capture.cpp, symbols.cpp, report.cpp, lifetime.cpp, api.cpp
+├── src/new/mlt_new.cpp          operator new replacement (INTERFACE source)
+├── tests/unit/                  tầng 1: gtest cho mlt_core
+├── tests/component/             tầng 2: chương trình kịch bản + CTest PASS_REGULAR_EXPRESSION
+├── tests/manual/                tầng 3: binary có menu + bảng SCENARIOS
+├── bench/                       bench_alloc
+├── examples/basic, examples/vscode
+└── .github/workflows/ci.yml
+```
+
+## API công khai (`include/mlt/mlt.h`, C ABI)
+```c
+MLT_API void mlt_report(void);
+MLT_API unsigned long long mlt_checkpoint(void);
+MLT_API void mlt_report_since(unsigned long long seq);
+MLT_API void mlt_set_option(const char* key, const char* value);
+MLT_API void mlt_ignore(const void* ptr);
+// Per-thread toggle; nested calls are not counted.
+MLT_API void mlt_enable(int is_enabled);
+```
+
+## Tùy chọn (`MLT_OPTIONS=k=v:k=v`, ghi đè bằng API)
+`enabled`, `stack_depth` (16), `max_groups` (50), `min_bytes`, `report=text|msbuild`, `debugger_output` (1), `color` (auto, có hỗ trợ `NO_COLOR`), `exitcode` (0), `break_on_alloc`, `hook_system_modules` (0), `quiet`.
+
+## Định dạng báo cáo
+```
+[mlt] active: stack_depth=16, hooked 7 modules (1 skipped: plugin.dll is /MT)
+==== mlt: 3 leak groups, 1,004 blocks, 35,120 bytes ====
+D:\Prj\demo\parser.cpp(42): warning MLT001: 32,000 bytes in 1,000 blocks (32 B each)
+    parser.cpp(42) parse_line <- parser.cpp(88) parse_file <- main.cpp(15) main
+    data: 70 61 72 73 65 64 00 cd ...  parsed..
+D:\Prj\demo\x.cpp(9): error MLT002: double free of 0x... (freed earlier at y.cpp(3))
+Summary: 35,120 bytes leaked; peak 2.4 MB; 182,003 allocations
+```
+
+---
+
+## Kế hoạch theo sprint
+Mỗi sprint dài **1 tuần** (giả định một người làm bán thời gian), làm trên nhánh `feat/...` riêng và MR vào `develop`.
+
+**Definition of Done (DoD) chung:**
+- build sạch với `/W4` (`-j 8`);
+- `ctest` xanh, không có test skip;
+- có ghi chú trong `CHANGELOG.md`;
+- bạn tự commit và tạo MR.
+
+Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem trước khi bắt đầu sprint.
+
+### Sprint 0: Khởi tạo dự án (2–3 ngày). Nhánh `feat/project-setup`
+- **Mục tiêu:** có khung CMake và CI chạy được trước khi viết logic.
+- **Việc cần làm:**
+  - `README.md`, `LICENSE` (MIT), `CHANGELOG.md`. Nếu cần sửa `.gitignore` (thêm `build*/`) thì bạn tự sửa.
+  - CMake gốc + `CMakePresets.json` (msvc, debug/release); target rỗng `mlt_core` (STATIC) và `mlt` (SHARED), alias `mlt::mlt`; option `MLT_BUILD_TESTS` mặc định OFF.
+  - GoogleTest qua FetchContent (`gtest_force_shared_crt`), cùng 1 unit test.
+  - `.github/workflows/ci.yml`: windows-latest, Debug và Release, bật `MLT_BUILD_TESTS=ON`.
+- **DoD:** `cmake --build --preset debug -j 8 && ctest --preset debug` xanh trên máy và trên CI.
+- **Commit gợi ý:** `chore: add cmake skeleton and ci workflow`.
+- **Đọc lại:** I.1, I.2, I.5.
+
+### Sprint 1: Lõi `mlt_core`. Nhánh `feat/core-data-structures`
+- **Mục tiêu:** toàn bộ logic không phụ thuộc hook, test được độc lập.
+- **Việc cần làm** (namespace `mlt::core`):
+  - `PtrTable`: open addressing, backward-shift deletion, nhận allocator callback để sau này nối với heap riêng.
+  - `StackDepot`: intern stack theo hash, trả id 32-bit.
+  - `Stats`: atomic, có peak và histogram.
+  - `Aggregator`: gom nhóm theo stack id, sắp xếp theo byte.
+  - `Formatter`: số có dấu phẩy, B/KB/MB, hex dump; ghi vào buffer cố định, không cấp phát.
+  - `OptionParser`: chuỗi `k=v:k=v`, báo lỗi khi gặp key lạ.
+- **Test tầng 1:** mỗi lớp có test, kể cả biên: bảng grow, xóa lần 2, stack trùng hash, option sai.
+- **Đọc lại:** C.1–C.4, J.1, J.4.
+
+### Sprint 2: Hook `malloc` họ CRT. Nhánh `feat/crt-malloc-hooks`
+- **Mục tiêu:** `mlt.dll` bắt được leak qua `malloc`/`new` và in báo cáo thô.
+- **Việc cần làm:**
+  - `dll_main.cpp`: khởi tạo tối thiểu (POD, `HeapCreate`), không làm việc nặng dưới loader lock.
+  - `hooks_iat.cpp`: patch IAT cho `malloc`, `calloc`, `realloc`, `free`, `_aligned_malloc`, `_aligned_free`, `_msize`; bỏ qua module hệ thống và `mlt.dll`.
+  - `registry.cpp`: PtrTable chia shard + SRWLOCK, cờ chống tái nhập `thread_local`.
+  - `capture.cpp`: `CaptureStackBackTrace` + StackDepot.
+  - Báo cáo thô `module+0xOFFSET`, kích hoạt bởi `mlt_report()`.
+  - `mlt.h` + `#pragma comment(linker, "/include:...")`.
+- **Test tầng 2:** no_leak, single_leak, loop_leak, realloc_leak, calloc_leak.
+- **DoD thêm:** không có false positive ở no_leak; số khối và số byte khớp với `_CrtDumpMemoryLeaks`.
+- **Đọc lại:** B.7, D.2–D.4, F.2, G.2, G.4, G.8, G.9.
+
+### Sprint 3: Symbol và báo cáo hoàn chỉnh. Nhánh `feat/symbolized-report`
+- **Mục tiêu:** báo cáo dễ đọc, click được, tự in khi thoát.
+- **Việc cần làm:**
+  - `symbols.cpp`: DbgHelp (lock riêng, `addr - 1`, cache, `SymRefreshModuleList`).
+  - Lược bỏ frame của mlt và CRT; frame người dùng đầu tiên trở thành dòng `file(line)`.
+  - `report.cpp`: tóm tắt → nhóm → `max_groups`; ghi ra stderr và `OutputDebugStringA`; màu khi là terminal, hỗ trợ `NO_COLOR`; định dạng msbuild `MLT001`.
+  - `lifetime.cpp`: `init_seg(lib)` được ép link; fallback ở `DLL_PROCESS_DETACH`.
+- **Test tầng 2:** single_leak báo đúng `single_leak.cpp(5)`, dùng regex `[(]` (vì `\\(` hỏng trong CTest).
+- **Test tầng 3:** click được dòng báo cáo trong VS Code (`examples/vscode` có problem matcher).
+- **Đọc lại:** E.1–E.5, F.3–F.5, F.7, J.1–J.2.
+
+### Sprint 4: Đa luồng và hiệu năng. Nhánh `feat/multithread-perf`
+- **Việc cần làm:**
+  - Kịch bản 8 thread × 1 triệu lần cấp/giải phóng, 1 thread leak.
+  - `bench/bench_alloc` (16 B / 256 B / 4 KB, 1–16 thread).
+  - Tối ưu số shard, `alignas(64)`, độ sâu stack, reserve bằng `VirtualAlloc` để tránh grow trong hot path.
+- **DoD thêm:** `ctest -R threads --repeat until-fail:50` xanh. Overhead ≤ 3 lần với stack_depth=16. Bảng số đo đặt trong `docs/perf.md`.
+- **Đọc lại:** D.5, D.6, I.4.
+
+### Sprint 5: HeapAlloc + module nạp động. Nhánh `feat/heap-and-loader-hooks`
+- **Việc cần làm:**
+  - Hook `HeapAlloc`, `HeapReAlloc`, `HeapFree`; bỏ qua heap riêng của mlt.
+  - `hooks_loader.cpp`: `LoadLibrary{A,W,ExA,ExW}` và `GetProcAddress`.
+  - Phát hiện module `/MT` và in cảnh báo.
+  - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
+- **Test tầng 2:** heap_alloc_leak, dll_dynamic_leak, dll_mt_warning, getprocaddress_malloc.
+- **Đọc lại:** G.4, G.6, G.7, G.8.
+
+### Sprint 6: Tầng `mlt_new` và phát hiện lỗi. Nhánh `feat/new-layer-error-detection`
+- **Việc cần làm:**
+  - `src/new/mlt_new.cpp`: thay `operator new/delete` đủ mọi biến thể (thường, `[]`, nothrow, aligned, sized).
+  - Phát hiện: mismatch, double free, invalid free, overrun/underrun (guard `0xFD`), tô `0xCD`/`0xDD`.
+  - `quarantine_kb` để bắt UAF; `MLT_TRACK_NEW_LOCATION`; `abort_on_error`.
+- **Test tầng 2:** mismatch, double_free, overrun, underrun, uaf, aligned_new, nothrow_huge, exception_leak, virtual_dtor_leak, shared_ptr_cycle, global_ctor_leak.
+- **DoD thêm:** tool không crash ở mọi kịch bản lỗi; có bảng mã lỗi MLT001–MLT00x trong README.
+- **Đọc lại:** A.4–A.8, B.1–B.6, B.10.
+
+### Sprint 7: Hoàn thiện và phát hành v1.0. Nhánh `feat/release-v1`
+- **Việc cần làm:**
+  - Đủ tùy chọn và API: `exitcode`, `min_bytes`, `break_on_alloc`, `hook_system_modules`, `quiet`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable`.
+  - Lọc false positive theo module hệ thống.
+  - `install()` + `mltConfig.cmake` → `find_package(mlt)`; hỗ trợ `FetchContent`.
+  - README đầy đủ, `examples/basic`, `examples/vscode`.
+  - CI: job ASan cho `mlt_core`, upload artifact zip (dll + lib + pdb + include).
+- **DoD thêm:** một project tạo mới theo README, dùng `find_package(mlt)`, báo đúng leak. Bạn tag `v1.0.0` sau khi MR được merge.
+- **Đọc lại:** E.6, H.2, I.1, I.5, J.4.
+
+### Tổng quan
+| Sprint | Nhánh | Kết quả chính | Test tích lũy |
+|---|---|---|---|
+| 0 | `feat/project-setup` | CMake + CI | 1 |
+| 1 | `feat/core-data-structures` | mlt_core | ~30 unit |
+| 2 | `feat/crt-malloc-hooks` | Bắt leak malloc/new | 5 component |
+| 3 | `feat/symbolized-report` | Call stack, click được, tự báo cáo | 6 |
+| 4 | `feat/multithread-perf` | Đa luồng, số đo hiệu năng | 7 |
+| 5 | `feat/heap-and-loader-hooks` | HeapAlloc, DLL nạp động | 11 |
+| 6 | `feat/new-layer-error-detection` | Mismatch, double free, overrun, UAF | 22 |
+| 7 | `feat/release-v1` | v1.0.0 | 22 + ví dụ |
+
+**Backlog sau v1.0** (đề xuất, chưa chốt): báo cáo JSON/HTML, quét reachability (C.6), snapshot/diff cho chương trình chạy lâu, hỗ trợ ARM64.
+
+## Rủi ro chính
+| Rủi ro | Cách xử lý |
+|---|---|
+| Đệ quy hoặc deadlock trong hook | Cờ `thread_local`; không gọi DbgHelp, printf hay cấp phát khi giữ lock; test 8 thread lặp 50 lần |
+| Khối cấp trước khi hook, free sau | Chỉ đếm `untracked_free`, không báo lỗi |
+| False positive CRT/STL | Bỏ qua theo module hệ thống, checkpoint, `mlt_ignore` |
+| Overhead | Độ sâu stack cấu hình được, dùng shard, có bench |
+| Smart App Control chặn exe tự build | Ghi chú trong README; CI không bị ảnh hưởng |
+
+## Kiểm chứng
+- Mỗi sprint: `cmake --build --preset debug -j 8 && ctest --preset debug` xanh, không có skip.
+- So sánh chéo với `_CrtDumpMemoryLeaks` trên cùng chương trình leak.
+- `bench/` có và không có mlt (Release), số đo ghi vào `docs/perf.md`.
+- Tầng 3: click vào dòng `file(line)` trong VS Code để nhảy tới đúng chỗ.
