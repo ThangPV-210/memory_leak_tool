@@ -1,0 +1,372 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\setmainfont{Segoe UI}
+\setmonofont{Consolas}[Scale=0.92]
+\usepackage[a4paper,margin=2cm,headheight=14pt]{geometry}
+\usepackage[table]{xcolor}
+\usepackage{booktabs,tabularx,xltabular,array}
+\usepackage{enumitem}
+\usepackage[most]{tcolorbox}
+\usepackage{fvextra}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+\usepackage{bookmark}
+
+\definecolor{accent}{HTML}{1D4ED8}
+\definecolor{muted}{HTML}{57534E}
+\definecolor{codebg}{HTML}{F5F5F4}
+\definecolor{okbg}{HTML}{F0FDF4}
+\definecolor{okline}{HTML}{16A34A}
+\definecolor{rule}{HTML}{D6D3D1}
+
+\renewcommand{\contentsname}{Mục lục}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\setlist{itemsep=2pt,topsep=4pt,leftmargin=*}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\titleformat{\section}{\Large\bfseries\color{accent}}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{16pt}{6pt}
+\titlespacing*{\subsection}{0pt}{12pt}{4pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{muted}memory\_leak\_tool (mlt)}
+\fancyhead[R]{\small\color{muted}Plan tổng}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\DefineVerbatimEnvironment{diagram}{Verbatim}{fontsize=\small,frame=single,rulecolor=\color{rule},framesep=6pt,breaklines}
+
+\newtcolorbox{sprintbox}[1]{enhanced,breakable,colback=white,colframe=accent!70,
+  coltitle=white,fonttitle=\bfseries,title={#1},arc=2pt,boxrule=0.6pt,left=8pt,right=8pt}
+\newtcolorbox{dodbox}{enhanced,breakable,colback=okbg,colframe=okline,arc=2pt,boxrule=0.5pt,
+  left=6pt,right=6pt,top=3pt,bottom=3pt}
+
+\hypersetup{pdftitle={memory_leak_tool - Plan tổng},pdfauthor={memory_leak_tool}}
+
+\begin{document}
+
+%-------------------------------------------------------------- cover
+\begin{titlepage}
+\vspace*{5cm}
+{\color{accent}\rule{\linewidth}{1.2pt}}\par\vspace{12pt}
+{\fontsize{30}{36}\selectfont\bfseries memory\_leak\_tool (mlt)}\par\vspace{8pt}
+{\Large Plan tổng cho ứng dụng chính}\par\vspace{12pt}
+{\color{accent}\rule{\linewidth}{1.2pt}}\par\vspace{24pt}
+{\large Thư viện dò memory leak cho C++ trên Windows/MSVC}\par\vspace{4pt}
+{\color{muted}8 sprint · khoảng 8 tuần · phát hành v1.0.0}
+\vfill
+{\color{muted}Ngày lập: 20/10/2026 \hfill Nguồn: \code{plans/memory_leak_tool_plan.md}}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+%-------------------------------------------------------------- context
+\section{Bối cảnh}
+\begin{itemize}
+\item \textbf{Đã có:} tài liệu học \code{knowledge/} (A–J). Môi trường MSVC 19.44 + CMake 4.4 đã chạy được.
+\item \textbf{Trạng thái repo:} nhánh \code{develop} khớp \code{origin/develop} (đã kiểm tra bằng \code{git fetch} vào 20/10/2026). Repo mới có \code{.gitignore}, chưa có code.
+\item \textbf{Mục tiêu:} một sản phẩm hoàn chỉnh để chia sẻ. Đó là một \textbf{thư viện dò memory leak cho C++ trên Windows/MSVC}. Người dùng link nó vào chương trình \emph{của họ}, tool bắt mọi cấp phát (\code{new}/\code{malloc}/\code{HeapAlloc}) trong process đó, rồi báo leak kèm call stack khi chương trình thoát.
+\item \textbf{Bạn đã chọn:}
+  \begin{itemize}
+  \item Kiến trúc: thư viện + hook \code{malloc}/\code{HeapAlloc}.
+  \item Mục tiêu: sản phẩm chia sẻ được.
+  \item Báo cáo: console (stderr) + \code{OutputDebugString}, định dạng \code{file(line):} click được trong IDE.
+  \end{itemize}
+\item \textbf{Phạm vi:} chỉ theo dõi process đã link mlt (giống Visual Leak Detector). Không có chế độ gắn vào process khác.
+\end{itemize}
+
+%-------------------------------------------------------------- rules
+\section{Quy tắc áp dụng}
+Theo \code{CODING_RULES.md} và luật làm việc của dự án.
+\begin{itemize}
+\item \textbf{Build:} luôn \code{-j 8}. Ví dụ: \code{cmake --build --preset debug -j 8}.
+\item \textbf{Lệnh configure:} các lệnh ghi vào build dir (\code{cmake --preset ...} / \code{cmake -S . -B ...}) do bạn tự chạy. Build trên dir đã có thì không cần chạy lại.
+\item \textbf{Git:}
+  \begin{itemize}
+  \item Mỗi sprint một nhánh tách từ \code{develop} (\code{feat/<tên>}), MR vào \code{develop}.
+  \item Bạn tự \code{git add}/\code{commit}/\code{push}.
+  \item Commit message một dòng, không scope. Ví dụ: \code{feat: add ptr_table with backward-shift deletion}.
+  \end{itemize}
+\item \textbf{Đặt tên:} file, biến, hàm \code{snake_case}; biến private hậu tố \code{_}; class \code{PascalCase}; namespace \code{mlt}, \code{mlt::core}, \code{mlt::runtime}.
+\item \textbf{Comment:} tiếng Anh, một dòng, chỉ ở chỗ khó hiểu, không icon.
+\item \textbf{Test 3 tầng:}
+  \begin{itemize}
+  \item Unit: \code{mlt_core}, gtest, không temp dir.
+  \item Component: các chương trình kịch bản chạy in-process qua CTest.
+  \item Manual: binary riêng có bảng \code{SCENARIOS}, dùng cho thao tác IDE.
+  \item Tầng 1 và 2 không có skip (cấm \code{GTEST_SKIP}). Cổng \code{MLT_BUILD_TESTS} mặc định \textbf{OFF}.
+  \end{itemize}
+\item \textbf{Phạm vi:} mỗi sprint chỉ làm đúng việc đã chốt. Đề xuất ngoài lề ghi riêng vào backlog.
+\end{itemize}
+
+%-------------------------------------------------------------- architecture
+\section{Kiến trúc tổng thể}
+\begin{diagram}
+ Chương trình của người dùng (EXE + các DLL của họ)
+   |  #include <mlt/mlt.h>   +   target_link_libraries(app PRIVATE mlt::mlt)
+   v
+ +------------------------- mlt.dll (/MD, x64) ---------------------------+
+ | hooks/     patch IAT của các module đã nạp + module nạp sau             |
+ |            malloc/calloc/realloc/free/_aligned_*, HeapAlloc/ReAlloc/Free|
+ | capture/   CaptureStackBackTrace -> StackDepot (id 32-bit)              |
+ | registry/  bảng chia shard, khóa SRWLOCK, cấp phát từ heap riêng        |
+ | lifetime/  khởi tạo sớm; báo cáo sau khi global của người dùng bị hủy   |
+ | report/    DbgHelp resolve -> gom nhóm -> stderr + OutputDebugString    |
+ | options/   MLT_OPTIONS + API mlt_set_option                             |
+ +-------------------------------------------------------------------------+
+         ^ dùng lại toàn bộ logic thuần (không phụ thuộc Windows hook)
+ +--------- mlt_core (STATIC, unit-test được) ---------+
+ | PtrTable, StackDepot, Aggregator, Formatter,         |
+ | OptionParser, Stats                                  |
+ +------------------------------------------------------+
+ Tầng tùy chọn mlt_new (INTERFACE source biên dịch vào EXE của người dùng):
+   thay operator new/delete để có thêm: loại cấp phát (new/new[]/malloc),
+   mismatch, guard byte/overrun, và file:line khi bật MLT_TRACK_NEW_LOCATION.
+\end{diagram}
+
+\subsection*{Các quyết định chính}
+Lý do chi tiết được giải thích trong tài liệu \code{knowledge/}.
+\begin{xltabular}{\linewidth}{>{\raggedright\arraybackslash}p{3.6cm}LL}
+\toprule
+\textbf{Quyết định} & \textbf{Lý do} & \textbf{Lý do để không làm (đã cân nhắc)}\\
+\midrule\endhead
+mlt là \textbf{DLL \code{/MD}} & Chỉ có một trạng thái chung cho mọi module, có heap riêng (\code{HeapCreate}), hook một lần cho cả process (G.7) & Người dùng phải mang \code{mlt.dll} theo. Không dùng được trực tiếp cho chương trình build \code{/MT}\\
+Hook \textbf{malloc + HeapAlloc qua IAT} & Với \code{/MD}, \code{operator new} gọi \code{malloc} qua IAT, nên bắt được cả \code{new}, code C và DLL bên thứ ba (đã kiểm chứng bằng \code{iat_hook.cpp}) & Không thấy module \code{/MT} và lời gọi nội bộ trong ucrtbase. Inline hook bắt được nhiều hơn nhưng rủi ro và phức tạp hơn nhiều\\
+Hook \code{LoadLibrary*} + \code{GetProcAddress} & Patch được DLL nạp sau; trả hàm hook khi code lấy địa chỉ động & Thêm bề mặt lỗi khi có loader lock. Phải test kỹ\\
+Bỏ qua module hệ thống và \code{mlt.dll} & Giảm nhiễu, tránh đệ quy & Bỏ sót leak do API hệ thống cấp cho người dùng. Có tùy chọn \code{hook_system_modules} để bật lại\\
+Chụp stack lúc cấp phát, resolve lúc báo cáo & Hot path không cấp phát, không lock (F.7) & Nếu DLL đã bị unload trước lúc báo cáo thì mất symbol. Cách xử lý: lưu module base + offset\\
+Báo cáo kích hoạt từ EXE (\code{init_seg(lib)} được ép link) & Resolve symbol ngoài loader lock (E.5, G.6) & Thoát bằng \code{ExitProcess}/\code{_exit} thì không chạy. Fallback rút gọn ở \code{DLL_PROCESS_DETACH}\\
+\bottomrule
+\end{xltabular}
+
+%-------------------------------------------------------------- repo layout
+\section{Cấu trúc repo}
+\begin{diagram}
+memory_leak_tool/
+|-- CMakeLists.txt, CMakePresets.json, README.md, LICENSE (MIT), CHANGELOG.md
+|-- include/mlt/mlt.h          public C API + force-link pragma
+|-- src/core/                  ptr_table.*, stack_depot.*, aggregator.*, formatter.*,
+|                              option_parser.*, stats.*
+|-- src/runtime/               dll_main.cpp, hooks_iat.cpp, hooks_loader.cpp, registry.cpp,
+|                              capture.cpp, symbols.cpp, report.cpp, lifetime.cpp, api.cpp
+|-- src/new/mlt_new.cpp        operator new replacement (INTERFACE source)
+|-- tests/unit/                tầng 1: gtest cho mlt_core
+|-- tests/component/           tầng 2: chương trình kịch bản + CTest PASS_REGULAR_EXPRESSION
+|-- tests/manual/              tầng 3: binary có menu + bảng SCENARIOS
+|-- bench/                     bench_alloc
+|-- examples/basic, examples/vscode
+`-- .github/workflows/ci.yml
+\end{diagram}
+
+%-------------------------------------------------------------- API
+\section{API công khai}
+File \code{include/mlt/mlt.h}, C ABI:
+\begin{Verbatim}[fontsize=\small,frame=single,rulecolor=\color{rule},framesep=6pt]
+MLT_API void mlt_report(void);
+MLT_API unsigned long long mlt_checkpoint(void);
+MLT_API void mlt_report_since(unsigned long long seq);
+MLT_API void mlt_set_option(const char* key, const char* value);
+MLT_API void mlt_ignore(const void* ptr);
+// Per-thread toggle; nested calls are not counted.
+MLT_API void mlt_enable(int is_enabled);
+\end{Verbatim}
+
+\section{Tùy chọn}
+Truyền qua biến môi trường \code{MLT_OPTIONS=k=v:k=v}, ghi đè được bằng API:
+\code{enabled}, \code{stack_depth} (16), \code{max_groups} (50), \code{min_bytes}, \code{report=text|msbuild}, \code{debugger_output} (1), \code{color} (auto, có hỗ trợ \code{NO_COLOR}), \code{exitcode} (0), \code{break_on_alloc}, \code{hook_system_modules} (0), \code{quiet}.
+
+\section{Định dạng báo cáo}
+\begin{diagram}
+[mlt] active: stack_depth=16, hooked 7 modules (1 skipped: plugin.dll is /MT)
+==== mlt: 3 leak groups, 1,004 blocks, 35,120 bytes ====
+D:\Prj\demo\parser.cpp(42): warning MLT001: 32,000 bytes in 1,000 blocks (32 B each)
+    parser.cpp(42) parse_line <- parser.cpp(88) parse_file <- main.cpp(15) main
+    data: 70 61 72 73 65 64 00 cd ...  parsed..
+D:\Prj\demo\x.cpp(9): error MLT002: double free of 0x... (freed earlier at y.cpp(3))
+Summary: 35,120 bytes leaked; peak 2.4 MB; 182,003 allocations
+\end{diagram}
+
+%-------------------------------------------------------------- sprints
+\section{Kế hoạch theo sprint}
+Mỗi sprint dài \textbf{1 tuần} (giả định một người làm bán thời gian), làm trên nhánh \code{feat/...} riêng và MR vào \code{develop}. Phần ``Đọc lại'' chỉ ra mục tài liệu trong \code{knowledge/} nên xem trước khi bắt đầu sprint. Plan chi tiết của từng sprint được viết riêng (\code{plans/sprint_N_*.md}) khi bắt đầu sprint đó.
+
+\begin{dodbox}
+\textbf{Definition of Done (DoD) chung}
+\begin{itemize}
+\item build sạch với \code{/W4} (\code{-j 8});
+\item \code{ctest} xanh, không có test skip;
+\item có ghi chú trong \code{CHANGELOG.md};
+\item bạn tự commit và tạo MR.
+\end{itemize}
+\end{dodbox}
+
+\subsection{Sprint 0: Khởi tạo dự án (2–3 ngày)}
+\begin{sprintbox}{Nhánh feat/project-setup}
+\textbf{Mục tiêu:} có khung CMake và CI chạy được trước khi viết logic.
+
+\textbf{Việc cần làm:}
+\begin{itemize}
+\item \code{README.md}, \code{LICENSE} (MIT), \code{CHANGELOG.md}. Nếu cần sửa \code{.gitignore} (thêm \code{build*/}) thì bạn tự sửa.
+\item CMake gốc + \code{CMakePresets.json} (msvc, debug/release); target rỗng \code{mlt_core} (STATIC) và \code{mlt} (SHARED), alias \code{mlt::mlt}; option \code{MLT_BUILD_TESTS} mặc định OFF.
+\item GoogleTest qua FetchContent (\code{gtest_force_shared_crt}), cùng 1 unit test.
+\item \code{.github/workflows/ci.yml}: windows-latest, Debug và Release, bật \code{MLT_BUILD_TESTS=ON}.
+\end{itemize}
+\textbf{DoD:} \code{cmake --build --preset debug -j 8 && ctest --preset debug} xanh trên máy và trên CI.\\
+\textbf{Commit gợi ý:} \code{chore: add cmake skeleton and ci workflow}.\\
+\textbf{Đọc lại:} I.1, I.2, I.5.
+\end{sprintbox}
+
+\subsection{Sprint 1: Lõi mlt\_core}
+\begin{sprintbox}{Nhánh feat/core-data-structures}
+\textbf{Mục tiêu:} toàn bộ logic không phụ thuộc hook, test được độc lập.
+
+\textbf{Việc cần làm} (namespace \code{mlt::core}):
+\begin{itemize}
+\item \code{PtrTable}: open addressing, backward-shift deletion, nhận allocator callback để sau này nối với heap riêng.
+\item \code{StackDepot}: intern stack theo hash, trả id 32-bit.
+\item \code{Stats}: atomic, có peak và histogram.
+\item \code{Aggregator}: gom nhóm theo stack id, sắp xếp theo byte.
+\item \code{Formatter}: số có dấu phẩy, B/KB/MB, hex dump; ghi vào buffer cố định, không cấp phát.
+\item \code{OptionParser}: chuỗi \code{k=v:k=v}, báo lỗi khi gặp key lạ.
+\end{itemize}
+\textbf{Test tầng 1:} mỗi lớp có test, kể cả biên: bảng grow, xóa lần 2, stack trùng hash, option sai.\\
+\textbf{Đọc lại:} C.1–C.4, J.1, J.4.
+\end{sprintbox}
+
+\subsection{Sprint 2: Hook malloc họ CRT}
+\begin{sprintbox}{Nhánh feat/crt-malloc-hooks}
+\textbf{Mục tiêu:} \code{mlt.dll} bắt được leak qua \code{malloc}/\code{new} và in báo cáo thô.
+
+\textbf{Việc cần làm:}
+\begin{itemize}
+\item \code{dll_main.cpp}: khởi tạo tối thiểu (POD, \code{HeapCreate}), không làm việc nặng dưới loader lock.
+\item \code{hooks_iat.cpp}: patch IAT cho \code{malloc}, \code{calloc}, \code{realloc}, \code{free}, \code{_aligned_malloc}, \code{_aligned_free}, \code{_msize}; bỏ qua module hệ thống và \code{mlt.dll}.
+\item \code{registry.cpp}: PtrTable chia shard + SRWLOCK, cờ chống tái nhập \code{thread_local}.
+\item \code{capture.cpp}: \code{CaptureStackBackTrace} + StackDepot.
+\item Báo cáo thô \code{module+0xOFFSET}, kích hoạt bởi \code{mlt_report()}.
+\item \code{mlt.h} + \texttt{\#pragma comment(linker, "/include:...")}.
+\end{itemize}
+\textbf{Test tầng 2:} no\_leak, single\_leak, loop\_leak, realloc\_leak, calloc\_leak.\\
+\textbf{DoD thêm:} không có false positive ở no\_leak; số khối và số byte khớp với \code{_CrtDumpMemoryLeaks}.\\
+\textbf{Đọc lại:} B.7, D.2–D.4, F.2, G.2, G.4, G.8, G.9.
+\end{sprintbox}
+
+\subsection{Sprint 3: Symbol và báo cáo hoàn chỉnh}
+\begin{sprintbox}{Nhánh feat/symbolized-report}
+\textbf{Mục tiêu:} báo cáo dễ đọc, click được, tự in khi thoát.
+
+\textbf{Việc cần làm:}
+\begin{itemize}
+\item \code{symbols.cpp}: DbgHelp (lock riêng, \code{addr - 1}, cache, \code{SymRefreshModuleList}).
+\item Lược bỏ frame của mlt và CRT; frame người dùng đầu tiên trở thành dòng \code{file(line)}.
+\item \code{report.cpp}: tóm tắt → nhóm → \code{max_groups}; ghi ra stderr và \code{OutputDebugStringA}; màu khi là terminal, hỗ trợ \code{NO_COLOR}; định dạng msbuild \code{MLT001}.
+\item \code{lifetime.cpp}: \code{init_seg(lib)} được ép link; fallback ở \code{DLL_PROCESS_DETACH}.
+\end{itemize}
+\textbf{Test tầng 2:} single\_leak báo đúng \code{single_leak.cpp(5)}, dùng regex \code{[(]} (vì \code{\\(} hỏng trong CTest).\\
+\textbf{Test tầng 3:} click được dòng báo cáo trong VS Code (\code{examples/vscode} có problem matcher).\\
+\textbf{Đọc lại:} E.1–E.5, F.3–F.5, F.7, J.1–J.2.
+\end{sprintbox}
+
+\subsection{Sprint 4: Đa luồng và hiệu năng}
+\begin{sprintbox}{Nhánh feat/multithread-perf}
+\textbf{Việc cần làm:}
+\begin{itemize}
+\item Kịch bản 8 thread × 1 triệu lần cấp/giải phóng, 1 thread leak.
+\item \code{bench/bench_alloc} (16 B / 256 B / 4 KB, 1–16 thread).
+\item Tối ưu số shard, \code{alignas(64)}, độ sâu stack, reserve bằng \code{VirtualAlloc} để tránh grow trong hot path.
+\end{itemize}
+\textbf{DoD thêm:} \code{ctest -R threads --repeat until-fail:50} xanh. Overhead ≤ 3 lần với stack\_depth=16. Bảng số đo đặt trong \code{docs/perf.md}.\\
+\textbf{Đọc lại:} D.5, D.6, I.4.
+\end{sprintbox}
+
+\subsection{Sprint 5: HeapAlloc + module nạp động}
+\begin{sprintbox}{Nhánh feat/heap-and-loader-hooks}
+\textbf{Việc cần làm:}
+\begin{itemize}
+\item Hook \code{HeapAlloc}, \code{HeapReAlloc}, \code{HeapFree}; bỏ qua heap riêng của mlt.
+\item \code{hooks_loader.cpp}: \code{LoadLibrary{A,W,ExA,ExW}} và \code{GetProcAddress}.
+\item Phát hiện module \code{/MT} và in cảnh báo.
+\item Free địa chỉ không có trong bảng: chỉ đếm \code{untracked_free}.
+\end{itemize}
+\textbf{Test tầng 2:} heap\_alloc\_leak, dll\_dynamic\_leak, dll\_mt\_warning, getprocaddress\_malloc.\\
+\textbf{Đọc lại:} G.4, G.6, G.7, G.8.
+\end{sprintbox}
+
+\subsection{Sprint 6: Tầng mlt\_new và phát hiện lỗi}
+\begin{sprintbox}{Nhánh feat/new-layer-error-detection}
+\textbf{Việc cần làm:}
+\begin{itemize}
+\item \code{src/new/mlt_new.cpp}: thay \code{operator new/delete} đủ mọi biến thể (thường, \code{[]}, nothrow, aligned, sized).
+\item Phát hiện: mismatch, double free, invalid free, overrun/underrun (guard \code{0xFD}), tô \code{0xCD}/\code{0xDD}.
+\item \code{quarantine_kb} để bắt UAF; \code{MLT_TRACK_NEW_LOCATION}; \code{abort_on_error}.
+\end{itemize}
+\textbf{Test tầng 2:} mismatch, double\_free, overrun, underrun, uaf, aligned\_new, nothrow\_huge, exception\_leak, virtual\_dtor\_leak, shared\_ptr\_cycle, global\_ctor\_leak.\\
+\textbf{DoD thêm:} tool không crash ở mọi kịch bản lỗi; có bảng mã lỗi MLT001–MLT00x trong README.\\
+\textbf{Đọc lại:} A.4–A.8, B.1–B.6, B.10.
+\end{sprintbox}
+
+\subsection{Sprint 7: Hoàn thiện và phát hành v1.0}
+\begin{sprintbox}{Nhánh feat/release-v1}
+\textbf{Việc cần làm:}
+\begin{itemize}
+\item Đủ tùy chọn và API: \code{exitcode}, \code{min_bytes}, \code{break_on_alloc}, \code{hook_system_modules}, \code{quiet}, \code{mlt_checkpoint}, \code{mlt_report_since}, \code{mlt_ignore}, \code{mlt_enable}.
+\item Lọc false positive theo module hệ thống.
+\item \code{install()} + \code{mltConfig.cmake} → \code{find_package(mlt)}; hỗ trợ \code{FetchContent}.
+\item README đầy đủ, \code{examples/basic}, \code{examples/vscode}.
+\item CI: job ASan cho \code{mlt_core}, upload artifact zip (dll + lib + pdb + include).
+\end{itemize}
+\textbf{DoD thêm:} một project tạo mới theo README, dùng \code{find_package(mlt)}, báo đúng leak. Bạn tag \code{v1.0.0} sau khi MR được merge.\\
+\textbf{Đọc lại:} E.6, H.2, I.1, I.5, J.4.
+\end{sprintbox}
+
+\subsection*{Tổng quan}
+\begin{xltabular}{\linewidth}{c>{\raggedright\arraybackslash}p{6.0cm}L>{\raggedright\arraybackslash}p{2.4cm}}
+\toprule
+\textbf{Sprint} & \textbf{Nhánh} & \textbf{Kết quả chính} & \textbf{Test tích lũy}\\
+\midrule\endhead
+0 & \code{feat/project-setup} & CMake + CI & 1\\
+1 & \code{feat/core-data-structures} & mlt\_core & $\sim$30 unit\\
+2 & \code{feat/crt-malloc-hooks} & Bắt leak malloc/new & 5 component\\
+3 & \code{feat/symbolized-report} & Call stack, click được, tự báo cáo & 6\\
+4 & \code{feat/multithread-perf} & Đa luồng, số đo hiệu năng & 7\\
+5 & \code{feat/heap-and-loader-hooks} & HeapAlloc, DLL nạp động & 11\\
+6 & \code{feat/new-layer-error-detection} & Mismatch, double free, overrun, UAF & 22\\
+7 & \code{feat/release-v1} & v1.0.0 & 22 + ví dụ\\
+\bottomrule
+\end{xltabular}
+
+\textbf{Backlog sau v1.0} (đề xuất, chưa chốt): báo cáo JSON/HTML, quét reachability (C.6), snapshot/diff cho chương trình chạy lâu, hỗ trợ ARM64.
+
+%-------------------------------------------------------------- risks
+\section{Rủi ro chính}
+\begin{xltabular}{\linewidth}{>{\raggedright\arraybackslash}p{5.2cm}L}
+\toprule
+\textbf{Rủi ro} & \textbf{Cách xử lý}\\
+\midrule\endhead
+Đệ quy hoặc deadlock trong hook & Cờ \code{thread_local}; không gọi DbgHelp, printf hay cấp phát khi giữ lock; test 8 thread lặp 50 lần\\
+Khối cấp trước khi hook, free sau & Chỉ đếm \code{untracked_free}, không báo lỗi\\
+False positive CRT/STL & Bỏ qua theo module hệ thống, checkpoint, \code{mlt_ignore}\\
+Overhead & Độ sâu stack cấu hình được, dùng shard, có bench\\
+Smart App Control chặn exe tự build & Ghi chú trong README; CI không bị ảnh hưởng\\
+\bottomrule
+\end{xltabular}
+
+%-------------------------------------------------------------- verification
+\section{Kiểm chứng}
+\begin{itemize}
+\item Mỗi sprint: \code{cmake --build --preset debug -j 8 && ctest --preset debug} xanh, không có skip.
+\item So sánh chéo với \code{_CrtDumpMemoryLeaks} trên cùng chương trình leak.
+\item \code{bench/} có và không có mlt (Release), số đo ghi vào \code{docs/perf.md}.
+\item Tầng 3: click vào dòng \code{file(line)} trong VS Code để nhảy tới đúng chỗ.
+\end{itemize}
+
+\end{document}
