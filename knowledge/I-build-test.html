@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>I. Build, đóng gói, kiểm thử</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--warn:#fffbeb;--danger:#fef2f2;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--warn:#2a2205;--danger:#2a0f0f;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2rem;line-height:1.25;margin-bottom:.3rem}
+h2{margin-top:3.2rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+h3{margin-top:2rem}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.5;font-size:.92em}
+pre code{background:none;padding:0;font-size:1em}
+.box{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+.box.warn{border-color:var(--yellow);background:var(--warn)}
+.box.danger{border-color:var(--red);background:var(--danger)}
+.box.tool{border-color:var(--green);background:var(--ok)}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.lv{font-size:.72em;font-weight:600;padding:.15em .6em;border-radius:99px;border:1px solid currentColor;margin-left:.5em;vertical-align:middle;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 20px;margin:1.5rem 0}
+nav.toc ol{margin:.4rem 0;padding-left:1.4rem}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+details{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:.6rem 0}
+summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-bottom:1rem;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">← Mục lục</a>
+<h1>I. Build, đóng gói, kiểm thử</h1>
+<p class="sub">Biến code thành một thư viện mà người khác dùng được qua CMake, có bộ test tự động chứng minh tool bắt đúng lỗi, có số đo overhead, và có CI build trên Windows. (Phần CMake cơ bản đã được bỏ qua vì bạn đã biết.)</p>
+
+<nav class="toc"><strong>Nội dung</strong>
+<ol>
+<li><a href="#i1">CMake trung cấp: static/shared, include dirs, cấu hình, install</a></li>
+<li><a href="#i2">Unit test với GoogleTest / Catch2 và CTest</a></li>
+<li><a href="#i3">Chương trình test cố tình gây lỗi bộ nhớ</a></li>
+<li><a href="#i4">Đo overhead hiệu năng</a></li>
+<li><a href="#i5">CI: GitHub Actions trên Windows</a></li>
+<li><a href="#ex">Bài tập tự kiểm tra</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="i1">1. CMake trung cấp <span class="lv y">Trung cấp</span></h2>
+
+<h3>1.1 Bố cục project đề xuất</h3>
+<pre><code>memory_leak_tool/
+├── CMakeLists.txt              ← project gốc
+├── CMakePresets.json
+├── include/mlt/
+│   ├── mlt.h                   ← API công khai: mlt_report(), mlt_checkpoint(), ...
+│   └── mlt_export.h            ← sinh tự động (MLT_API)
+├── src/
+│   ├── tracker.cpp             ← operator new/delete, bảng theo dõi
+│   ├── stack.cpp               ← CaptureStackBackTrace, DbgHelp
+│   └── report.cpp
+├── tests/
+│   ├── CMakeLists.txt
+│   ├── unit/                   ← GoogleTest: PtrTable, StackDepot...
+│   └── scenarios/              ← chương trình cố tình leak (mục 3)
+└── bench/</code></pre>
+
+<h3>1.2 Thư viện STATIC và SHARED</h3>
+<pre><code>cmake_minimum_required(VERSION 3.21)
+project(mlt VERSION 0.1.0 LANGUAGES CXX)
+
+option(MLT_SHARED "Build mlt as a DLL" OFF)
+option(MLT_BUILD_TESTS "Build tests" ON)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if(MLT_SHARED)
+  add_library(mlt SHARED src/tracker.cpp src/stack.cpp src/report.cpp)
+else()
+  add_library(mlt STATIC src/tracker.cpp src/stack.cpp src/report.cpp)
+  target_compile_definitions(mlt PUBLIC MLT_STATIC)   # header biết không cần dllimport
+endif()
+add_library(mlt::mlt ALIAS mlt)                       # tên có namespace, giống khi dùng find_package
+
+include(GenerateExportHeader)
+generate_export_header(mlt
+  BASE_NAME MLT
+  EXPORT_FILE_NAME ${CMAKE_CURRENT_BINARY_DIR}/include/mlt/mlt_export.h)   # sinh macro MLT_EXPORT</code></pre>
+<table>
+<tr><th></th><th>STATIC (.lib)</th><th>SHARED (.dll + .lib import)</th></tr>
+<tr><td>Ưu</td><td>Không phải mang DLL theo; tool nằm ngay trong exe nên <code>operator new</code> chắc chắn được thay thế</td><td>Một bản tool cho nhiều module; hook một lần</td></tr>
+<tr><td>Nhược</td><td>Phải khớp cờ CRT với chương trình (G.2)</td><td>Thay <code>operator new</code> trong DLL <em>không</em> áp dụng cho EXE. EXE vẫn cần một file nhỏ để chuyển tiếp, hoặc tool phải dùng hook (G.9)</td></tr>
+</table>
+<div class="box warn"><p><strong>Bẫy với thư viện STATIC:</strong> linker chỉ lấy một file .obj ra khỏi .lib khi có <em>symbol chưa giải quyết</em> cần đến nó.</p>
+<ul>
+<li>File chứa <code>operator new</code> thì vẫn được lấy: linker tìm trong .lib của bạn <em>trước</em> thư viện mặc định của CRT. Tôi đã kiểm tra trên MSVC 19.44.</li>
+<li>Nhưng một file .obj <strong>không có symbol nào được tham chiếu</strong> sẽ bị bỏ qua hoàn toàn. Ví dụ: file chỉ chứa object <code>#pragma init_seg(lib)</code> để tự in báo cáo (E.5), hoặc file chỉ chứa hook cài đặt trong constructor global. Khi đó báo cáo sẽ "biến mất" mà không có lỗi nào.</li>
+</ul>
+<p>Cách sửa:</p>
+<ul>
+<li>Tham chiếu một symbol của file đó từ header: <code>#pragma comment(linker, "/include:mlt_force_link")</code> trong <code>mlt.h</code>.</li>
+<li>Hoặc dùng <code>add_library(mlt OBJECT ...)</code>: thư viện OBJECT luôn được link toàn bộ.</li>
+</ul></div>
+
+<h3>1.3 Include directories: PUBLIC / PRIVATE / INTERFACE</h3>
+<pre><code>target_include_directories(mlt
+  PUBLIC
+    $&lt;BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include&gt;     # khi build trong cây source
+    $&lt;BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include&gt;     # mlt_export.h được sinh ra
+    $&lt;INSTALL_INTERFACE:include&gt;                               # sau khi install
+  PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)                           # header nội bộ
+
+target_link_libraries(mlt PRIVATE dbghelp)                     # chỉ tool cần, người dùng không cần biết
+target_compile_options(mlt PRIVATE /W4 /permissive- /Zc:__cplusplus)</code></pre>
+<table>
+<tr><th>Từ khóa</th><th>Áp dụng cho chính target</th><th>Lan sang target link với nó</th></tr>
+<tr><td><code>PRIVATE</code></td><td>✅</td><td>❌</td></tr>
+<tr><td><code>PUBLIC</code></td><td>✅</td><td>✅</td></tr>
+<tr><td><code>INTERFACE</code></td><td>❌</td><td>✅ (thường dùng cho thư viện header-only)</td></tr>
+</table>
+
+<h3>1.4 Cấu hình Debug/Release và CRT</h3>
+<ul>
+<li><strong>Multi-config</strong> (generator Visual Studio, Ninja Multi-Config): chọn cấu hình lúc <em>build</em>: <code>cmake --build build --config Release</code>.</li>
+<li><strong>Single-config</strong> (Ninja, NMake): chọn lúc <em>configure</em>: <code>cmake -B build -DCMAKE_BUILD_TYPE=Release</code>.</li>
+</ul>
+<pre><code># Chọn CRT (CMake ≥ 3.15): mặc định là MultiThreaded$&lt;$&lt;CONFIG:Debug&gt;:Debug&gt;DLL, tức /MD(d)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$&lt;$&lt;CONFIG:Debug&gt;:Debug&gt;")   # /MT, /MTd
+
+# Generator expression theo cấu hình
+target_compile_definitions(mlt PRIVATE $&lt;$&lt;CONFIG:Debug&gt;:MLT_DEBUG_CHECKS=1&gt;)
+target_link_options(mlt PRIVATE $&lt;$&lt;CONFIG:Release&gt;:/DEBUG /OPT:REF /OPT:ICF&gt;)  # PDB cho Release (F.4)</code></pre>
+
+<h3>1.5 CMakePresets.json</h3>
+<pre><code>{
+  "version": 3,
+  "configurePresets": [
+    { "name": "msvc", "generator": "Visual Studio 17 2022", "binaryDir": "build",
+      "architecture": "x64" },
+    { "name": "ninja-debug", "generator": "Ninja", "binaryDir": "build-ninja",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
+  ],
+  "buildPresets": [
+    { "name": "debug",   "configurePreset": "msvc", "configuration": "Debug" },
+    { "name": "release", "configurePreset": "msvc", "configuration": "Release" }
+  ],
+  "testPresets": [
+    { "name": "debug", "configurePreset": "msvc", "configuration": "Debug",
+      "output": { "outputOnFailure": true } }
+  ]
+}</code></pre>
+<pre><code>cmake --preset msvc
+cmake --build --preset debug
+ctest --preset debug</code></pre>
+
+<h3>1.6 Install và find_package</h3>
+<pre><code>include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+install(TARGETS mlt EXPORT mltTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY include/ ${CMAKE_CURRENT_BINARY_DIR}/include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES $&lt;TARGET_PDB_FILE:mlt&gt; DESTINATION ${CMAKE_INSTALL_BINDIR} OPTIONAL)   # chỉ có khi SHARED
+
+install(EXPORT mltTargets NAMESPACE mlt:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/mlt)
+write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/mltConfigVersion.cmake
+                                 COMPATIBILITY SameMajorVersion)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/mltConfig.cmake
+     "include(\"\${CMAKE_CURRENT_LIST_DIR}/mltTargets.cmake\")\n")
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/mltConfig.cmake
+              ${CMAKE_CURRENT_BINARY_DIR}/mltConfigVersion.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/mlt)</code></pre>
+<p>Phía người dùng:</p>
+<pre><code>cmake --install build --config Release --prefix C:/libs/mlt
+
+# CMakeLists.txt của người dùng
+find_package(mlt 0.1 REQUIRED)            # chạy với -DCMAKE_PREFIX_PATH=C:/libs/mlt
+target_link_libraries(myapp PRIVATE mlt::mlt)
+
+# hoặc không cần install:
+add_subdirectory(third_party/memory_leak_tool)   # hoặc FetchContent
+target_link_libraries(myapp PRIVATE mlt::mlt)</code></pre>
+
+<!-- ============================================================ -->
+<h2 id="i2">2. Unit test với GoogleTest / Catch2 và CTest <span class="lv y">Trung cấp</span></h2>
+
+<h3>2.1 GoogleTest qua FetchContent</h3>
+<pre><code># tests/CMakeLists.txt
+include(FetchContent)
+FetchContent_Declare(googletest
+  URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.zip)
+set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)   # MSVC: dùng /MD(d) giống project, tránh LNK2038
+FetchContent_MakeAvailable(googletest)
+
+add_executable(mlt_unit_tests unit/ptr_table_test.cpp unit/stack_depot_test.cpp)
+target_link_libraries(mlt_unit_tests PRIVATE mlt_core GTest::gtest_main)
+
+include(GoogleTest)
+gtest_discover_tests(mlt_unit_tests)   # mỗi TEST() thành một test của CTest</code></pre>
+
+<h3>2.2 Viết test</h3>
+<pre><code>// tests/unit/ptr_table_test.cpp
+#include &lt;gtest/gtest.h&gt;
+#include "ptr_table.h"
+
+TEST(PtrTable, InsertFindErase) {
+    PtrTable t;
+    int x;
+    t.insert(&amp;x, {4, "a.cpp", 1});
+    ASSERT_NE(t.find(&amp;x), nullptr);
+    EXPECT_EQ(t.find(&amp;x)-&gt;size, 4u);
+    EXPECT_TRUE(t.erase(&amp;x));
+    EXPECT_EQ(t.find(&amp;x), nullptr);
+    EXPECT_FALSE(t.erase(&amp;x));          // xóa lần 2: phải báo false, không crash
+}
+
+TEST(PtrTable, SurvivesGrowAndBackwardShift) {
+    PtrTable t;
+    std::vector&lt;int&gt; storage(10000);
+    for (auto&amp; v : storage) t.insert(&amp;v, {sizeof(int), nullptr, 0});
+    for (std::size_t i = 0; i &lt; storage.size(); i += 3) t.erase(&amp;storage[i]);
+    for (std::size_t i = 0; i &lt; storage.size(); ++i)
+        EXPECT_EQ(t.find(&amp;storage[i]) != nullptr, i % 3 != 0) &lt;&lt; "i=" &lt;&lt; i;
+}</code></pre>
+<table>
+<tr><th>Macro</th><th>Khi sai</th></tr>
+<tr><td><code>EXPECT_*</code></td><td>Ghi nhận lỗi, chạy tiếp</td></tr>
+<tr><td><code>ASSERT_*</code></td><td>Ghi nhận lỗi, <strong>dừng</strong> test hiện tại (dùng khi bước sau phụ thuộc bước này, ví dụ trước khi dereference)</td></tr>
+<tr><td><code>EXPECT_DEATH(stmt, regex)</code></td><td>Kiểm tra <code>stmt</code> làm chương trình chết và stderr khớp regex. Dùng cho chế độ "abort on double free"</td></tr>
+</table>
+
+<h3>2.3 Catch2 (lựa chọn khác)</h3>
+<pre><code>#include &lt;catch2/catch_test_macros.hpp&gt;
+TEST_CASE("PtrTable insert/erase") {
+    PtrTable t; int x;
+    t.insert(&amp;x, {4, nullptr, 0});
+    REQUIRE(t.find(&amp;x) != nullptr);
+    SECTION("erase") { CHECK(t.erase(&amp;x)); CHECK(t.find(&amp;x) == nullptr); }
+}</code></pre>
+
+<h3>2.4 Tách code để test được</h3>
+<div class="box warn"><p><strong>Bẫy lớn:</strong> nếu executable test link với bản tool có thay <code>operator new</code> toàn cục, thì <em>mọi</em> cấp phát của GoogleTest cũng đi qua tool. GoogleTest có leak nội bộ cố ý, nên báo cáo sẽ đầy rác, và nếu tool có bug thì test runner crash trước khi kịp báo lỗi.</p></div>
+<p><strong>Giải pháp:</strong> tách thành 2 target:</p>
+<ul>
+<li><code>mlt_core</code> (STATIC): cấu trúc dữ liệu, StackDepot, định dạng báo cáo. <strong>Không</strong> thay <code>operator new</code>. Đây là thứ unit test link vào.</li>
+<li><code>mlt</code>: <code>mlt_core</code> + file <code>replace_new.cpp</code> chứa các hàm thay thế. Đây là thứ người dùng link vào và được test qua các kịch bản ở mục 3.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="i3">3. Chương trình test cố tình gây lỗi bộ nhớ <span class="lv y">Trung cấp</span></h2>
+
+<h3>3.1 Danh mục kịch bản nên có</h3>
+<table>
+<tr><th>#</th><th>Kịch bản</th><th>Tool phải báo</th></tr>
+<tr><td>1</td><td>Không có lỗi (<code>new</code> + <code>delete</code> đầy đủ, dùng STL)</td><td><strong>0 leak</strong> (chống false positive)</td></tr>
+<tr><td>2</td><td>Leak 1 khối <code>new int</code></td><td>1 leak, đúng file:dòng</td></tr>
+<tr><td>3</td><td>Leak trong vòng lặp 1000 lần</td><td>1 nhóm, 1000 khối (C.3)</td></tr>
+<tr><td>4</td><td>Leak qua <code>malloc</code> / <code>calloc</code> / <code>realloc</code></td><td>Có (nếu hỗ trợ hook malloc)</td></tr>
+<tr><td>5</td><td>Leak do exception (A.8)</td><td>1 leak</td></tr>
+<tr><td>6</td><td>Thiếu virtual destructor (A.6)</td><td>Leak của member bên trong</td></tr>
+<tr><td>7</td><td>Vòng <code>shared_ptr</code> (A.7)</td><td>2 leak (gồm control block)</td></tr>
+<tr><td>8</td><td><code>new[]</code> + <code>delete</code></td><td>MISMATCH</td></tr>
+<tr><td>9</td><td>Double free</td><td>DOUBLE FREE, không crash</td></tr>
+<tr><td>10</td><td>Ghi tràn 1 byte / ghi trước đầu khối</td><td>OVERRUN / UNDERRUN</td></tr>
+<tr><td>11</td><td>Use-after-free (nếu có quarantine)</td><td>UAF</td></tr>
+<tr><td>12</td><td>8 thread cấp và giải phóng dồn dập, 1 thread leak</td><td>Đúng số leak, không deadlock, không crash</td></tr>
+<tr><td>13</td><td>Cấp phát trong constructor của biến global (trước main)</td><td>Bắt được (E.1)</td></tr>
+<tr><td>14</td><td>Leak trong DLL</td><td>Tùy kiến trúc (G.7)</td></tr>
+<tr><td>15</td><td><code>new</code> với kiểu <code>alignas(64)</code></td><td>Con trỏ căn lề đúng; delete không lỗi</td></tr>
+<tr><td>16</td><td><code>new (std::nothrow)</code> với kích thước khổng lồ</td><td>Trả <code>nullptr</code>, không crash</td></tr>
+</table>
+
+<h3>3.2 Kiểm tra output tự động bằng CTest</h3>
+<pre><code># tests/scenarios/CMakeLists.txt
+function(mlt_scenario name regex)
+  add_executable(scn_${name} ${name}.cpp)
+  target_link_libraries(scn_${name} PRIVATE mlt::mlt)
+  add_test(NAME scenario.${name} COMMAND scn_${name})
+  set_tests_properties(scenario.${name} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${regex}"    # PASS nếu output (stdout + stderr) khớp regex
+    TIMEOUT 30)                           # chống treo do deadlock
+endfunction()
+
+mlt_scenario(no_leak       "[[]mlt[]] 0 leak[(]s[)]")       # [(] thay cho \( (xem ghi chú)
+mlt_scenario(single_leak   "single_leak[.]cpp[(]5[)]: leak")
+mlt_scenario(loop_leak     "32000 bytes in +1000 block")
+mlt_scenario(mismatch      "MISMATCH")
+mlt_scenario(double_free   "DOUBLE FREE")
+mlt_scenario(overrun       "OVERRUN")</code></pre>
+<pre><code>// tests/scenarios/single_leak.cpp
+#include &lt;mlt/mlt.h&gt;
+
+int main() {
+    int* p = new int(42);   // dòng 5: tool phải báo đúng dòng này
+    (void)p;
+}</code></pre>
+<div class="box warn"><p><strong>Bẫy escape regex:</strong> CTest ghi thuộc tính vào file <code>CTestTestfile.cmake</code> rồi đọc lại, nên chuỗi bị xử lý escape <em>hai lần</em>. Viết <code>"\\(s\\)"</code> thì đến lúc chạy chỉ còn <code>(s)</code>, tức một nhóm regex thay vì dấu ngoặc thật, và test FAIL dù output đúng. Dùng character class <code>[(]</code>, <code>[)]</code>, <code>[.]</code>, <code>[[]</code>, <code>[]]</code> thì không phải lo chuyện escape. Cách này đã được kiểm chứng trên CMake 4.4.</p></div>
+<p>Thuộc tính khác: <code>FAIL_REGULAR_EXPRESSION</code> (FAIL nếu khớp), <code>WILL_FAIL</code> (đảo kết quả, khi chương trình được mong đợi trả mã lỗi khác 0).</p>
+<div class="box"><p>Với kịch bản 12 (đa luồng), hãy chạy nhiều lần: <code>ctest -R threads --repeat until-fail:50</code>. Lỗi race và deadlock thường chỉ xuất hiện thỉnh thoảng.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="i4">4. Đo overhead hiệu năng <span class="lv r">Nâng cao</span></h2>
+
+<h3>4.1 Cần đo gì</h3>
+<table>
+<tr><th>Chỉ số</th><th>Cách đo</th></tr>
+<tr><td>Thời gian mỗi cặp new/delete (ns/op)</td><td>Micro-benchmark: vòng lặp cấp phát/giải phóng với các kích thước 16 B, 256 B, 4 KB</td></tr>
+<tr><td>Khả năng mở rộng theo số thread</td><td>Cùng benchmark với 1, 2, 4, 8, 16 thread (D.5)</td></tr>
+<tr><td>Bộ nhớ thêm cho mỗi khối</td><td><code>sizeof(Header) + guard</code> + record trong bảng + stack trong depot</td></tr>
+<tr><td>Overhead trên chương trình thật</td><td>Macro-benchmark: chạy một chương trình thật (ví dụ parse một file JSON lớn) có và không có tool</td></tr>
+<tr><td>Thời gian báo cáo</td><td>Resolve symbol cho N leak</td></tr>
+</table>
+
+<h3>4.2 Micro-benchmark đơn giản</h3>
+<pre><code>// bench_alloc.cpp     so sánh: build có và không có tool, cùng cờ /O2
+#include &lt;algorithm&gt;
+#include &lt;chrono&gt;
+#include &lt;cstdio&gt;
+#include &lt;vector&gt;
+
+int main() {
+    constexpr int kIters = 2'000'000;
+    const std::size_t sizes[] = {16, 256, 4096};
+    for (std::size_t sz : sizes) {
+        std::vector&lt;double&gt; runs;
+        for (int rep = 0; rep &lt; 5; ++rep) {                     // lặp 5 lần, lấy median
+            auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i &lt; kIters; ++i) {
+                char* p = new char[sz];
+                p[0] = static_cast&lt;char&gt;(i);                    // chặn compiler loại bỏ cặp new/delete
+                delete[] p;
+            }
+            auto t1 = std::chrono::steady_clock::now();
+            runs.push_back(std::chrono::duration&lt;double, std::nano&gt;(t1 - t0).count() / kIters);
+        }
+        std::sort(runs.begin(), runs.end());
+        std::printf("%5zu B: %.1f ns/op (median of 5)\n", sz, runs[2]);
+    }
+}</code></pre>
+<div class="box warn"><p><strong>Các bẫy khi benchmark:</strong></p>
+<ul>
+<li>Phải đo bản <strong>Release</strong> (<code>/O2</code>). Bản Debug chậm vì những lý do không liên quan đến tool.</li>
+<li>Compiler được phép <em>loại bỏ</em> cặp <code>new</code>/<code>delete</code> không có tác dụng phụ. Hãy ghi vào bộ nhớ, hoặc dùng <code>benchmark::DoNotOptimize</code>.</li>
+<li>Lần chạy đầu chậm hơn (cache, page fault), nên cần warm-up và lấy median.</li>
+<li>Tắt các chương trình nặng khác, cắm sạc laptop (CPU giảm xung khi chạy pin).</li>
+</ul></div>
+<p>Thư viện đo chuyên nghiệp: <strong>Google Benchmark</strong> (<code>BENCHMARK(BM_new)-&gt;Range(16, 4096)-&gt;Threads(8)</code>), cũng lấy được qua FetchContent.</p>
+<div class="box tool"><p><strong>Mục tiêu tham khảo:</strong> một tool dò leak có call stack 16 frame thường làm mỗi lần cấp phát chậm đi 5-20 lần, tức chương trình thật chậm đi 1.5-3 lần. Nếu overhead lớn hơn, hãy kiểm tra lock (D.5), độ sâu stack (F.7), và thao tác resize bảng (C.2).</p></div>
+
+<!-- ============================================================ -->
+<h2 id="i5">5. CI: GitHub Actions trên Windows <span class="lv r">Nâng cao</span></h2>
+<pre><code># .github/workflows/ci.yml
+name: ci
+on: [push, pull_request]
+
+jobs:
+  build:
+    runs-on: windows-latest            # có sẵn Visual Studio 2022 + CMake
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+        crt:    [MD, MT]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: &gt;
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          -DMLT_BUILD_TESTS=ON
+          -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded$&lt;$&lt;CONFIG:Debug&gt;:Debug&gt;${{ matrix.crt == 'MD' &amp;&amp; 'DLL' || '' }}"
+
+      - name: Build
+        run: cmake --build build --config ${{ matrix.config }} --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure
+
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.config }}-${{ matrix.crt }}
+          path: build/Testing/Temporary/</code></pre>
+<ul>
+<li>Ma trận 2×2 chạy 4 job song song: Debug/Release × /MD và /MT. Cách này bắt lỗi chỉ xuất hiện ở một cấu hình (G.2).</li>
+<li>Có thể thêm job build với <code>/fsanitize=address</code> cho <code>mlt_core</code> (H.2).</li>
+<li>Thêm badge trạng thái CI vào README.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="ex">Bài tập tự kiểm tra</h2>
+<ol>
+<li>Dựng bố cục project ở mục 1.1 với <code>tracker_v1</code> (B.10), tách làm <code>mlt_core</code> và <code>mlt</code>.</li>
+<li>Link <code>mlt</code> dạng STATIC vào một chương trình thử. <code>operator new</code> của bạn có được dùng không? Nếu không, sửa bằng <code>/include:</code> hoặc thư viện OBJECT.</li>
+<li>Viết 6 kịch bản đầu tiên ở mục 3.1 và đăng ký vào CTest với <code>PASS_REGULAR_EXPRESSION</code>.</li>
+<li>Viết unit test GoogleTest cho <code>PtrTable</code> và <code>StackDepot</code>.</li>
+<li>Chạy <code>bench_alloc.cpp</code> có và không có tool. Ghi kết quả vào README.</li>
+<li>Push lên GitHub và cho CI chạy xanh cả 4 cấu hình.</li>
+</ol>
+
+<p style="margin-top:3rem"><a href="H-debug-tools.html">← H. Công cụ debug</a> · <a href="index.html">Mục lục</a> · <a href="J-output-ux.html">J. Đầu ra và UX →</a></p>
+</main>
+</body>
+</html>

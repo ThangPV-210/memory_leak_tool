@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G. Windows và MSVC</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--warn:#fffbeb;--danger:#fef2f2;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--warn:#2a2205;--danger:#2a0f0f;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2rem;line-height:1.25;margin-bottom:.3rem}
+h2{margin-top:3.2rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+h3{margin-top:2rem}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.5;font-size:.92em}
+pre code{background:none;padding:0;font-size:1em}
+.box{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+.box.warn{border-color:var(--yellow);background:var(--warn)}
+.box.danger{border-color:var(--red);background:var(--danger)}
+.box.tool{border-color:var(--green);background:var(--ok)}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.lv{font-size:.72em;font-weight:600;padding:.15em .6em;border-radius:99px;border:1px solid currentColor;margin-left:.5em;vertical-align:middle;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 20px;margin:1.5rem 0}
+nav.toc ol{margin:.4rem 0;padding-left:1.4rem}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+details{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:.6rem 0}
+summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-bottom:1rem;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">← Mục lục</a>
+<h1>G. Windows và MSVC</h1>
+<p class="sub">Toolchain MSVC, các tùy chọn CRT, CRT Debug Heap, Windows Heap và Virtual Memory, DLL, định dạng PE, rồi đến API hooking, DLL injection và Debug API để theo dõi một chương trình bất kỳ.</p>
+
+<nav class="toc"><strong>Nội dung</strong>
+<ol>
+<li><a href="#g1">Biên dịch bằng cl, Developer Prompt, vcvars64.bat</a></li>
+<li><a href="#g2">Debug và Release; /MD, /MDd, /MT, /MTd</a></li>
+<li><a href="#g3">CRT Debug Heap</a></li>
+<li><a href="#g4">Windows Heap API</a></li>
+<li><a href="#g5">VirtualAlloc, page và guard page</a></li>
+<li><a href="#g6">DLL: tạo, export/import, DllMain, loader lock</a></li>
+<li><a href="#g7">Mỗi DLL có CRT/heap riêng</a></li>
+<li><a href="#g8">Định dạng PE và Import Address Table</a></li>
+<li><a href="#g9">API hooking: IAT hook, inline hook (Detours, MinHook)</a></li>
+<li><a href="#g10">DLL injection</a></li>
+<li><a href="#g11">Debug API</a></li>
+<li><a href="#ex">Bài tập tự kiểm tra</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="g1">1. Biên dịch bằng cl, Developer Prompt, vcvars64.bat <span class="lv g">Cơ bản</span></h2>
+
+<h3>1.1 Thiết lập môi trường</h3>
+<p><code>cl.exe</code> cần các biến môi trường <code>PATH</code>, <code>INCLUDE</code>, <code>LIB</code> trỏ tới đúng phiên bản MSVC và Windows SDK. Có 3 cách:</p>
+<ul>
+<li>Mở <strong>"x64 Native Tools Command Prompt for VS 2022"</strong> từ Start Menu.</li>
+<li>Trong terminal thường, chạy:
+<pre><code>"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"</code></pre></li>
+<li>Dùng CMake hoặc VS Code CMake Tools: chúng tự tìm MSVC qua <code>vswhere</code>.</li>
+</ul>
+
+<h3>1.2 Các cờ hay dùng</h3>
+<table>
+<tr><th>Cờ</th><th>Ý nghĩa</th></tr>
+<tr><td><code>/EHsc</code></td><td>Bật exception C++ chuẩn. <strong>Luôn dùng</strong></td></tr>
+<tr><td><code>/std:c++17</code>, <code>/std:c++20</code>, <code>/std:c++latest</code></td><td>Chuẩn ngôn ngữ</td></tr>
+<tr><td><code>/W4</code>, <code>/WX</code></td><td>Mức cảnh báo cao; coi cảnh báo là lỗi</td></tr>
+<tr><td><code>/Od</code> / <code>/O2</code></td><td>Tắt tối ưu (debug) / tối ưu tốc độ (release)</td></tr>
+<tr><td><code>/Zi</code></td><td>Thông tin debug (PDB), xem <a href="F-callstack-symbols.html#f4">F.4</a></td></tr>
+<tr><td><code>/MD</code>, <code>/MDd</code>, <code>/MT</code>, <code>/MTd</code></td><td>Cách link CRT, xem mục 2</td></tr>
+<tr><td><code>/D NAME=val</code></td><td>Định nghĩa macro</td></tr>
+<tr><td><code>/I dir</code></td><td>Thêm thư mục include</td></tr>
+<tr><td><code>/c</code></td><td>Chỉ biên dịch ra .obj, không link</td></tr>
+<tr><td><code>/Fe:name.exe</code>, <code>/Fo:dir\</code></td><td>Tên file output</td></tr>
+<tr><td><code>/LD</code>, <code>/LDd</code></td><td>Tạo DLL</td></tr>
+<tr><td><code>/fsanitize=address</code></td><td>AddressSanitizer, xem <a href="H-debug-tools.html#h2">H.2</a></td></tr>
+<tr><td><code>/RTC1</code></td><td>Kiểm tra lúc chạy: stack frame, biến chưa khởi tạo (chỉ Debug)</td></tr>
+<tr><td><code>/link ...</code></td><td>Các cờ phía sau được truyền cho linker: <code>/DEBUG</code>, <code>/SUBSYSTEM</code>, các file <code>.lib</code></td></tr>
+</table>
+<pre><code>cl /nologo /EHsc /std:c++17 /W4 /Zi /MDd main.cpp tracker.cpp /Fe:app.exe /link /DEBUG dbghelp.lib</code></pre>
+<p>Dùng <code>#pragma comment(lib, "dbghelp.lib")</code> trong code để khỏi phải liệt kê thư viện trên dòng lệnh.</p>
+
+<!-- ============================================================ -->
+<h2 id="g2">2. Debug và Release; /MD, /MDd, /MT, /MTd <span class="lv g">Cơ bản</span></h2>
+
+<h3>2.1 Bốn biến thể CRT</h3>
+<table>
+<tr><th>Cờ</th><th>CRT</th><th>Macro</th><th>DLL runtime cần có</th><th>Heap</th></tr>
+<tr><td><code>/MD</code></td><td>Release, <strong>DLL</strong></td><td><code>_DLL</code></td><td><code>ucrtbase.dll</code>, <code>vcruntime140.dll</code>, <code>msvcp140.dll</code></td><td>Dùng chung cho mọi module /MD</td></tr>
+<tr><td><code>/MDd</code></td><td>Debug, DLL</td><td><code>_DEBUG</code>, <code>_DLL</code></td><td><code>ucrtbased.dll</code>, <code>vcruntime140d.dll</code>, <code>msvcp140d.dll</code> (chỉ có trên máy cài VS)</td><td>Dùng chung, có debug heap</td></tr>
+<tr><td><code>/MT</code></td><td>Release, <strong>static</strong></td><td>(không)</td><td>Không cần, CRT nằm sẵn trong exe</td><td><strong>Riêng cho từng module</strong></td></tr>
+<tr><td><code>/MTd</code></td><td>Debug, static</td><td><code>_DEBUG</code></td><td>Không</td><td>Riêng, có debug heap</td></tr>
+</table>
+<p>Mặc định khi gọi <code>cl</code> trực tiếp là <code>/MT</code>. CMake mặc định dùng <code>/MDd</code> cho Debug và <code>/MD</code> cho Release (đổi bằng <code>CMAKE_MSVC_RUNTIME_LIBRARY</code>).</p>
+
+<h3>2.2 Khác biệt giữa Debug và Release</h3>
+<table>
+<tr><th></th><th>Debug (<code>/Od /MDd /RTC1 /Zi</code>)</th><th>Release (<code>/O2 /MD</code>)</th></tr>
+<tr><td>Tối ưu hóa</td><td>Không: stack đầy đủ, biến xem được</td><td>Có: inline, biến bị loại bỏ</td></tr>
+<tr><td><code>_DEBUG</code> / <code>NDEBUG</code></td><td><code>_DEBUG</code>: <code>assert</code> hoạt động, STL có iterator debugging</td><td><code>NDEBUG</code>: <code>assert</code> bị bỏ</td></tr>
+<tr><td>Heap</td><td>CRT Debug Heap: header, guard <code>0xFD</code>, pattern <code>0xCD</code>/<code>0xDD</code></td><td>Heap thường, nhanh</td></tr>
+<tr><td>Kích thước khối STL</td><td>Lớn hơn (thêm proxy cho iterator debugging)</td><td>Nhỏ hơn</td></tr>
+</table>
+<div class="box warn"><p><strong>Không được trộn</strong> module Debug với Release, hoặc /MD với /MT, khi chúng trao đổi object STL hay bộ nhớ với nhau. Layout của <code>std::string</code> khác nhau, heap khác nhau, nên sẽ crash. Linker thường báo lỗi <code>LNK2038: mismatch detected for 'RuntimeLibrary'</code>.</p></div>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> nếu tool là thư viện static, nó phải được build bằng <strong>cùng</strong> cờ CRT với chương trình dùng nó. Hãy cung cấp đủ 4 biến thể, hoặc để CMake build tool từ source cùng project. Nếu tool là DLL, nên dùng <code>/MD</code> để chung heap với chương trình.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="g3">3. CRT Debug Heap <span class="lv g">Cơ bản</span></h2>
+<p>Đây là bộ dò leak có sẵn trong MSVC, chỉ hoạt động với <code>/MDd</code> hoặc <code>/MTd</code>. Hãy dùng thử nó trước khi viết tool của mình: tool của bạn có thể coi nó là "chuẩn tham chiếu".</p>
+
+<h3>3.1 Ví dụ</h3>
+<pre><code>// crtdbg_demo.cpp     biên dịch: cl /EHsc /MDd /Zi crtdbg_demo.cpp
+#define _CRT_SECURE_NO_WARNINGS    // cho phép strcpy trong ví dụ
+#define _CRTDBG_MAP_ALLOC          // malloc → _malloc_dbg(.., __FILE__, __LINE__)
+#include &lt;stdlib.h&gt;
+#include &lt;crtdbg.h&gt;
+#include &lt;cstring&gt;
+#ifdef _DEBUG
+#define DBG_NEW new (_NORMAL_BLOCK, __FILE__, __LINE__)
+#define new DBG_NEW
+#endif
+
+int main() {
+    // LEAK_CHECK: tự gọi _CrtDumpMemoryLeaks khi thoát chương trình
+    _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
+    _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);     // in ra stderr thay vì cửa sổ Output của debugger
+    _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+
+    int*  a = new int[10];          // leak
+    char* s = (char*)malloc(32);    // leak
+    std::strcpy(s, "hello");
+    int*  b = new int(1);
+    delete b;
+    (void)a;
+    // _CrtSetBreakAlloc(N);        // dừng debugger đúng lần cấp phát số N
+}</code></pre>
+<p>Kết quả:</p>
+<pre><code>Detected memory leaks!
+Dumping objects -&gt;
+crtdbg_demo.cpp(21) : {106} normal block at 0x000001AB748635D0, 32 bytes long.
+ Data: &lt;hello           &gt; 68 65 6C 6C 6F 00 CD CD CD CD CD CD CD CD CD CD
+crtdbg_demo.cpp(20) : {105} normal block at 0x000001AB7485F350, 40 bytes long.
+ Data: &lt;                &gt; CD CD CD CD CD CD CD CD CD CD CD CD CD CD CD CD
+Object dump complete.</code></pre>
+<ul>
+<li><code>{105}</code> là <strong>số thứ tự cấp phát</strong>. Gọi <code>_CrtSetBreakAlloc(105)</code> ở đầu main để debugger dừng đúng lúc khối đó được cấp.</li>
+<li><code>CD CD...</code>: phần chưa khởi tạo.</li>
+</ul>
+
+<h3>3.2 Các cờ của <code>_CrtSetDbgFlag</code></h3>
+<table>
+<tr><th>Cờ</th><th>Tác dụng</th></tr>
+<tr><td><code>_CRTDBG_ALLOC_MEM_DF</code></td><td>Bật debug heap (mặc định đã bật)</td></tr>
+<tr><td><code>_CRTDBG_LEAK_CHECK_DF</code></td><td>Tự dump leak khi thoát</td></tr>
+<tr><td><code>_CRTDBG_CHECK_ALWAYS_DF</code></td><td>Gọi <code>_CrtCheckMemory</code> ở <em>mỗi</em> lần cấp/giải phóng: rất chậm nhưng bắt overflow ngay</td></tr>
+<tr><td><code>_CRTDBG_DELAY_FREE_MEM_DF</code></td><td>Không trả khối đã free về heap (giữ <code>0xDD</code>): giúp bắt use-after-free</td></tr>
+<tr><td><code>_CRTDBG_CHECK_CRT_DF</code></td><td>Tính cả các khối nội bộ của CRT</td></tr>
+</table>
+
+<h3>3.3 Các hàm khác</h3>
+<table>
+<tr><th>Hàm</th><th>Tác dụng</th></tr>
+<tr><td><code>_CrtDumpMemoryLeaks()</code></td><td>Dump ngay lập tức các khối chưa free</td></tr>
+<tr><td><code>_CrtCheckMemory()</code></td><td>Kiểm tra mọi guard byte; trả FALSE nếu heap hỏng</td></tr>
+<tr><td><code>_CrtMemCheckpoint(&amp;s)</code> / <code>_CrtMemDifference(&amp;d, &amp;s1, &amp;s2)</code> / <code>_CrtMemDumpStatistics(&amp;d)</code></td><td>Chụp trạng thái heap và so sánh hai thời điểm (mục E.6)</td></tr>
+<tr><td><code>_CrtSetAllocHook(fn)</code></td><td><strong>Hook mọi lần cấp/giải phóng</strong> của debug heap. Một cách nhanh để làm prototype tool</td></tr>
+<tr><td><code>_CrtIsValidHeapPointer(p)</code></td><td>Kiểm tra <code>p</code> có phải con trỏ của heap này không</td></tr>
+</table>
+<div class="box warn"><p><strong>Giới hạn của CRT Debug Heap</strong>, cũng là lý do để bạn tự viết tool:</p>
+<ul>
+<li>Chỉ có file:dòng (khi dùng macro), <strong>không có call stack</strong>.</li>
+<li>Chỉ hoạt động trong bản Debug.</li>
+<li>Không thấy cấp phát qua <code>HeapAlloc</code>/<code>VirtualAlloc</code>.</li>
+<li>Cấp phát từ STL đều hiện chung một file nội bộ.</li>
+<li>Không gom nhóm.</li>
+</ul></div>
+
+<!-- ============================================================ -->
+<h2 id="g4">4. Windows Heap API <span class="lv y">Trung cấp</span></h2>
+<table>
+<tr><th>Hàm</th><th>Tác dụng</th></tr>
+<tr><td><code>GetProcessHeap()</code></td><td>Heap mặc định của process. UCRT (từ VS2015) cũng cấp phát <code>malloc</code> từ heap này</td></tr>
+<tr><td><code>HeapCreate(flags, init, max)</code> / <code>HeapDestroy</code></td><td>Tạo heap riêng. <strong>Tool nên dùng một heap riêng</strong> cho dữ liệu nội bộ</td></tr>
+<tr><td><code>HeapAlloc(h, flags, n)</code> / <code>HeapFree</code> / <code>HeapReAlloc</code></td><td>Cấp, giải phóng, đổi kích thước. <code>HEAP_ZERO_MEMORY</code> để tô 0</td></tr>
+<tr><td><code>HeapSize(h, 0, p)</code></td><td>Kích thước của một khối</td></tr>
+<tr><td><code>HeapValidate(h, 0, p)</code></td><td>Kiểm tra tính toàn vẹn</td></tr>
+<tr><td><code>HeapWalk(h, &amp;entry)</code></td><td>Duyệt mọi khối trong heap</td></tr>
+<tr><td><code>GetProcessHeaps(n, arr)</code></td><td>Liệt kê mọi heap của process</td></tr>
+<tr><td><code>HeapSetInformation(.., HeapEnableTerminationOnCorruption)</code></td><td>Kết thúc process ngay khi phát hiện heap hỏng (an toàn hơn)</td></tr>
+</table>
+<pre><code>// heapwalk_demo.cpp
+#include &lt;windows.h&gt;
+#include &lt;cstdio&gt;
+
+int main() {
+    HANDLE h = HeapCreate(0, 0, 0);
+    void* blocks[3];
+    for (int i = 0; i &lt; 3; ++i) blocks[i] = HeapAlloc(h, HEAP_ZERO_MEMORY, 100 * (i + 1));
+    HeapFree(h, 0, blocks[1]);
+
+    HeapLock(h);                                 // khóa heap trong lúc duyệt
+    PROCESS_HEAP_ENTRY e{};
+    int busy = 0;
+    while (HeapWalk(h, &amp;e)) {
+        if (e.wFlags &amp; PROCESS_HEAP_ENTRY_BUSY) {
+            std::printf("busy block %p  %lu bytes\n", e.lpData, e.cbData);
+            ++busy;
+        }
+    }
+    HeapUnlock(h);
+    std::printf("%d busy block(s)\n", busy);     // 2
+    HeapDestroy(h);                              // giải phóng toàn bộ heap
+}</code></pre>
+<div class="box"><p><strong>Low Fragmentation Heap (LFH)</strong> được Windows bật tự động cho các khối nhỏ cấp nhiều lần. Kết quả <code>HeapWalk</code> có thể hiện các "subsegment" lớn của LFH thay vì từng khối nhỏ. Ngoài ra, Windows 10 trở lên có thể dùng <strong>Segment Heap</strong> cho một số ứng dụng.</p></div>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong></p>
+<ol>
+<li>Dùng <code>HeapCreate</code> tạo một heap riêng cho bảng theo dõi. Cách này tránh đệ quy và không làm nhiễu heap của chương trình.</li>
+<li>Hook <code>HeapAlloc</code>/<code>HeapFree</code> (thực chất là <code>RtlAllocateHeap</code>/<code>RtlFreeHeap</code> trong ntdll) để bắt <em>mọi</em> cấp phát, kể cả từ code C, CRT và thư viện bên thứ ba.</li>
+</ol></div>
+
+<!-- ============================================================ -->
+<h2 id="g5">5. VirtualAlloc, page và guard page <span class="lv y">Trung cấp</span></h2>
+
+<h3>5.1 Khái niệm</h3>
+<ul>
+<li><strong>Page:</strong> đơn vị nhỏ nhất của bộ nhớ ảo, 4 KB trên x64 (xem bằng <code>GetSystemInfo</code> → <code>dwPageSize</code>).</li>
+<li><strong>Allocation granularity:</strong> 64 KB. Địa chỉ mà <code>VirtualAlloc</code> trả về luôn chia hết cho 64 KB.</li>
+<li><strong>Reserve</strong> (<code>MEM_RESERVE</code>): giữ chỗ một dải địa chỉ, chưa tốn RAM.</li>
+<li><strong>Commit</strong> (<code>MEM_COMMIT</code>): cấp bộ nhớ thật (RAM hoặc pagefile) cho dải đó.</li>
+<li><strong>Protection:</strong> <code>PAGE_READWRITE</code>, <code>PAGE_READONLY</code>, <code>PAGE_NOACCESS</code>, <code>PAGE_EXECUTE_READ</code>, cờ <code>PAGE_GUARD</code>.</li>
+</ul>
+<pre><code>void* p = VirtualAlloc(nullptr, 1 &lt;&lt; 30, MEM_RESERVE, PAGE_NOACCESS);   // giữ chỗ 1 GB, gần như miễn phí
+VirtualAlloc(p, 4096, MEM_COMMIT, PAGE_READWRITE);                       // commit trang đầu tiên
+VirtualFree(p, 0, MEM_RELEASE);                                          // trả toàn bộ</code></pre>
+<p><code>VirtualQuery(addr, &amp;mbi, sizeof mbi)</code> cho biết trạng thái và protection của vùng chứa <code>addr</code>.</p>
+
+<h3>5.2 Bắt buffer overflow ngay lúc ghi (kỹ thuật "page heap")</h3>
+<p>Đặt khối người dùng <strong>sát cuối</strong> một trang đọc/ghi, và trang kế tiếp để <code>PAGE_NOACCESS</code>. Ghi tràn dù chỉ 1 byte cũng gây access violation <em>ngay tại lệnh ghi</em>, và debugger dừng đúng dòng lỗi.</p>
+<pre><code>// guardpage_demo.cpp
+#include &lt;windows.h&gt;
+#include &lt;cstdio&gt;
+
+void* guarded_alloc(std::size_t n) {
+    SYSTEM_INFO si; GetSystemInfo(&amp;si);
+    std::size_t page = si.dwPageSize;
+    std::size_t data_pages = (n + page - 1) / page;
+    auto* base = static_cast&lt;unsigned char*&gt;(
+        VirtualAlloc(nullptr, (data_pages + 1) * page, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    if (!base) return nullptr;
+    DWORD old;
+    VirtualProtect(base + data_pages * page, page, PAGE_NOACCESS, &amp;old);   // trang canh gác
+    return base + data_pages * page - n;     // khối kết thúc đúng ở mép trang canh gác
+}
+
+int main() {
+    auto* buf = static_cast&lt;char*&gt;(guarded_alloc(100));
+    for (int i = 0; i &lt; 100; ++i) buf[i] = 'a';          // OK
+    __try {
+        buf[100] = 'X';                                   // tràn 1 byte → access violation NGAY
+        std::puts("không bao giờ in dòng này");
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                 : EXCEPTION_CONTINUE_SEARCH) {
+        std::puts("bắt được overflow tại buf[100]");
+    }
+}</code></pre>
+<div class="box warn"><p><strong>Cái giá:</strong> mỗi khối tốn ít nhất 2 trang (8 KB) và 64 KB không gian địa chỉ. Ngoài ra, khối bị dồn về cuối trang nên có thể <em>không còn căn lề 16 byte</em> (phải làm tròn <code>n</code> lên bội số của 16, và như vậy sẽ bỏ sót overflow nhỏ hơn 16 byte). Đây là chế độ "full page heap" của Application Verifier/gflags. Chỉ nên bật cho một tập nhỏ khối, hoặc theo sampling.</p></div>
+<p><strong>Use-after-free</strong> cũng bắt được theo cách tương tự: khi free, đặt toàn bộ trang về <code>PAGE_NOACCESS</code> thay vì giải phóng ngay.</p>
+
+<!-- ============================================================ -->
+<h2 id="g6">6. DLL: tạo, export/import, DllMain, loader lock <span class="lv y">Trung cấp</span></h2>
+
+<h3>6.1 Tạo DLL</h3>
+<pre><code>// mlt_api.h
+#pragma once
+#ifdef MLT_BUILD_DLL
+  #define MLT_API __declspec(dllexport)
+#else
+  #define MLT_API __declspec(dllimport)
+#endif
+extern "C" MLT_API void mlt_report();          // extern "C": tên không bị mangle, dễ GetProcAddress
+
+// mlt.cpp
+#define MLT_BUILD_DLL
+#include "mlt_api.h"
+#include &lt;cstdio&gt;
+extern "C" MLT_API void mlt_report() { std::puts("report"); }</code></pre>
+<pre><code>cl /LD /EHsc /MD mlt.cpp            → mlt.dll + mlt.lib (import library)
+cl /EHsc /MD app.cpp mlt.lib        → app.exe tự nạp mlt.dll khi khởi động</code></pre>
+
+<h3>6.2 Nạp động</h3>
+<pre><code>HMODULE m = LoadLibraryW(L"mlt.dll");
+using Fn = void (*)();
+auto f = reinterpret_cast&lt;Fn&gt;(GetProcAddress(m, "mlt_report"));
+if (f) f();
+FreeLibrary(m);</code></pre>
+
+<h3>6.3 DllMain và loader lock</h3>
+<pre><code>BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
+    switch (reason) {
+    case DLL_PROCESS_ATTACH: DisableThreadLibraryCalls(h); /* khởi tạo tối thiểu */ break;
+    case DLL_PROCESS_DETACH:
+        if (reserved) { /* process đang thoát: đừng dọn dẹp phức tạp */ }
+        break;
+    }
+    return TRUE;
+}</code></pre>
+<div class="box danger"><p><strong>Trong DllMain, Windows đang giữ <em>loader lock</em>.</strong> Microsoft cấm các việc sau ("DLL Best Practices"):</p>
+<ul>
+<li>Gọi <code>LoadLibrary</code> hoặc <code>FreeLibrary</code>.</li>
+<li>Tạo thread và <em>chờ</em> nó.</li>
+<li>Đồng bộ với thread khác (lock mà thread khác có thể đang giữ trong lúc chờ loader lock).</li>
+<li>Gọi COM, registry, các hàm User32 hay Shell.</li>
+<li>Gọi DbgHelp (nó có thể nạp DLL).</li>
+</ul>
+<p>Vi phạm sẽ dẫn đến deadlock khi khởi động hoặc khi thoát. Với tool: chỉ cài hook và khởi tạo cấu trúc POD trong <code>DLL_PROCESS_ATTACH</code>. Việc resolve symbol hãy làm ở một thời điểm khác.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="g7">7. Mỗi DLL có CRT/heap riêng <span class="lv y">Trung cấp</span></h2>
+<pre><code>  app.exe (/MT)                    plugin.dll (/MT)
+  ┌───────────────┐               ┌───────────────┐
+  │ CRT riêng #1  │               │ CRT riêng #2  │
+  │ malloc → H1   │               │ malloc → H2   │
+  └───────────────┘               └───────────────┘
+  plugin cấp p = malloc(10)  → p thuộc heap H2 (CRT #2)
+  app gọi free(p)            → CRT #1 không quản lý p → hỏng heap / crash</code></pre>
+<p>Với UCRT (từ VS2015), cả hai CRT thực ra cùng gọi <code>HeapAlloc(GetProcessHeap())</code>, nên lỗi có thể "không hiện ra" trong Release. Nhưng ở <strong>bản Debug</strong> (header của debug heap) hoặc với <strong><code>operator new</code> đã bị thay thế</strong> (như tool của bạn) thì chắc chắn hỏng.</p>
+<p><strong>Quy tắc thiết kế API qua ranh giới DLL:</strong></p>
+<ul>
+<li>Module nào cấp phát thì module đó giải phóng: export cặp hàm <code>create_x()</code>/<code>destroy_x()</code>.</li>
+<li>Không truyền object STL (<code>std::string</code>, <code>std::vector</code>) qua ranh giới, trừ khi mọi module đều dùng <code>/MD</code> và cùng phiên bản compiler.</li>
+<li>Hoặc dùng interface thuần ảo có <code>virtual void Release()</code> (kiểu COM).</li>
+</ul>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> nếu tool thay <code>operator new</code> trong EXE, thì DLL link <code>/MT</code> có <code>operator new</code> riêng nên tool không thấy. Ngược lại, nếu DLL cấp phát rồi EXE <code>delete</code> qua tool, tool sẽ báo <em>invalid free</em>. Muốn bao quát mọi module, phải hook ở tầng <code>HeapAlloc</code>/<code>RtlAllocateHeap</code>, vì đó là điểm chung của tất cả.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="g8">8. Định dạng PE và Import Address Table <span class="lv r">Nâng cao</span></h2>
+
+<h3>8.1 Cấu trúc file PE (EXE/DLL)</h3>
+<pre><code>  ┌──────────────────────────┐ ← base address (HMODULE chính là địa chỉ này)
+  │ IMAGE_DOS_HEADER  "MZ"   │   e_lfanew → offset tới NT headers
+  ├──────────────────────────┤
+  │ IMAGE_NT_HEADERS64 "PE\0\0"
+  │  ├ FileHeader            │   số section, máy đích
+  │  └ OptionalHeader        │   ImageBase, AddressOfEntryPoint, SizeOfImage
+  │     └ DataDirectory[16]  │   [1] IMPORT, [0] EXPORT, [3] EXCEPTION (.pdata), [12] IAT, ...
+  ├──────────────────────────┤
+  │ IMAGE_SECTION_HEADER[]   │   .text .rdata .data .pdata .rsrc .reloc
+  ├──────────────────────────┤
+  │ .text   (code)           │
+  │ .rdata  (hằng, import)   │
+  │ .data   (biến global)    │ ← root để quét reachability (C.6)
+  │ ...                      │
+  └──────────────────────────┘</code></pre>
+<p><strong>RVA (Relative Virtual Address)</strong> = địa chỉ trừ đi base. Mọi con trỏ trong header đều là RVA: <code>địa_chỉ_thật = (BYTE*)hModule + RVA</code>.</p>
+
+<h3>8.2 Import table</h3>
+<p>Khi code gọi <code>malloc</code> từ <code>ucrtbase.dll</code>, compiler sinh ra lệnh <code>call [__imp_malloc]</code>, tức là gọi <em>gián tiếp</em> qua một ô con trỏ. Loader điền địa chỉ thật của <code>malloc</code> vào ô đó lúc nạp chương trình. Tập hợp các ô này là <strong>Import Address Table (IAT)</strong>.</p>
+<pre><code>IMAGE_IMPORT_DESCRIPTOR (một cái cho mỗi DLL được import)
+  ├ Name               → "api-ms-win-crt-heap-l1-1-0.dll"
+  ├ OriginalFirstThunk → INT: danh sách tên hàm  ("malloc", "free", ...)
+  └ FirstThunk         → IAT: danh sách địa chỉ   (loader điền vào)  ← sửa ở đây = hook</code></pre>
+<div class="box"><p>Với UCRT, các hàm CRT được import qua "API set" như <code>api-ms-win-crt-heap-l1-1-0.dll</code> (malloc/free) và <code>api-ms-win-crt-runtime-l1-1-0.dll</code>. Windows chuyển tiếp chúng về <code>ucrtbase.dll</code>. Khi tìm trong IAT, đừng tìm theo tên <code>ucrtbase.dll</code>.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="g9">9. API hooking: IAT hook, inline hook (Detours, MinHook) <span class="lv r">Nâng cao</span></h2>
+
+<h3>9.1 IAT hooking</h3>
+<p>Duyệt IAT của một module, tìm ô chứa địa chỉ của hàm cần hook, rồi ghi đè bằng địa chỉ hàm của bạn. Phải đổi protection của trang nhớ sang ghi được, vì IAT thường nằm trong vùng chỉ đọc.</p>
+<pre><code>// iat_hook.cpp     biên dịch: cl /EHsc /MD iat_hook.cpp   (/MD để malloc đi qua IAT)
+#include &lt;windows.h&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstring&gt;
+
+using MallocFn = void* (__cdecl*)(size_t);
+using FreeFn   = void  (__cdecl*)(void*);
+static MallocFn real_malloc;
+static FreeFn   real_free;
+static long g_mallocs, g_frees;
+
+static void* __cdecl hook_malloc(size_t n) { ++g_mallocs; return real_malloc(n); }
+static void  __cdecl hook_free(void* p)    { if (p) ++g_frees; real_free(p); }
+
+// Thay mọi ô IAT trong module 'mod' đang trỏ tới 'target' bằng 'replacement'
+static bool patch_iat(HMODULE mod, void* target, void* replacement) {
+    auto* base = reinterpret_cast&lt;BYTE*&gt;(mod);
+    auto* dos  = reinterpret_cast&lt;IMAGE_DOS_HEADER*&gt;(base);
+    auto* nt   = reinterpret_cast&lt;IMAGE_NT_HEADERS*&gt;(base + dos-&gt;e_lfanew);
+    auto&amp; dir  = nt-&gt;OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return false;
+    bool patched = false;
+    for (auto* imp = reinterpret_cast&lt;IMAGE_IMPORT_DESCRIPTOR*&gt;(base + dir.VirtualAddress); imp-&gt;Name; ++imp) {
+        for (auto* thunk = reinterpret_cast&lt;IMAGE_THUNK_DATA*&gt;(base + imp-&gt;FirstThunk); thunk-&gt;u1.Function; ++thunk) {
+            auto** slot = reinterpret_cast&lt;void**&gt;(&amp;thunk-&gt;u1.Function);
+            if (*slot != target) continue;
+            DWORD old;
+            VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &amp;old);
+            *slot = replacement;
+            VirtualProtect(slot, sizeof(void*), old, &amp;old);
+            patched = true;
+        }
+    }
+    return patched;
+}
+
+int main() {
+    HMODULE crt = GetModuleHandleW(L"ucrtbase.dll");
+    real_malloc = reinterpret_cast&lt;MallocFn&gt;(GetProcAddress(crt, "malloc"));
+    real_free   = reinterpret_cast&lt;FreeFn&gt;(GetProcAddress(crt, "free"));
+    HMODULE self = GetModuleHandleW(nullptr);
+    std::printf("patch malloc: %d, free: %d\n",
+                patch_iat(self, (void*)real_malloc, (void*)hook_malloc),
+                patch_iat(self, (void*)real_free,   (void*)hook_free));
+
+    void* a = std::malloc(10);
+    void* b = std::malloc(20);
+    std::free(a);
+    int*  c = new int(5);       // operator new (link tĩnh vào exe) cũng gọi malloc qua IAT
+    delete c;
+    (void)b;
+    std::printf("mallocs=%ld frees=%ld → leak=%ld\n", g_mallocs, g_frees, g_mallocs - g_frees);
+}</code></pre>
+<table>
+<tr><th>Ưu điểm của IAT hook</th><th>Nhược điểm</th></tr>
+<tr><td>Đơn giản, ổn định, không cần thư viện ngoài</td><td>Chỉ áp dụng cho <em>module được patch</em>. Phải patch từng module, kể cả các DLL được nạp sau (hook thêm <code>LoadLibrary*</code>)</td></tr>
+<tr><td>Dễ gỡ: ghi lại giá trị cũ</td><td>Không bắt được lời gọi nội bộ trong cùng một DLL (ucrtbase gọi <code>HeapAlloc</code> trực tiếp)</td></tr>
+<tr><td></td><td>Bỏ sót địa chỉ lấy qua <code>GetProcAddress</code> (phải hook cả hàm này)</td></tr>
+</table>
+
+<h3>9.2 Inline hooking (trampoline)</h3>
+<p>Ý tưởng: ghi đè <strong>vài byte đầu</strong> của hàm đích bằng lệnh nhảy <code>jmp hook</code>. Những byte bị ghi đè được chép sang một vùng "trampoline", kèm một lệnh <code>jmp</code> quay lại phần còn lại của hàm gốc. Muốn gọi hàm gốc thì gọi trampoline.</p>
+<pre><code>  Trước:                          Sau:
+  HeapAlloc:                      HeapAlloc:
+    mov  [rsp+8], rbx               jmp  hook_HeapAlloc   ; 5 hoặc 14 byte
+    push rdi                        (rác còn lại)
+    sub  rsp, 20h                   ...
+    ...
+                                  trampoline:
+                                    mov  [rsp+8], rbx     ; các lệnh gốc bị ghi đè
+                                    push rdi
+                                    jmp  HeapAlloc+N      ; quay lại phần còn lại</code></pre>
+<p>Khó ở chỗ: phải <strong>disassemble</strong> để biết ranh giới lệnh, sửa các lệnh tương đối RIP (<code>RIP-relative</code>) khi chép đi, và xử lý các thread đang chạy đúng ở đoạn byte bị sửa. <strong>Đừng tự viết. Hãy dùng thư viện:</strong></p>
+<table>
+<tr><th>Thư viện</th><th>Giấy phép</th><th>API chính</th></tr>
+<tr><td><strong>Microsoft Detours</strong> (github.com/microsoft/Detours)</td><td>MIT</td><td><code>DetourTransactionBegin</code>, <code>DetourUpdateThread</code>, <code>DetourAttach(&amp;(PVOID&amp;)Real, Hook)</code>, <code>DetourTransactionCommit</code>; kèm <code>DetourCreateProcessWithDllEx</code> để inject</td></tr>
+<tr><td><strong>MinHook</strong> (github.com/TsudaKageyu/minhook)</td><td>BSD-2</td><td><code>MH_Initialize</code>, <code>MH_CreateHook(target, hook, &amp;original)</code>, <code>MH_EnableHook(MH_ALL_HOOKS)</code></td></tr>
+</table>
+<pre><code>// Với Detours: hook RtlAllocateHeap cho TOÀN process
+static PVOID (NTAPI* Real_RtlAllocateHeap)(PVOID, ULONG, SIZE_T) =
+    reinterpret_cast&lt;decltype(Real_RtlAllocateHeap)&gt;(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlAllocateHeap"));
+
+PVOID NTAPI Hook_RtlAllocateHeap(PVOID heap, ULONG flags, SIZE_T size) {
+    PVOID p = Real_RtlAllocateHeap(heap, flags, size);
+    if (!t_in_tracker) { /* ghi nhận p, size, stack */ }
+    return p;
+}
+
+DetourTransactionBegin();
+DetourUpdateThread(GetCurrentThread());
+DetourAttach(&amp;(PVOID&amp;)Real_RtlAllocateHeap, Hook_RtlAllocateHeap);
+DetourTransactionCommit();</code></pre>
+<div class="box warn"><p>Hook ở tầng <code>RtlAllocateHeap</code> bắt được <em>mọi thứ</em>, kể cả cấp phát nội bộ của Windows (loader, COM, GDI...). Lượng dữ liệu sẽ rất lớn và có nhiều false positive. Bạn cần lọc theo heap handle (chỉ heap CRT) hoặc theo call stack. Ngoài ra, chính tool cũng dùng HeapAlloc, nên cờ chống tái nhập (B.7) là <strong>bắt buộc</strong>.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="g10">10. DLL injection <span class="lv r">Nâng cao</span></h2>
+<p>Mục tiêu: chạy <code>mlt.exe target.exe</code> để theo dõi một chương trình <strong>mà không cần build lại</strong> chương trình đó. Cách làm: nạp <code>mlt_hook.dll</code> vào process đích, và <code>DllMain</code> của DLL này sẽ cài hook.</p>
+<div class="box danger"><p>Chỉ dùng kỹ thuật này với chương trình <strong>của bạn</strong> hoặc chương trình bạn được phép kiểm thử. Các phần mềm antivirus và anti-cheat coi injection là hành vi đáng ngờ, nên có thể chặn tool hoặc báo động.</p></div>
+
+<h3>10.1 Cách khuyên dùng: tạo process ở trạng thái suspended, inject, rồi resume</h3>
+<pre><code>// launcher.cpp: mlt.exe &lt;target.exe&gt;
+#include &lt;windows.h&gt;
+#include &lt;cstdio&gt;
+#include &lt;cwchar&gt;
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc &lt; 3) { std::fwprintf(stderr, L"usage: launcher &lt;target.exe&gt; &lt;full\\path\\hook.dll&gt;\n"); return 1; }
+    const wchar_t* dll = argv[2];
+    STARTUPINFOW si{ sizeof(si) };
+    PROCESS_INFORMATION pi{};
+    // 1. Tạo process nhưng chưa cho chạy dòng code nào
+    if (!CreateProcessW(argv[1], nullptr, nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &amp;si, &amp;pi))
+        return 2;
+    // 2. Ghi đường dẫn DLL vào bộ nhớ của process đích
+    SIZE_T bytes = (std::wcslen(dll) + 1) * sizeof(wchar_t);
+    void* remote = VirtualAllocEx(pi.hProcess, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    WriteProcessMemory(pi.hProcess, remote, dll, bytes, nullptr);
+    // 3. Tạo thread trong process đích chạy LoadLibraryW(remote).
+    //    kernel32 có cùng địa chỉ trong mọi process của cùng một lần khởi động Windows.
+    auto load = reinterpret_cast&lt;LPTHREAD_START_ROUTINE&gt;(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+    HANDLE th = CreateRemoteThread(pi.hProcess, nullptr, 0, load, remote, 0, nullptr);
+    WaitForSingleObject(th, INFINITE);           // DllMain của hook.dll chạy xong: hook đã cài
+    CloseHandle(th);
+    VirtualFreeEx(pi.hProcess, remote, 0, MEM_RELEASE);
+    // 4. Cho chương trình chạy
+    ResumeThread(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 0; GetExitCodeProcess(pi.hProcess, &amp;code);
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    return (int)code;
+}</code></pre>
+<div class="box warn"><p><strong>Lưu ý:</strong> khi process mới ở trạng thái suspended, các DLL phụ thuộc (kể cả CRT) <em>chưa được nạp đầy đủ</em>. Hook DLL nên chỉ phụ thuộc <code>kernel32</code>/<code>ntdll</code> (link CRT tĩnh <code>/MT</code>, hoặc thậm chí không dùng CRT), và hook thêm <code>LoadLibrary</code> để patch các module nạp sau. <code>DetourCreateProcessWithDllEx</code> của Detours xử lý chuyện này giúp bạn: nó sửa import table của process đích để hook DLL được nạp <em>trước</em> mọi DLL khác.</p></div>
+
+<h3>10.2 Các cách khác</h3>
+<table>
+<tr><th>Cách</th><th>Ghi chú</th></tr>
+<tr><td><code>CreateRemoteThread</code> vào process <em>đang chạy</em></td><td>Bỏ lỡ các cấp phát đã xảy ra trước đó, nên chỉ hợp với chế độ "snapshot từ bây giờ"</td></tr>
+<tr><td><code>AppInit_DLLs</code> (registry)</td><td>Đã lỗi thời, bị tắt khi bật Secure Boot. <strong>Không dùng</strong></td></tr>
+<tr><td>Sửa import table của exe trên đĩa</td><td>Thêm hook.dll vào danh sách import. Lâu dài nhưng phải sửa file</td></tr>
+<tr><td>Link thẳng hook.dll vào chương trình</td><td>Đơn giản nhất khi bạn có source: đây là cách VLD hoạt động (<code>#include &lt;vld.h&gt;</code>)</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="g11">11. Debug API <span class="lv r">Nâng cao</span></h2>
+<p>Một kiến trúc khác: tool là một <strong>debugger</strong>, chạy chương trình đích dưới quyền kiểm soát của nó. Ưu điểm: tool nằm ở process riêng, nên không làm hỏng heap của chương trình đích và vẫn sống khi chương trình đích crash.</p>
+<pre><code>STARTUPINFOW si{ sizeof(si) }; PROCESS_INFORMATION pi{};
+CreateProcessW(target, nullptr, nullptr, nullptr, FALSE, DEBUG_ONLY_THIS_PROCESS, nullptr, nullptr, &amp;si, &amp;pi);
+
+DEBUG_EVENT ev;
+for (bool running = true; running &amp;&amp; WaitForDebugEvent(&amp;ev, INFINITE); ) {
+    DWORD cont = DBG_CONTINUE;
+    switch (ev.dwDebugEventCode) {
+    case CREATE_PROCESS_DEBUG_EVENT: /* nạp symbol của exe */                  break;
+    case LOAD_DLL_DEBUG_EVENT:       /* DLL mới: nạp symbol, đặt breakpoint */ break;
+    case EXCEPTION_DEBUG_EVENT:
+        if (ev.u.Exception.ExceptionRecord.ExceptionCode == EXCEPTION_BREAKPOINT) { /* int3 */ }
+        else cont = DBG_EXCEPTION_NOT_HANDLED;     // để chương trình tự xử lý exception của nó
+        break;
+    case OUTPUT_DEBUG_STRING_EVENT:  /* OutputDebugString từ hook DLL */      break;
+    case EXIT_PROCESS_DEBUG_EVENT:   running = false;                         break;
+    }
+    ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, cont);
+}</code></pre>
+<table>
+<tr><th>Kỹ thuật</th><th>Mô tả</th><th>Đánh giá</th></tr>
+<tr><td>Breakpoint phần mềm</td><td>Ghi byte <code>0xCC</code> (int3) vào đầu <code>RtlAllocateHeap</code>. Mỗi lần gọi sinh ra một debug event, tool đọc thanh ghi để lấy tham số, rồi chạy tiếp</td><td>Chính xác nhưng <strong>cực chậm</strong> (mỗi event là 2 lần chuyển ngữ cảnh). Chỉ hợp cho chương trình nhỏ</td></tr>
+<tr><td>Kết hợp hook DLL + IPC</td><td>Hook DLL ghi sự kiện vào shared memory (<code>CreateFileMapping</code>), process tool đọc ra</td><td>Nhanh, và tool vẫn sống khi chương trình đích crash. Đây là kiến trúc tốt nhất cho bản "pro"</td></tr>
+<tr><td>Snapshot heap từ bên ngoài</td><td><code>ReadProcessMemory</code> + duyệt heap; hoặc UMDH (<a href="H-debug-tools.html#h4">H.4</a>)</td><td>So sánh 2 snapshot để tìm khối tăng lên</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="ex">Bài tập tự kiểm tra</h2>
+<ol>
+<li>Chạy <code>crtdbg_demo.cpp</code>. Lấy số <code>{N}</code> của leak, gọi <code>_CrtSetBreakAlloc(N)</code>, rồi chạy trong debugger: chương trình có dừng đúng dòng <code>new</code> không?</li>
+<li>Viết <code>_CrtSetAllocHook</code> in ra mỗi lần cấp phát và giải phóng. Đây là "tool v0" chỉ cần khoảng 20 dòng.</li>
+<li>Biên dịch <code>iat_hook.cpp</code> với <code>/MT</code> thay vì <code>/MD</code>. Vì sao patch thất bại?</li>
+<li>Sửa <code>guardpage_demo.cpp</code> để bắt cả <em>underflow</em> (<code>buf[-1]</code>). Gợi ý: đặt trang canh gác ở trước, và đặt khối ở đầu trang.</li>
+<li>Tạo <code>plugin.dll</code> (<code>/MTd</code>) export hàm <code>make_buffer()</code> trả về <code>new char[10]</code>, rồi gọi <code>delete[]</code> ở EXE (<code>/MTd</code>). Quan sát lỗi.</li>
+<li>Đọc mã nguồn hàm <code>DetourAttach</code> trong Detours để hiểu cách nó dựng trampoline.</li>
+</ol>
+<details><summary>Gợi ý câu 3</summary>
+<p>Với <code>/MT</code>, <code>malloc</code> được link tĩnh vào exe, nên lời gọi là <code>call malloc</code> trực tiếp chứ không qua IAT. Khi đó không có gì để patch, và bạn phải dùng inline hook.</p>
+</details>
+
+<p style="margin-top:3rem"><a href="F-callstack-symbols.html">← F. Call stack và symbol</a> · <a href="index.html">Mục lục</a> · <a href="H-debug-tools.html">H. Công cụ debug →</a></p>
+</main>
+</body>
+</html>

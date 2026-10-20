@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A. C++ nền tảng về bộ nhớ</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--warn:#fffbeb;--danger:#fef2f2;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--warn:#2a2205;--danger:#2a0f0f;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2rem;line-height:1.25;margin-bottom:.3rem}
+h2{margin-top:3.2rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+h3{margin-top:2rem}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.5;font-size:.92em}
+pre code{background:none;padding:0;font-size:1em}
+.box{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+.box.warn{border-color:var(--yellow);background:var(--warn)}
+.box.danger{border-color:var(--red);background:var(--danger)}
+.box.tool{border-color:var(--green);background:var(--ok)}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.lv{font-size:.72em;font-weight:600;padding:.15em .6em;border-radius:99px;border:1px solid currentColor;margin-left:.5em;vertical-align:middle;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 20px;margin:1.5rem 0}
+nav.toc ol{margin:.4rem 0;padding-left:1.4rem}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+details{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:.6rem 0}
+summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-bottom:1rem;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">← Mục lục</a>
+<h1>A. C++ nền tảng về bộ nhớ</h1>
+<p class="sub">Từ stack/heap đến smart pointer, exception safety, move semantics và cách STL cấp phát. Đây là phần nền để hiểu tool của bạn đang "theo dõi" cái gì.</p>
+
+<nav class="toc"><strong>Nội dung</strong>
+<ol>
+<li><a href="#a1">Stack, heap, static storage và lifetime</a></li>
+<li><a href="#a2">Con trỏ, tham chiếu, số học con trỏ</a></li>
+<li><a href="#a3">new/delete, new[]/delete[], malloc/calloc/realloc/free</a></li>
+<li><a href="#a4">Vì sao không được trộn các cặp cấp phát</a></li>
+<li><a href="#a5">Các lỗi bộ nhớ khác ngoài leak</a></li>
+<li><a href="#a6">RAII, destructor, Rule of 3/5/0</a></li>
+<li><a href="#a7">Smart pointer và vòng tham chiếu</a></li>
+<li><a href="#a8">Exception safety</a></li>
+<li><a href="#a9">Move semantics, rvalue reference</a></li>
+<li><a href="#a10">Container STL cấp phát bộ nhớ thế nào</a></li>
+<li><a href="#ex">Bài tập tự kiểm tra</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="a1">1. Stack, heap, static storage và lifetime <span class="lv g">Cơ bản</span></h2>
+
+<h3>1.1 Bố cục bộ nhớ của một process</h3>
+<p>Khi chương trình chạy, hệ điều hành cấp cho process một <strong>không gian địa chỉ ảo</strong> (virtual address space). Trên Windows x64, không gian user-mode là 128 TB. Bên trong có các vùng chính:</p>
+<table>
+<tr><th>Vùng</th><th>Chứa gì</th><th>Ai quản lý</th><th>Đặc điểm</th></tr>
+<tr><td><strong>Code (.text)</strong></td><td>Mã máy của chương trình và DLL</td><td>Loader của OS</td><td>Chỉ đọc + thực thi</td></tr>
+<tr><td><strong>Static/global (.data, .bss, .rdata)</strong></td><td>Biến toàn cục, biến <code>static</code>, chuỗi hằng</td><td>Compiler + loader</td><td>Tồn tại suốt chương trình</td></tr>
+<tr><td><strong>Stack</strong></td><td>Biến cục bộ, tham số, địa chỉ trả về</td><td>Tự động (compiler sinh code)</td><td>Mỗi thread một stack, mặc định 1 MB trên Windows; cấp/giải phóng cực nhanh</td></tr>
+<tr><td><strong>Heap</strong></td><td>Bộ nhớ cấp phát động (<code>new</code>, <code>malloc</code>)</td><td><strong>Lập trình viên</strong></td><td>Lớn, linh hoạt, chậm hơn stack; <em>phải tự giải phóng</em></td></tr>
+</table>
+<div class="box"><p><strong>Memory leak chỉ xảy ra ở heap.</strong> Stack và static được giải phóng tự động. Vì vậy tool của bạn chỉ cần theo dõi mọi lần cấp phát và giải phóng trên heap.</p></div>
+
+<h3>1.2 Bốn loại storage duration trong C++</h3>
+<table>
+<tr><th>Loại</th><th>Khai báo</th><th>Bắt đầu sống</th><th>Kết thúc</th></tr>
+<tr><td>Automatic</td><td>Biến cục bộ thường</td><td>Khi đi qua khai báo</td><td>Khi ra khỏi scope <code>}</code></td></tr>
+<tr><td>Static</td><td>Global, <code>static</code>, namespace-scope</td><td>Trước <code>main</code> (hoặc lần đầu dùng với static cục bộ)</td><td>Sau khi <code>main</code> return</td></tr>
+<tr><td>Thread</td><td><code>thread_local</code></td><td>Khi thread bắt đầu (hoặc lần đầu dùng)</td><td>Khi thread kết thúc</td></tr>
+<tr><td>Dynamic</td><td><code>new</code>/<code>malloc</code></td><td>Khi gọi cấp phát</td><td><strong>Khi gọi <code>delete</code>/<code>free</code></strong> (hoặc không bao giờ, tức là leak)</td></tr>
+</table>
+
+<pre><code>#include &lt;cstdio&gt;
+
+int g_counter = 0;              // static storage: vùng .data
+static const char* g_name = "x"; // con trỏ ở .data, chuỗi "x" ở .rdata
+
+void f() {
+    static int calls = 0;       // static storage, khởi tạo lần đầu gọi f()
+    int local = 42;             // automatic: trên stack
+    int* heap = new int(7);     // con trỏ "heap" ở stack, số 7 ở heap
+    ++calls;
+    std::printf("local=%p heap=%p calls=%p\n",
+                (void*)&amp;local, (void*)heap, (void*)&amp;calls);
+    delete heap;                // phải tự giải phóng
+}                               // local và biến con trỏ heap tự biến mất ở đây
+
+int main() { f(); f(); }</code></pre>
+<p>Chạy chương trình bạn sẽ thấy ba địa chỉ nằm ở ba vùng cách xa nhau. Hãy để ý: <strong>biến con trỏ</strong> <code>heap</code> nằm trên stack, còn <strong>vùng nó trỏ tới</strong> nằm trên heap. Khi <code>f()</code> kết thúc, biến con trỏ mất đi. Nếu chưa <code>delete</code> thì sẽ không còn cách nào chạm lại vùng heap đó nữa, và đó chính là leak.</p>
+
+<h3>1.3 Lifetime của object</h3>
+<p>Lifetime của một object bắt đầu khi <strong>constructor chạy xong</strong> và kết thúc khi <strong>destructor bắt đầu chạy</strong>. Phân biệt rõ hai thứ:</p>
+<ul>
+<li><strong>Storage (vùng nhớ):</strong> các byte thô.</li>
+<li><strong>Object:</strong> thứ "sống" trong vùng nhớ đó, có constructor và destructor.</li>
+</ul>
+<p><code>new T</code> làm cả hai việc: cấp storage <em>và</em> tạo object. <code>malloc</code> chỉ cấp storage. Sự khác biệt này rất quan trọng ở <a href="B-allocation-mechanics.html">phần B</a>.</p>
+
+<h3>1.4 Stack overflow và vì sao không cấp phát mảng lớn trên stack</h3>
+<pre><code>void bad()  { char buf[4 * 1024 * 1024]; buf[0] = 1; } // 4 MB &gt; 1 MB stack: crash
+void good() { auto* buf = new char[4 * 1024 * 1024]; buf[0] = 1; delete[] buf; }</code></pre>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> tool chỉ quan tâm vùng "Dynamic". Nhưng bạn cần hiểu stack để đọc call stack (<a href="F-callstack-symbols.html">phần F</a>), và hiểu static storage để biết lúc nào in báo cáo (<a href="E-program-lifetime.html">phần E</a>).</p></div>
+
+<!-- ============================================================ -->
+<h2 id="a2">2. Con trỏ, tham chiếu, số học con trỏ <span class="lv g">Cơ bản</span></h2>
+
+<h3>2.1 Con trỏ là một số nguyên chứa địa chỉ</h3>
+<p>Trên x64, con trỏ có kích thước 8 byte. Nó chỉ là một con số; ý nghĩa đến từ <strong>kiểu</strong> (type) đi kèm.</p>
+<pre><code>int x = 10;
+int* p = &amp;x;        // p chứa địa chỉ của x
+*p = 20;            // ghi vào x qua p
+int** pp = &amp;p;      // con trỏ tới con trỏ
+std::uintptr_t raw = reinterpret_cast&lt;std::uintptr_t&gt;(p); // địa chỉ dạng số</code></pre>
+<p><code>std::uintptr_t</code> (trong <code>&lt;cstdint&gt;</code>) là kiểu số nguyên đủ lớn để chứa một con trỏ. Tool của bạn sẽ dùng nó làm <strong>key</strong> trong bảng theo dõi.</p>
+
+<h3>2.2 Tham chiếu (reference)</h3>
+<ul>
+<li>Là một <strong>bí danh</strong> (alias) của object đã tồn tại. Phải được khởi tạo và không thể đổi sang trỏ chỗ khác.</li>
+<li>Bên dưới, compiler thường cài đặt nó bằng con trỏ, nhưng về ngữ nghĩa thì nó không bao giờ null.</li>
+<li><strong>Dangling reference</strong> vẫn có thể xảy ra: tham chiếu tới biến cục bộ đã chết.</li>
+</ul>
+<pre><code>int&amp; bad_ref() { int local = 5; return local; } // UB: tham chiếu treo
+const std::string&amp; r = std::string("tmp");       // OK: const&amp; kéo dài lifetime của temporary</code></pre>
+
+<h3>2.3 Số học con trỏ</h3>
+<p><code>p + n</code> tiến thêm <code>n * sizeof(*p)</code> byte, không phải <code>n</code> byte.</p>
+<pre><code>int arr[4] = {1, 2, 3, 4};
+int* p = arr;          // trỏ arr[0]
+p += 2;                // trỏ arr[2]: tiến 2*4 = 8 byte
+std::ptrdiff_t d = p - arr;   // 2
+char* bytes = reinterpret_cast&lt;char*&gt;(arr);
+bytes += 1;            // tiến đúng 1 byte</code></pre>
+<div class="box warn"><p><strong>Luật quan trọng:</strong> chỉ được trỏ trong phạm vi mảng, hoặc đúng 1 phần tử sau cuối mảng. Đi ra ngoài phạm vi đó là <em>undefined behavior</em> (UB), kể cả khi bạn không đọc hay ghi.</p></div>
+
+<h3>2.4 Ép kiểu con trỏ</h3>
+<table>
+<tr><th>Cast</th><th>Dùng khi</th></tr>
+<tr><td><code>static_cast</code></td><td><code>void*</code> ↔ <code>T*</code>, upcast/downcast có kiểm soát</td></tr>
+<tr><td><code>reinterpret_cast</code></td><td>Con trỏ ↔ số nguyên, đổi giữa các kiểu không liên quan. Tool dùng rất nhiều</td></tr>
+<tr><td><code>const_cast</code></td><td>Bỏ <code>const</code></td></tr>
+<tr><td><code>dynamic_cast</code></td><td>Downcast có kiểm tra lúc chạy (cần RTTI)</td></tr>
+</table>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> bạn sẽ làm việc với <code>void*</code> trả về từ allocator, cộng hoặc trừ offset để đặt header và guard byte (phần B), và đổi con trỏ thành <code>uintptr_t</code> để làm key hash.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="a3">3. new/delete, new[]/delete[], malloc/calloc/realloc/free <span class="lv g">Cơ bản</span></h2>
+
+<h3>3.1 Bộ hàm C: <code>malloc</code> và họ hàng</h3>
+<table>
+<tr><th>Hàm</th><th>Làm gì</th><th>Lưu ý</th></tr>
+<tr><td><code>malloc(n)</code></td><td>Cấp <code>n</code> byte, <strong>không khởi tạo</strong></td><td>Trả <code>NULL</code> nếu thất bại</td></tr>
+<tr><td><code>calloc(cnt, sz)</code></td><td>Cấp <code>cnt*sz</code> byte, <strong>gán toàn bộ bằng 0</strong></td><td>Kiểm tra tràn số khi nhân</td></tr>
+<tr><td><code>realloc(p, n)</code></td><td>Đổi kích thước khối <code>p</code></td><td>Có thể <strong>di chuyển</strong> khối sang địa chỉ mới; <code>realloc(NULL,n)</code> = malloc; <code>realloc(p,0)</code> có hành vi tùy cài đặt</td></tr>
+<tr><td><code>free(p)</code></td><td>Giải phóng</td><td><code>free(NULL)</code> hợp lệ, không làm gì</td></tr>
+</table>
+<pre><code>int* a = (int*)std::malloc(10 * sizeof(int));
+if (!a) return;                       // luôn kiểm tra
+int* tmp = (int*)std::realloc(a, 20 * sizeof(int));
+if (!tmp) { std::free(a); return; }   // realloc thất bại thì a VẪN còn hợp lệ
+a = tmp;                              // đừng viết a = realloc(a, ...): dễ leak
+std::free(a);</code></pre>
+<div class="box danger"><p><strong>Leak kinh điển với realloc:</strong> <code>p = realloc(p, n);</code>. Nếu realloc trả <code>NULL</code>, bạn mất luôn con trỏ cũ.</p></div>
+
+<h3>3.2 Bộ toán tử C++: <code>new</code>/<code>delete</code></h3>
+<pre><code>struct Point { int x, y; Point(int a, int b) : x(a), y(b) {} ~Point() {} };
+
+Point* p  = new Point(1, 2);     // cấp storage + gọi constructor
+delete p;                        // gọi destructor + giải phóng storage
+
+Point* arr = new Point[3]{{1,2},{3,4},{5,6}}; // 3 constructor
+delete[] arr;                    // 3 destructor (theo thứ tự ngược) + giải phóng
+
+int* n = new (std::nothrow) int[1'000'000'000'000]; // không ném, trả nullptr
+if (!n) { /* xử lý */ }</code></pre>
+<table>
+<tr><th></th><th><code>malloc</code>/<code>free</code></th><th><code>new</code>/<code>delete</code></th></tr>
+<tr><td>Gọi constructor/destructor</td><td>Không</td><td>Có</td></tr>
+<tr><td>Khi hết bộ nhớ</td><td>Trả <code>NULL</code></td><td>Ném <code>std::bad_alloc</code> (trừ bản <code>nothrow</code>)</td></tr>
+<tr><td>Kiểu trả về</td><td><code>void*</code></td><td><code>T*</code> đúng kiểu</td></tr>
+<tr><td>Kích thước</td><td>Bạn tự tính byte</td><td>Compiler tự tính</td></tr>
+<tr><td>Có thể thay thế (replace)</td><td>Khó (phải hook)</td><td><strong>Dễ</strong>: chỉ cần định nghĩa <code>operator new</code> toàn cục</td></tr>
+</table>
+
+<h3>3.3 Trên Windows, mọi đường đều dẫn tới HeapAlloc</h3>
+<pre><code>new T  →  operator new  →  malloc (CRT ucrtbase)  →  HeapAlloc(_crtheap)  →  RtlAllocateHeap (ntdll)</code></pre>
+<p>Hiểu chuỗi gọi này giúp bạn chọn tầng để "chặn": tầng <code>operator new</code> (dễ), tầng <code>malloc</code> (vừa), hay tầng <code>HeapAlloc</code> (khó nhưng bắt được hết). Xem <a href="G-windows-msvc.html">phần G</a>.</p>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> phiên bản đầu tiên của tool sẽ thay thế <code>operator new</code>/<code>delete</code>. Muốn bắt cả code C thuần dùng <code>malloc</code>, bạn cần hook thêm <code>malloc</code>/<code>free</code>/<code>calloc</code>/<code>realloc</code>. Riêng <code>realloc</code>: phải xóa bản ghi của địa chỉ cũ và thêm bản ghi cho địa chỉ mới.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="a4">4. Vì sao không được trộn các cặp cấp phát <span class="lv g">Cơ bản</span></h2>
+<p>Các cặp hợp lệ: <code>new</code>↔<code>delete</code>, <code>new[]</code>↔<code>delete[]</code>, <code>malloc/calloc/realloc</code>↔<code>free</code>. Mọi tổ hợp khác đều là <strong>undefined behavior</strong>.</p>
+
+<h3>4.1 <code>new[]</code> rồi <code>delete</code> (không có [])</h3>
+<p>Với kiểu có destructor không tầm thường, <code>new T[n]</code> thường cấp thêm vài byte <strong>ở trước</strong> mảng để lưu <code>n</code>. Vùng này gọi là <em>array cookie</em>, để <code>delete[]</code> biết phải gọi bao nhiêu destructor.</p>
+<pre><code>   địa chỉ thật từ operator new[]
+   ↓
+   [ n = 3 (8 byte) ][ obj0 ][ obj1 ][ obj2 ]
+                     ↑
+                     con trỏ bạn nhận được</code></pre>
+<ul>
+<li><code>delete p</code> (thiếu []): chỉ gọi 1 destructor, rồi đưa <em>sai địa chỉ</em> (lệch 8 byte) cho <code>operator delete</code>. Kết quả: heap corruption hoặc crash.</li>
+<li>Với kiểu tầm thường như <code>int</code>, thường không có cookie nên "có vẻ chạy được". Nhưng đó vẫn là UB.</li>
+</ul>
+
+<h3>4.2 <code>new</code> rồi <code>free</code>, hoặc <code>malloc</code> rồi <code>delete</code></h3>
+<ul>
+<li>Destructor không được gọi, nên các tài nguyên bên trong object bị leak.</li>
+<li><code>operator new</code> có thể đã bị thay thế (chính tool của bạn sẽ làm vậy!) và dùng heap khác hoặc thêm header. Khi đó <code>free</code> nhận một địa chỉ mà nó không quản lý.</li>
+</ul>
+
+<h3>4.3 Cấp ở module này, giải phóng ở module khác</h3>
+<p>Trên Windows, một DLL link CRT tĩnh (<code>/MT</code>) có heap riêng. Cấp phát trong DLL rồi <code>free</code> ở EXE sẽ crash. Chi tiết ở <a href="G-windows-msvc.html#g7">phần G.7</a>.</p>
+
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> một tính năng rất giá trị là <strong>phát hiện mismatch</strong>. Khi cấp phát, bạn lưu lại "loại" (<code>NEW</code>, <code>NEW_ARRAY</code>, <code>MALLOC</code>). Khi giải phóng, so sánh với loại hàm free đang được gọi. Visual Leak Detector và AddressSanitizer đều có tính năng này (<code>alloc-dealloc-mismatch</code>).</p></div>
+
+<!-- ============================================================ -->
+<h2 id="a5">5. Các lỗi bộ nhớ khác ngoài leak <span class="lv g">Cơ bản</span></h2>
+<table>
+<tr><th>Lỗi</th><th>Mô tả</th><th>Hậu quả</th><th>Tool có thể phát hiện bằng cách</th></tr>
+<tr><td><strong>Double free</strong></td><td>Giải phóng cùng một khối 2 lần</td><td>Hỏng cấu trúc heap, crash về sau, lỗ hổng bảo mật</td><td>Khi free, địa chỉ không có trong bảng (hoặc đã đánh dấu "đã free")</td></tr>
+<tr><td><strong>Use-after-free (UAF)</strong></td><td>Dùng con trỏ sau khi đã free</td><td>Đọc rác, ghi đè dữ liệu của object khác</td><td>Tô vùng đã free bằng pattern (ví dụ <code>0xDD</code>) và trì hoãn việc tái sử dụng (quarantine)</td></tr>
+<tr><td><strong>Dangling pointer</strong></td><td>Con trỏ trỏ vào vùng đã chết (heap đã free, stack đã ra khỏi scope)</td><td>Dẫn tới UAF</td><td>Như trên</td></tr>
+<tr><td><strong>Buffer overflow</strong></td><td>Ghi vượt quá cuối khối</td><td>Ghi đè metadata của heap hoặc khối kế bên</td><td>Guard byte sau khối (phần B.6)</td></tr>
+<tr><td><strong>Buffer underflow</strong></td><td>Ghi trước đầu khối (index âm)</td><td>Như trên</td><td>Guard byte trước khối</td></tr>
+<tr><td><strong>Uninitialized read</strong></td><td>Đọc bộ nhớ chưa gán</td><td>Giá trị ngẫu nhiên</td><td>Tô khối mới cấp bằng <code>0xCD</code> để dễ nhận ra khi debug</td></tr>
+<tr><td><strong>Invalid free</strong></td><td>Free con trỏ không do allocator cấp (biến stack, con trỏ lệch)</td><td>Crash</td><td>Địa chỉ không có trong bảng</td></tr>
+</table>
+
+<pre><code>#include &lt;cstring&gt;
+int main() {
+    char* s = new char[5];
+    std::strcpy(s, "hello");   // overflow: cần 6 byte (kể cả '\0')
+    delete[] s;
+    s[0] = 'x';                // use-after-free
+    delete[] s;                // double free
+}</code></pre>
+<div class="box"><p><strong>Các pattern mà MSVC Debug CRT dùng</strong> (ghi nhớ để nhận ra khi debug):</p>
+<ul>
+<li><code>0xCD</code>: heap mới cấp, chưa khởi tạo ("Clean").</li>
+<li><code>0xDD</code>: heap đã free ("Dead").</li>
+<li><code>0xFD</code>: guard byte "no man's land" quanh khối.</li>
+<li><code>0xCC</code>: stack chưa khởi tạo (với <code>/RTC</code>).</li>
+</ul>
+<p>Nếu thấy <code>0xDDDDDDDD</code> trong debugger thì gần như chắc chắn là use-after-free.</p></div>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> trọng tâm là leak, nhưng bảng theo dõi của bạn có sẵn thông tin để bắt thêm <strong>double free</strong> và <strong>invalid free</strong> gần như miễn phí. Overflow cần guard byte. UAF khó hơn: cần quarantine, hoặc dùng guard page (phần G).</p></div>
+
+<!-- ============================================================ -->
+<h2 id="a6">6. RAII, destructor, Rule of 3/5/0 <span class="lv g">Cơ bản</span></h2>
+
+<h3>6.1 RAII: Resource Acquisition Is Initialization</h3>
+<p>Ý tưởng: <strong>gắn tài nguyên vào lifetime của một object trên stack</strong>. Constructor lấy tài nguyên, destructor trả tài nguyên. Vì destructor của object automatic <em>luôn được gọi</em> khi ra khỏi scope (kể cả khi có exception), tài nguyên không bao giờ bị rò.</p>
+<pre><code>class Buffer {
+public:
+    explicit Buffer(std::size_t n) : data_(new char[n]), size_(n) {}
+    ~Buffer() { delete[] data_; }       // luôn chạy khi Buffer chết
+    char* data() { return data_; }
+private:
+    char* data_;
+    std::size_t size_;
+};
+
+void use() {
+    Buffer b(1024);
+    may_throw();        // dù có throw, ~Buffer vẫn chạy: không leak
+}</code></pre>
+<p>RAII áp dụng cho mọi tài nguyên: bộ nhớ, file (<code>std::fstream</code>), mutex (<code>std::lock_guard</code>), handle Windows (<code>CloseHandle</code>), socket...</p>
+
+<h3>6.2 Destructor: những điều cần nhớ</h3>
+<ul>
+<li>Thứ tự hủy <strong>ngược</strong> với thứ tự tạo: member khai báo sau bị hủy trước, base class bị hủy sau cùng.</li>
+<li><strong>Destructor của base class phải là <code>virtual</code></strong> nếu bạn <code>delete</code> qua con trỏ base.</li>
+<li>Destructor mặc định là <code>noexcept</code>. Đừng ném exception từ destructor.</li>
+</ul>
+<pre><code>struct Base { ~Base() {} };                 // KHÔNG virtual
+struct Derived : Base { std::string s{"leak me"}; };
+
+Base* b = new Derived;
+delete b;   // UB: chỉ ~Base chạy, ~Derived không chạy, nên chuỗi s bị leak (nếu dài hơn SSO)</code></pre>
+<div class="box danger"><p>Đây là nguồn leak rất hay gặp trong code thật. Tool của bạn sẽ báo khối nhớ của <code>std::string</code> bên trong bị leak, nhưng lỗi gốc lại là thiếu <code>virtual</code>. Hãy nhớ điều này khi đọc báo cáo.</p></div>
+
+<h3>6.3 Rule of 3 / 5 / 0</h3>
+<p>Nếu class tự quản lý tài nguyên (con trỏ thô), các hàm compiler tự sinh sẽ <strong>copy nông</strong> (shallow copy): hai object trỏ cùng một vùng, dẫn tới double free.</p>
+<pre><code>Buffer a(10);
+Buffer b = a;   // copy constructor mặc định: b.data_ == a.data_
+}               // ~b delete[] data_, rồi ~a delete[] lại data_: DOUBLE FREE</code></pre>
+<table>
+<tr><th>Rule</th><th>Nội dung</th></tr>
+<tr><td><strong>Rule of 3</strong> (C++98)</td><td>Nếu bạn tự viết 1 trong 3 hàm: destructor, copy constructor, copy assignment, thì hầu như chắc chắn phải viết cả 3.</td></tr>
+<tr><td><strong>Rule of 5</strong> (C++11)</td><td>Thêm move constructor và move assignment.</td></tr>
+<tr><td><strong>Rule of 0</strong></td><td>Tốt nhất là <em>không viết hàm nào</em>: dùng member RAII (<code>std::vector</code>, <code>std::unique_ptr</code>) để compiler tự sinh đúng.</td></tr>
+</table>
+<pre><code>// Rule of 5 đầy đủ
+class Buffer {
+public:
+    explicit Buffer(std::size_t n) : data_(new char[n]), size_(n) {}
+    ~Buffer() { delete[] data_; }
+
+    Buffer(const Buffer&amp; o) : data_(new char[o.size_]), size_(o.size_) {
+        std::memcpy(data_, o.data_, size_);
+    }
+    Buffer&amp; operator=(const Buffer&amp; o) {
+        if (this != &amp;o) { Buffer tmp(o); swap(tmp); }   // copy-and-swap
+        return *this;
+    }
+    Buffer(Buffer&amp;&amp; o) noexcept : data_(o.data_), size_(o.size_) {
+        o.data_ = nullptr; o.size_ = 0;
+    }
+    Buffer&amp; operator=(Buffer&amp;&amp; o) noexcept {
+        if (this != &amp;o) { delete[] data_; data_ = o.data_; size_ = o.size_;
+                          o.data_ = nullptr; o.size_ = 0; }
+        return *this;
+    }
+    void swap(Buffer&amp; o) noexcept { std::swap(data_, o.data_); std::swap(size_, o.size_); }
+private:
+    char* data_; std::size_t size_;
+};
+
+// Rule of 0: tương đương, ngắn hơn và an toàn hơn
+class Buffer0 { std::vector&lt;char&gt; data_; public: explicit Buffer0(std::size_t n) : data_(n) {} };</code></pre>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> code của chính tool cũng sẽ có class giữ tài nguyên: handle DbgHelp, file log, bảng theo dõi. Hãy áp dụng RAII cho chúng. Ngoài ra, khi viết test case cho tool, các vi phạm Rule of 3 là nguồn tạo double free rất tự nhiên.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="a7">7. Smart pointer và vòng tham chiếu <span class="lv g">Cơ bản</span></h2>
+
+<h3>7.1 <code>std::unique_ptr</code>: sở hữu độc quyền</h3>
+<pre><code>#include &lt;memory&gt;
+auto p = std::make_unique&lt;Point&gt;(1, 2);   // tự delete khi p chết
+auto arr = std::make_unique&lt;int[]&gt;(100);  // tự delete[]
+// auto q = p;                            // lỗi biên dịch: không copy được
+auto q = std::move(p);                    // chuyển quyền sở hữu, p thành nullptr
+
+// custom deleter: dùng cho tài nguyên không phải bộ nhớ
+std::unique_ptr&lt;FILE, decltype(&amp;std::fclose)&gt; f(std::fopen("a.txt","r"), &amp;std::fclose);</code></pre>
+<ul>
+<li>Chi phí bằng 0 so với con trỏ thô (với deleter mặc định).</li>
+<li><code>release()</code> trả lại con trỏ thô và <strong>bỏ quyền sở hữu</strong>. Nếu không ai <code>delete</code> nó thì leak.</li>
+</ul>
+
+<h3>7.2 <code>std::shared_ptr</code>: sở hữu chung, đếm tham chiếu</h3>
+<pre><code>auto a = std::make_shared&lt;Point&gt;(1, 2);   // use_count = 1
+{
+    auto b = a;                            // use_count = 2
+}                                          // use_count = 1
+a.reset();                                 // use_count = 0: delete</code></pre>
+<p><strong>Control block:</strong> mỗi <code>shared_ptr</code> có một khối điều khiển chứa strong count, weak count và deleter.</p>
+<ul>
+<li><code>make_shared</code> cấp <strong>1 lần</strong>, gộp object và control block chung một khối.</li>
+<li><code>shared_ptr&lt;T&gt;(new T)</code> cấp <strong>2 lần</strong>.</li>
+</ul>
+<p>Điều này ảnh hưởng tới số lượng và kích thước khối mà tool của bạn nhìn thấy.</p>
+
+<h3>7.3 Vòng tham chiếu: leak dù dùng smart pointer</h3>
+<pre><code>struct Node {
+    std::shared_ptr&lt;Node&gt; next;
+    std::shared_ptr&lt;Node&gt; prev;   // vấn đề ở đây
+    ~Node() { std::puts("~Node"); }
+};
+
+int main() {
+    auto a = std::make_shared&lt;Node&gt;();
+    auto b = std::make_shared&lt;Node&gt;();
+    a-&gt;next = b;   // b.count = 2
+    b-&gt;prev = a;   // a.count = 2
+}   // a, b ra khỏi scope: mỗi count giảm còn 1, không bao giờ về 0.
+    // "~Node" KHÔNG được in: cả 2 node bị leak</code></pre>
+<pre><code>   a ──▶ [Node A] ──next──▶ [Node B] ◀── b
+              ▲                 │
+              └──────prev───────┘      (vòng kín: count không bao giờ về 0)</code></pre>
+
+<h3>7.4 <code>std::weak_ptr</code>: phá vòng</h3>
+<pre><code>struct Node {
+    std::shared_ptr&lt;Node&gt; next;
+    std::weak_ptr&lt;Node&gt;   prev;   // không tăng strong count
+};
+// dùng: if (auto p = node-&gt;prev.lock()) { ... }  // lock() trả shared_ptr, hoặc rỗng nếu đã chết</code></pre>
+<p>Quy tắc: quan hệ "cha sở hữu con" dùng <code>shared_ptr</code>/<code>unique_ptr</code>; quan hệ "con nhìn lên cha", observer hay cache dùng <code>weak_ptr</code> (hoặc con trỏ thô không sở hữu).</p>
+
+<h3>7.5 Các bẫy khác</h3>
+<ul>
+<li><strong>Tạo 2 <code>shared_ptr</code> từ cùng một con trỏ thô</strong> → 2 control block → double free. Dùng <code>std::enable_shared_from_this</code> khi cần lấy <code>shared_ptr</code> từ <code>this</code>.</li>
+<li><code>weak_ptr</code> vẫn giữ <strong>control block</strong> sống (với <code>make_shared</code> là giữ luôn cả khối nhớ của object) cho tới khi weak count về 0.</li>
+</ul>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> leak do vòng <code>shared_ptr</code> rất khó tìm bằng mắt. Tool sẽ báo các khối có kích thước bằng <code>sizeof(control block + Node)</code> được cấp từ <code>make_shared</code>. Call stack (phần F) sẽ chỉ ra chỗ gọi <code>make_shared</code>, từ đó bạn lần ra vòng.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="a8">8. Exception safety <span class="lv y">Trung cấp</span></h2>
+
+<h3>8.1 Ba mức đảm bảo (guarantee)</h3>
+<table>
+<tr><th>Mức</th><th>Ý nghĩa nếu có exception</th><th>Ví dụ</th></tr>
+<tr><td><strong>Nothrow</strong></td><td>Hàm không bao giờ ném</td><td>Destructor, <code>swap</code>, move constructor đánh dấu <code>noexcept</code></td></tr>
+<tr><td><strong>Strong</strong></td><td>Hoặc thành công, hoặc trạng thái <em>y như trước khi gọi</em> (commit-or-rollback)</td><td><code>vector::push_back</code> (nếu move của T là noexcept hoặc T copy được)</td></tr>
+<tr><td><strong>Basic</strong></td><td>Không leak, object vẫn hợp lệ, nhưng giá trị có thể đã thay đổi</td><td>Hầu hết các thao tác</td></tr>
+<tr><td>Không đảm bảo</td><td>Có thể leak, có thể hỏng</td><td>Code dùng con trỏ thô bừa bãi</td></tr>
+</table>
+
+<h3>8.2 Leak do exception: ví dụ thực tế</h3>
+<pre><code>// SAI: nếu new B ném, A bị leak
+void bad() {
+    A* a = new A;
+    B* b = new B;      // ném bad_alloc thì a không bao giờ được delete
+    use(a, b);
+    delete b; delete a;
+}
+
+// SAI tinh vi (trước C++17): thứ tự đánh giá đối số không xác định
+f(std::shared_ptr&lt;A&gt;(new A), g());   // có thể: new A, rồi g() ném, nên A bị leak
+
+// ĐÚNG
+void good() {
+    auto a = std::make_unique&lt;A&gt;();
+    auto b = std::make_unique&lt;B&gt;();
+    use(a.get(), b.get());
+}</code></pre>
+
+<h3>8.3 Kỹ thuật copy-and-swap cho strong guarantee</h3>
+<p>Làm mọi việc có thể ném trên một <strong>bản sao tạm</strong>, rồi <code>swap</code> (nothrow) bản sao vào object thật. Xem <code>operator=</code> trong ví dụ Rule of 5 ở trên.</p>
+
+<h3>8.4 <code>noexcept</code> và <code>std::bad_alloc</code></h3>
+<ul>
+<li><code>operator new</code> chuẩn ném <code>std::bad_alloc</code> khi thất bại. <code>std::set_new_handler</code> cho phép bạn can thiệp trước khi ném.</li>
+<li>Nếu một hàm <code>noexcept</code> lại ném, chương trình gọi <code>std::terminate</code>.</li>
+</ul>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong></p>
+<ol>
+<li><code>operator new</code> thay thế của bạn <strong>phải ném <code>std::bad_alloc</code></strong> khi <code>malloc</code> trả NULL (bản <code>nothrow</code> thì trả <code>nullptr</code>). Nếu không, bạn phá vỡ hợp đồng của chuẩn C++.</li>
+<li><code>operator delete</code> luôn là <code>noexcept</code>, nên code ghi log trong đó tuyệt đối không được ném.</li>
+<li>Test case "leak khi có exception" rất nên có trong bộ test.</li>
+</ol></div>
+
+<!-- ============================================================ -->
+<h2 id="a9">9. Move semantics, rvalue reference <span class="lv y">Trung cấp</span></h2>
+
+<h3>9.1 lvalue và rvalue</h3>
+<ul>
+<li><strong>lvalue:</strong> có tên, lấy được địa chỉ (<code>x</code>, <code>*p</code>, <code>arr[0]</code>).</li>
+<li><strong>rvalue:</strong> giá trị tạm, sắp chết (<code>42</code>, <code>a + b</code>, <code>std::string("hi")</code>, kết quả của <code>std::move(x)</code>).</li>
+<li><code>T&amp;&amp;</code> là <strong>rvalue reference</strong>: chỉ gắn được vào rvalue. Vì object sắp chết, ta được phép <em>"lấy trộm"</em> tài nguyên của nó.</li>
+</ul>
+
+<h3>9.2 Move giúp tránh cấp phát</h3>
+<pre><code>std::vector&lt;std::string&gt; v;
+std::string s(1000, 'x');      // 1 lần cấp phát 1000+ byte
+v.push_back(s);                // COPY: thêm 1 lần cấp phát nữa
+v.push_back(std::move(s));     // MOVE: chỉ chuyển con trỏ, 0 lần cấp phát; s giờ rỗng</code></pre>
+<p><code>std::move</code> <strong>không di chuyển gì cả</strong>. Nó chỉ là <code>static_cast&lt;T&amp;&amp;&gt;</code>, để chọn được overload move.</p>
+
+<h3>9.3 Moved-from object</h3>
+<p>Sau khi bị move, object ở trạng thái <em>"hợp lệ nhưng không xác định"</em>. Chỉ nên gán lại giá trị mới hoặc hủy nó. Move constructor tự viết phải đặt con trỏ của nguồn về <code>nullptr</code>, nếu không destructor của nguồn sẽ free vùng nhớ đã chuyển đi, gây double free.</p>
+
+<h3>9.4 Vì sao move constructor nên là <code>noexcept</code></h3>
+<p>Khi <code>vector</code> cần mở rộng, nó chỉ <em>move</em> các phần tử sang vùng mới nếu move constructor là <code>noexcept</code> (để giữ strong guarantee). Nếu không, nó sẽ <em>copy</em>: tốn bộ nhớ và chậm hơn.</p>
+
+<h3>9.5 Perfect forwarding (để hiểu <code>make_unique</code>/<code>emplace_back</code>)</h3>
+<pre><code>template &lt;class T, class... Args&gt;
+std::unique_ptr&lt;T&gt; my_make_unique(Args&amp;&amp;... args) {
+    return std::unique_ptr&lt;T&gt;(new T(std::forward&lt;Args&gt;(args)...));
+}</code></pre>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> khi đọc thống kê cấp phát, bạn sẽ thấy nhiều cấp phát thừa do copy thay vì move. Một tính năng mở rộng hay là báo "hot spot" cấp phát (phần C.3). Đồng thời, bảng theo dõi của bạn nên dùng move hoặc <code>emplace</code> để giảm overhead.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="a10">10. Container STL cấp phát bộ nhớ thế nào <span class="lv y">Trung cấp</span></h2>
+
+<h3>10.1 <code>std::vector</code>: size và capacity</h3>
+<pre><code>std::vector&lt;int&gt; v;
+for (int i = 0; i &lt; 10; ++i) {
+    v.push_back(i);
+    std::printf("size=%zu cap=%zu data=%p\n", v.size(), v.capacity(), (void*)v.data());
+}</code></pre>
+<ul>
+<li>Khi <code>size == capacity</code>, vector cấp một khối mới lớn hơn (MSVC tăng 1.5 lần, GCC tăng 2 lần), chuyển phần tử sang, rồi free khối cũ. Địa chỉ <code>data()</code> thay đổi, nên mọi con trỏ, iterator và reference cũ đều trở thành dangling.</li>
+<li><code>reserve(n)</code> cấp trước, tránh cấp lại nhiều lần.</li>
+<li><code>clear()</code> <strong>không trả bộ nhớ</strong>, chỉ đặt size = 0. Muốn trả hết thì dùng <code>shrink_to_fit()</code> hoặc <code>std::vector&lt;int&gt;().swap(v)</code>.</li>
+</ul>
+
+<h3>10.2 Các container khác</h3>
+<table>
+<tr><th>Container</th><th>Mô hình cấp phát</th></tr>
+<tr><td><code>std::vector</code></td><td>1 khối liên tục</td></tr>
+<tr><td><code>std::string</code></td><td><strong>SSO</strong> (Small String Optimization): chuỗi ≤ 15 ký tự (MSVC) nằm ngay trong object, không cấp heap</td></tr>
+<tr><td><code>std::list</code>, <code>std::map</code>, <code>std::set</code></td><td>1 lần cấp phát cho <em>mỗi node</em>, rất nhiều khối nhỏ</td></tr>
+<tr><td><code>std::unordered_map</code></td><td>Mảng bucket + 1 node mỗi phần tử; rehash thì cấp lại mảng bucket</td></tr>
+<tr><td><code>std::deque</code></td><td>Nhiều khối cố định + 1 mảng "map" quản lý các khối</td></tr>
+</table>
+<div class="box warn"><p><strong>Bẫy SSO khi test tool:</strong> <code>new std::string("abc")</code> rồi quên delete chỉ leak đúng <strong>1 khối</strong>, kích thước bằng <code>sizeof(std::string)</code> = 32 byte trên MSVC x64. Còn chuỗi dài 100 ký tự sẽ leak 2 khối: object và buffer ký tự.</p></div>
+
+<h3>10.3 <code>std::allocator</code> và allocator tùy chỉnh</h3>
+<p>Mọi container nhận tham số template <code>Allocator</code>. Mặc định là <code>std::allocator&lt;T&gt;</code>, bên dưới gọi <code>::operator new</code>. Vì vậy <strong>khi bạn thay thế <code>operator new</code> toàn cục, mọi container STL đều đi qua tool của bạn</strong>.</p>
+<pre><code>template &lt;class T&gt;
+struct LoggingAllocator {
+    using value_type = T;
+    LoggingAllocator() = default;
+    template &lt;class U&gt; LoggingAllocator(const LoggingAllocator&lt;U&gt;&amp;) {}
+    T* allocate(std::size_t n) {
+        std::printf("alloc %zu x %zu\n", n, sizeof(T));
+        return static_cast&lt;T*&gt;(::operator new(n * sizeof(T)));
+    }
+    void deallocate(T* p, std::size_t n) {
+        std::printf("free  %zu\n", n);
+        ::operator delete(p);
+    }
+};
+template &lt;class T, class U&gt; bool operator==(const LoggingAllocator&lt;T&gt;&amp;, const LoggingAllocator&lt;U&gt;&amp;) { return true; }
+template &lt;class T, class U&gt; bool operator!=(const LoggingAllocator&lt;T&gt;&amp;, const LoggingAllocator&lt;U&gt;&amp;) { return false; }
+
+std::vector&lt;int, LoggingAllocator&lt;int&gt;&gt; v;   // in ra mỗi lần vector cấp phát</code></pre>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> bảng theo dõi của tool (thường là <code>unordered_map</code>) cũng cấp phát qua <code>operator new</code>, tức là qua chính tool, gây đệ quy vô hạn. Cách giải quyết là cho bảng dùng một <strong>allocator riêng</strong> gọi thẳng <code>malloc</code> hoặc <code>HeapAlloc</code>, đúng như mẫu <code>LoggingAllocator</code> ở trên. Chi tiết ở <a href="B-allocation-mechanics.html#b7">phần B.7</a>.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="ex">Bài tập tự kiểm tra</h2>
+<ol>
+<li>Viết chương trình in địa chỉ của: một biến global, một biến static cục bộ, một biến cục bộ, một khối <code>new</code>. Ba vùng có nằm cách xa nhau không?</li>
+<li>Vì sao <code>p = realloc(p, n)</code> có thể gây leak? Viết lại cho đúng.</li>
+<li>Tạo <code>class Base</code> không có virtual destructor, cùng <code>Derived</code> chứa <code>std::vector&lt;int&gt;(1000)</code>. Gọi <code>delete</code> qua <code>Base*</code>, rồi bật <code>_CrtDumpMemoryLeaks()</code> (phần G.3) để xem leak.</li>
+<li>Viết class <code>IntArray</code> dùng con trỏ thô, cố tình chỉ có destructor (vi phạm Rule of 3), rồi copy nó. Chuyện gì xảy ra trong bản Debug?</li>
+<li>Tạo vòng <code>shared_ptr</code> giữa 2 object; xác nhận destructor không chạy; sửa bằng <code>weak_ptr</code>.</li>
+<li>In <code>capacity()</code> của <code>vector</code> sau mỗi lần <code>push_back</code> trên MSVC. Hệ số tăng là bao nhiêu?</li>
+<li>Với <code>std::string s = "short"</code> và <code>std::string l(100,'x')</code>, mỗi biến cấp heap bao nhiêu lần? Kiểm chứng bằng <code>LoggingAllocator</code> hoặc bằng cách overload <code>operator new</code> (phần B).</li>
+</ol>
+<details><summary>Gợi ý đáp án câu 2 và 6</summary>
+<p><strong>Câu 2:</strong> nếu realloc thất bại, nó trả NULL nhưng không free khối cũ. Gán thẳng vào <code>p</code> làm mất địa chỉ khối cũ. Hãy dùng biến tạm như ở mục 3.1.</p>
+<p><strong>Câu 6:</strong> MSVC tăng khoảng 1.5 lần: 1, 2, 3, 4, 6, 9, 13, 19...</p>
+</details>
+
+<p style="margin-top:3rem"><a href="index.html">← Mục lục</a> · Tiếp theo: <a href="B-allocation-mechanics.html">B. Cơ chế cấp phát →</a></p>
+</main>
+</body>
+</html>

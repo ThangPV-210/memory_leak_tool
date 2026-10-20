@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C. Cấu trúc dữ liệu cho tool</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--warn:#fffbeb;--danger:#fef2f2;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--warn:#2a2205;--danger:#2a0f0f;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2rem;line-height:1.25;margin-bottom:.3rem}
+h2{margin-top:3.2rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+h3{margin-top:2rem}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.5;font-size:.92em}
+pre code{background:none;padding:0;font-size:1em}
+.box{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+.box.warn{border-color:var(--yellow);background:var(--warn)}
+.box.danger{border-color:var(--red);background:var(--danger)}
+.box.tool{border-color:var(--green);background:var(--ok)}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.lv{font-size:.72em;font-weight:600;padding:.15em .6em;border-radius:99px;border:1px solid currentColor;margin-left:.5em;vertical-align:middle;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 20px;margin:1.5rem 0}
+nav.toc ol{margin:.4rem 0;padding-left:1.4rem}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+details{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:.6rem 0}
+summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-bottom:1rem;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">← Mục lục</a>
+<h1>C. Cấu trúc dữ liệu và thuật toán cho tool</h1>
+<p class="sub">Cách lưu hàng triệu bản ghi cấp phát hiệu quả, gom nhóm leak cho dễ đọc, thống kê bộ nhớ, và phát hiện leak bằng cách quét bộ nhớ như Valgrind.</p>
+
+<nav class="toc"><strong>Nội dung</strong>
+<ol>
+<li><a href="#c1">Hash map để tra địa chỉ O(1)</a></li>
+<li><a href="#c2">Hash table tự viết, không cấp phát (open addressing)</a></li>
+<li><a href="#c3">Gom nhóm leak theo vị trí / call stack</a></li>
+<li><a href="#c4">Thống kê: tổng byte, số lần, peak, histogram</a></li>
+<li><a href="#c5">Tra theo khoảng địa chỉ (interior pointer)</a></li>
+<li><a href="#c6">Quét bộ nhớ tìm con trỏ còn tham chiếu (reachability)</a></li>
+<li><a href="#ex">Bài tập tự kiểm tra</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="c1">1. Hash map để tra địa chỉ O(1) <span class="lv g">Cơ bản</span></h2>
+
+<h3>1.1 Vì sao cần</h3>
+<p>Mỗi lần <code>delete p</code>, tool phải tìm record của <code>p</code>. Một chương trình thật có thể giữ hàng trăm nghìn khối sống và thực hiện hàng triệu lần cấp phát mỗi giây.</p>
+<table>
+<tr><th>Cấu trúc</th><th>Thêm</th><th>Tìm/Xóa</th><th>Liệt kê</th><th>Ghi chú</th></tr>
+<tr><td>Mảng / vector không sắp xếp</td><td>O(1)</td><td><strong>O(n)</strong></td><td>O(n)</td><td>Quá chậm khi n lớn</td></tr>
+<tr><td>Danh sách liên kết intrusive (header)</td><td>O(1)</td><td>O(1) nếu có header</td><td>O(n)</td><td>Cách của phần B.10</td></tr>
+<tr><td><code>std::map</code> (cây đỏ đen)</td><td>O(log n)</td><td>O(log n)</td><td>O(n), có thứ tự</td><td>Hỗ trợ tra theo khoảng</td></tr>
+<tr><td><code>std::unordered_map</code></td><td>O(1) TB</td><td>O(1) TB</td><td>O(n)</td><td>Lựa chọn mặc định</td></tr>
+</table>
+
+<h3>1.2 Dùng <code>std::unordered_map</code> đúng cách</h3>
+<pre><code>// map_basic.cpp
+#include &lt;unordered_map&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+
+struct Record { std::size_t size; const char* file; int line; };
+
+int main() {
+    std::unordered_map&lt;void*, Record&gt; table;
+    table.reserve(1 &lt;&lt; 16);                 // cấp trước bucket: tránh rehash lúc đang chạy
+    table.max_load_factor(0.7f);
+
+    void* p = std::malloc(32);
+    table.emplace(p, Record{32, __FILE__, __LINE__});   // thêm
+
+    if (auto it = table.find(p); it != table.end()) {   // tìm (C++17 if-init)
+        std::printf("found %zu bytes from %s:%d\n", it-&gt;second.size, it-&gt;second.file, it-&gt;second.line);
+        table.erase(it);                                // xóa
+    }
+    std::free(p);
+    std::printf("remaining: %zu\n", table.size());
+}</code></pre>
+<ul>
+<li><strong>Load factor</strong> = số phần tử / số bucket. Vượt <code>max_load_factor</code> thì bảng <em>rehash</em>: cấp mảng bucket mới và chuyển toàn bộ phần tử. Việc này rất tốn kém, và nó cấp phát ngay bên trong <code>operator new</code> của bạn.</li>
+<li><code>std::unordered_map</code> dùng <strong>chaining</strong>: mỗi phần tử là một node riêng, nghĩa là mỗi lần thêm có 1 lần cấp phát. Đây là lý do nhiều tool tự viết bảng (mục 2).</li>
+<li>Nhớ phải dùng allocator riêng để tránh đệ quy (<a href="B-allocation-mechanics.html#b7">B.7</a>).</li>
+</ul>
+
+<h3>1.3 Hàm băm cho con trỏ</h3>
+<p>Địa chỉ heap trên x64 luôn chia hết cho 16, nên <strong>4 bit thấp luôn bằng 0</strong>. Nếu hash là <code>addr % buckets</code> với số bucket là lũy thừa của 2, 15/16 bucket sẽ trống.</p>
+<pre><code>struct PtrHash {
+    std::size_t operator()(const void* p) const noexcept {
+        auto x = reinterpret_cast&lt;std::uintptr_t&gt;(p);
+        x ^= x &gt;&gt; 33;                  // finalizer của MurmurHash3 / SplitMix64
+        x *= 0xff51afd7ed558ccdULL;
+        x ^= x &gt;&gt; 33;
+        x *= 0xc4ceb9fe1a85ec53ULL;
+        x ^= x &gt;&gt; 33;
+        return static_cast&lt;std::size_t&gt;(x);
+    }
+};
+// Đơn giản hơn nhưng vẫn ổn:  return (x &gt;&gt; 4) * 0x9E3779B97F4A7C15ULL;   (Fibonacci hashing)</code></pre>
+<div class="box"><p><code>std::hash&lt;void*&gt;</code> của MSVC dùng thuật toán FNV-1a trên từng byte, nên phân bố tốt nhưng chậm hơn. Còn <code>std::hash</code> của libstdc++ (GCC) trả về chính địa chỉ, và cần bảng có số bucket nguyên tố mới ổn.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="c2">2. Hash table tự viết, không cấp phát (open addressing) <span class="lv y">Trung cấp</span></h2>
+
+<h3>2.1 Ý tưởng</h3>
+<ul>
+<li>Mọi phần tử nằm trong <strong>một mảng phẳng</strong>, không có node riêng, nên không cấp phát khi thêm.</li>
+<li><strong>Linear probing:</strong> nếu ô <code>h</code> đã có người, thử <code>h+1</code>, <code>h+2</code>... Cách này thân thiện với cache CPU.</li>
+<li><strong>Xóa:</strong> không được làm trống ô ngay, vì sẽ làm đứt chuỗi probe. Có hai cách: đặt <em>tombstone</em>, hoặc dùng kỹ thuật <em>backward-shift deletion</em>.</li>
+<li>Mảng được cấp trực tiếp bằng <code>VirtualAlloc</code>/<code>HeapAlloc</code>/<code>malloc</code> gốc, không đi qua <code>operator new</code>.</li>
+</ul>
+
+<h3>2.2 Cài đặt</h3>
+<pre><code>// ptr_table.cpp
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstring&gt;
+
+struct Record { std::size_t size; const char* file; int line; };
+
+class PtrTable {
+    struct Slot { std::uintptr_t key; Record rec; };    // key 0 = trống
+    Slot*       slots_ = nullptr;
+    std::size_t cap_ = 0, count_ = 0;                   // cap_ luôn là lũy thừa của 2
+
+    static std::size_t hash(std::uintptr_t x) { return (std::size_t)((x &gt;&gt; 4) * 0x9E3779B97F4A7C15ULL); }
+
+    void grow() {
+        std::size_t ncap = cap_ ? cap_ * 2 : 1024;
+        Slot* old = slots_; std::size_t ocap = cap_;
+        slots_ = static_cast&lt;Slot*&gt;(std::calloc(ncap, sizeof(Slot)));   // calloc: key = 0
+        cap_ = ncap; count_ = 0;
+        for (std::size_t i = 0; i &lt; ocap; ++i)
+            if (old[i].key) insert(reinterpret_cast&lt;void*&gt;(old[i].key), old[i].rec);
+        std::free(old);
+    }
+public:
+    ~PtrTable() { std::free(slots_); }
+
+    void insert(void* p, const Record&amp; r) {
+        if ((count_ + 1) * 10 &gt; cap_ * 7) grow();       // giữ load factor ≤ 0.7
+        auto key = reinterpret_cast&lt;std::uintptr_t&gt;(p);
+        for (std::size_t i = hash(key) &amp; (cap_ - 1);; i = (i + 1) &amp; (cap_ - 1)) {
+            if (slots_[i].key == 0 || slots_[i].key == key) {
+                if (slots_[i].key == 0) ++count_;
+                slots_[i] = {key, r};
+                return;
+            }
+        }
+    }
+
+    Record* find(void* p) {
+        if (!cap_) return nullptr;
+        auto key = reinterpret_cast&lt;std::uintptr_t&gt;(p);
+        for (std::size_t i = hash(key) &amp; (cap_ - 1);; i = (i + 1) &amp; (cap_ - 1)) {
+            if (slots_[i].key == key) return &amp;slots_[i].rec;
+            if (slots_[i].key == 0) return nullptr;
+        }
+    }
+
+    bool erase(void* p) {                               // backward-shift: không cần tombstone
+        if (!cap_) return false;
+        auto key = reinterpret_cast&lt;std::uintptr_t&gt;(p);
+        std::size_t mask = cap_ - 1, i = hash(key) &amp; mask;
+        while (slots_[i].key != key) { if (!slots_[i].key) return false; i = (i + 1) &amp; mask; }
+        for (std::size_t j = (i + 1) &amp; mask; slots_[j].key; j = (j + 1) &amp; mask) {
+            std::size_t home = hash(slots_[j].key) &amp; mask;
+            // nếu "home" của j không nằm trong khoảng (i, j] (theo vòng tròn) thì dời j về i
+            bool between = (i &lt;= j) ? (i &lt; home &amp;&amp; home &lt;= j) : (i &lt; home || home &lt;= j);
+            if (!between) { slots_[i] = slots_[j]; i = j; }
+        }
+        slots_[i].key = 0; --count_;
+        return true;
+    }
+
+    template &lt;class F&gt; void for_each(F f) const {
+        for (std::size_t i = 0; i &lt; cap_; ++i)
+            if (slots_[i].key) f(reinterpret_cast&lt;void*&gt;(slots_[i].key), slots_[i].rec);
+    }
+    std::size_t size() const { return count_; }
+};
+
+int main() {
+    PtrTable t;
+    void* ptrs[5000];
+    for (int i = 0; i &lt; 5000; ++i) { ptrs[i] = std::malloc(16); t.insert(ptrs[i], {16, "x.cpp", i}); }
+    for (int i = 0; i &lt; 5000; i += 2) { t.erase(ptrs[i]); std::free(ptrs[i]); }
+    int found = 0;
+    for (int i = 1; i &lt; 5000; i += 2) found += t.find(ptrs[i]) != nullptr;
+    std::printf("size=%zu found=%d (expect 2500 2500)\n", t.size(), found);
+    for (int i = 1; i &lt; 5000; i += 2) std::free(ptrs[i]);
+}</code></pre>
+<div class="box warn"><p><code>grow()</code> trong ví dụ trên không thread-safe và có độ trễ lớn khi bảng to (phải chuyển toàn bộ). Một tool thật nên: (1) cấp trước dung lượng lớn bằng <code>VirtualAlloc(MEM_RESERVE)</code> rồi commit dần, hoặc (2) chia bảng thành nhiều shard (<a href="D-multithreading.html#d5">phần D.5</a>).</p></div>
+
+<!-- ============================================================ -->
+<h2 id="c3">3. Gom nhóm leak theo vị trí / call stack <span class="lv y">Trung cấp</span></h2>
+
+<h3>3.1 Vì sao cần gom nhóm</h3>
+<p>Một vòng lặp leak 10.000 lần sẽ sinh ra 10.000 dòng báo cáo giống hệt nhau. Thay vào đó, người dùng muốn thấy:</p>
+<pre><code>320,000 bytes in 10,000 blocks  ← main.cpp(42)  parse_line()
+    48 bytes in      1 block    ← config.cpp(17) load()</code></pre>
+
+<h3>3.2 Khóa gom nhóm (aggregation key)</h3>
+<table>
+<tr><th>Khóa</th><th>Ưu</th><th>Nhược</th></tr>
+<tr><td><code>(file, line)</code></td><td>Đơn giản. <code>__FILE__</code> là chuỗi hằng nên có thể so sánh bằng <em>con trỏ</em></td><td>Cần <code>#define new</code>; mọi leak trong STL bị dồn chung vào một nhóm</td></tr>
+<tr><td>Địa chỉ trả về đầu tiên (caller)</td><td>Không cần macro</td><td>Hay rơi vào hàm bọc như <code>std::allocator</code></td></tr>
+<tr><td><strong>Hash của cả call stack</strong></td><td>Chính xác nhất (cách của VLD, Valgrind, ASan)</td><td>Tốn chi phí chụp stack (phần F)</td></tr>
+</table>
+
+<h3>3.3 Kho stack dùng chung (stack depot)</h3>
+<p>Nhiều khối có <em>cùng</em> call stack. Thay vì lưu 16 địa chỉ cho mỗi khối, hãy lưu mỗi stack <strong>một lần</strong> trong một "depot" và cho mỗi khối giữ một <code>uint32_t stack_id</code>. AddressSanitizer gọi cấu trúc này là <em>StackDepot</em>.</p>
+<pre><code>struct StackTrace { std::uint32_t depth; void* frames[32]; };
+
+class StackDepot {
+    // key = hash(frames) → id; mảng id → StackTrace. Chỉ thêm, không bao giờ xóa.
+public:
+    std::uint32_t intern(void* const* frames, std::uint32_t depth);  // trả id có sẵn nếu trùng
+    const StackTrace&amp; get(std::uint32_t id) const;
+};</code></pre>
+
+<h3>3.4 Gom và sắp xếp khi báo cáo</h3>
+<pre><code>// aggregate.cpp
+#include &lt;cstdio&gt;
+#include &lt;vector&gt;
+#include &lt;map&gt;
+#include &lt;algorithm&gt;
+#include &lt;utility&gt;
+
+struct Leak  { std::size_t size; const char* file; int line; };
+struct Group { const char* file; int line; std::size_t blocks = 0, bytes = 0; };
+
+int main() {
+    std::vector&lt;Leak&gt; leaks;
+    for (int i = 0; i &lt; 1000; ++i) leaks.push_back({32, "parser.cpp", 42});
+    leaks.push_back({48, "config.cpp", 17});
+    for (int i = 0; i &lt; 3; ++i) leaks.push_back({1024, "cache.cpp", 88});
+
+    std::map&lt;std::pair&lt;const char*, int&gt;, Group&gt; groups;   // so sánh file theo con trỏ
+    for (const auto&amp; l : leaks) {
+        auto&amp; g = groups[{l.file, l.line}];
+        g.file = l.file; g.line = l.line; ++g.blocks; g.bytes += l.size;
+    }
+    std::vector&lt;Group&gt; sorted;
+    for (auto&amp; kv : groups) sorted.push_back(kv.second);
+    std::sort(sorted.begin(), sorted.end(), [](const Group&amp; a, const Group&amp; b) { return a.bytes &gt; b.bytes; });
+
+    for (const auto&amp; g : sorted)
+        std::printf("%10zu bytes in %6zu block(s)  %s(%d)\n", g.bytes, g.blocks, g.file, g.line);
+}</code></pre>
+<div class="box"><p>So sánh <code>const char*</code> theo con trỏ chỉ đúng khi cùng một chuỗi hằng được gộp lại một chỗ (MSVC <code>/GF</code>, bật mặc định với <code>/O1</code>/<code>/O2</code>). Hai file .cpp include cùng header vẫn có thể cho 2 con trỏ khác nhau. Cách an toàn là so sánh bằng <code>std::strcmp</code>.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="c4">4. Thống kê: tổng byte, số lần, peak, histogram <span class="lv y">Trung cấp</span></h2>
+
+<h3>4.1 Các chỉ số nên có</h3>
+<table>
+<tr><th>Chỉ số</th><th>Ý nghĩa</th><th>Cập nhật</th></tr>
+<tr><td><code>total_allocs</code> / <code>total_frees</code></td><td>Tổng số lần cấp/giải phóng từ đầu</td><td>+1 mỗi lần</td></tr>
+<tr><td><code>live_blocks</code> / <code>live_bytes</code></td><td>Đang sống (tại thời điểm thoát, đây chính là leak)</td><td>+/-</td></tr>
+<tr><td><code>peak_bytes</code></td><td>Đỉnh bộ nhớ, tức max của <code>live_bytes</code></td><td>So sánh sau mỗi lần cấp</td></tr>
+<tr><td>Histogram kích thước</td><td>Bao nhiêu khối 1-16B, 17-32B, ... Gợi ý chỗ nên dùng pool</td><td>Theo bucket lũy thừa 2</td></tr>
+<tr><td>Top N nơi cấp nhiều nhất</td><td>"Hot spot", kể cả khi không leak</td><td>Gom như mục 3</td></tr>
+</table>
+
+<h3>4.2 Peak an toàn đa luồng</h3>
+<pre><code>#include &lt;atomic&gt;
+std::atomic&lt;std::size_t&gt; g_live{0}, g_peak{0};
+
+void on_alloc(std::size_t n) {
+    std::size_t now = g_live.fetch_add(n, std::memory_order_relaxed) + n;
+    std::size_t peak = g_peak.load(std::memory_order_relaxed);
+    while (now &gt; peak &amp;&amp; !g_peak.compare_exchange_weak(peak, now, std::memory_order_relaxed)) {}
+}
+void on_free(std::size_t n) { g_live.fetch_sub(n, std::memory_order_relaxed); }</code></pre>
+<p>Vòng <code>compare_exchange_weak</code> chỉ ghi khi <code>now</code> lớn hơn peak hiện tại. Nếu có thread khác vừa cập nhật peak, giá trị <code>peak</code> được nạp lại và vòng lặp thử tiếp.</p>
+
+<h3>4.3 Histogram theo lũy thừa của 2</h3>
+<pre><code>#include &lt;bit&gt;     // C++20: std::bit_width
+std::atomic&lt;std::uint64_t&gt; g_hist[64];
+
+void hist_add(std::size_t n) {
+    unsigned b = n ? (unsigned)std::bit_width(n - 1) : 0;   // 1→0, 2→1, 3..4→2, 5..8→3, ...
+    g_hist[b].fetch_add(1, std::memory_order_relaxed);
+}
+// C++17 trên MSVC: dùng _BitScanReverse64 (&lt;intrin.h&gt;) thay cho bit_width</code></pre>
+<pre><code>   size      count
+   ≤16 B    ████████████████████  120,431
+   ≤32 B    ███████████            64,002
+   ≤64 B    ████                   21,880
+   ≤128 B   █                       4,100
+   ...</code></pre>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> leak là tính năng chính, nhưng thống kê (peak, hot spot) biến tool thành một <em>memory profiler</em> nhỏ. Đây là tính năng "ăn tiền" mà ít tool miễn phí trên Windows làm tốt.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="c5">5. Tra theo khoảng địa chỉ (interior pointer) <span class="lv y">Trung cấp</span></h2>
+<p>Hash map chỉ tìm được <strong>đúng</strong> địa chỉ đầu khối. Nhưng có những câu hỏi khác: "Địa chỉ <code>0x1234</code> nằm <em>bên trong</em> khối nào?" Ví dụ:</p>
+<ul>
+<li>Báo cáo lỗi overflow hay use-after-free tại một địa chỉ bất kỳ.</li>
+<li>Quét reachability (mục 6): một con trỏ trỏ vào <em>giữa</em> khối vẫn được tính là tham chiếu.</li>
+</ul>
+<pre><code>#include &lt;map&gt;
+std::map&lt;std::uintptr_t, std::size_t&gt; blocks;   // start → size, có thứ tự
+
+// tìm khối chứa addr
+auto find_containing(std::uintptr_t addr) -&gt; decltype(blocks)::iterator {
+    auto it = blocks.upper_bound(addr);   // khối đầu tiên có start &gt; addr
+    if (it == blocks.begin()) return blocks.end();
+    --it;                                 // khối có start ≤ addr gần nhất
+    return (addr &lt; it-&gt;first + it-&gt;second) ? it : blocks.end();
+}</code></pre>
+<p>Khi cần tra nhiều lần trên một tập cố định (lúc quét), cách nhanh hơn là: <strong>chép ra vector, sắp xếp một lần, rồi <code>std::upper_bound</code></strong>. Thao tác này O(log n) và không cấp phát thêm khi tra.</p>
+
+<!-- ============================================================ -->
+<h2 id="c6">6. Quét bộ nhớ tìm con trỏ còn tham chiếu (reachability) <span class="lv r">Nâng cao</span></h2>
+
+<h3>6.1 Vì sao "chưa free" chưa chắc là leak</h3>
+<p>Khi chương trình thoát, một khối chưa free có thể:</p>
+<ul>
+<li><strong>Vẫn còn con trỏ trỏ tới nó</strong> từ biến global, ví dụ cache hay singleton. Đây là bộ nhớ "cố ý giữ", ít nghiêm trọng.</li>
+<li><strong>Không còn con trỏ nào trỏ tới</strong>. Đây là leak thật, không thể giải phóng nữa.</li>
+</ul>
+<p>Valgrind Memcheck phân loại như sau:</p>
+<table>
+<tr><th>Loại</th><th>Ý nghĩa</th></tr>
+<tr><td><strong>Definitely lost</strong></td><td>Không có con trỏ nào trỏ tới. Leak chắc chắn</td></tr>
+<tr><td><strong>Indirectly lost</strong></td><td>Chỉ được trỏ bởi khối đã "lost", ví dụ các node của một cây bị mất gốc</td></tr>
+<tr><td><strong>Possibly lost</strong></td><td>Chỉ có con trỏ trỏ vào <em>giữa</em> khối (interior pointer)</td></tr>
+<tr><td><strong>Still reachable</strong></td><td>Vẫn có con trỏ tới đầu khối từ root. Thường là "cố ý giữ"</td></tr>
+</table>
+
+<h3>6.2 Thuật toán (giống mark phase của garbage collector)</h3>
+<ol>
+<li><strong>Root set:</strong> những vùng chắc chắn "sống":
+<ul>
+<li>Vùng <code>.data</code> và <code>.bss</code> của mọi module (biến global và static).</li>
+<li>Stack của mọi thread, từ con trỏ stack hiện tại lên đến đỉnh stack.</li>
+<li>Thanh ghi của mọi thread (con trỏ có thể chỉ nằm trong <code>RAX</code>, <code>RBX</code>...).</li>
+<li>Vùng TLS.</li>
+</ul></li>
+<li><strong>Quét bảo thủ (conservative scan):</strong> đọc root theo từng word 8 byte (đã căn lề). Word nào có giá trị trùng với một địa chỉ <em>bên trong</em> một khối đang theo dõi thì đánh dấu khối đó là <em>reachable</em> và đẩy vào hàng đợi.</li>
+<li><strong>Lan truyền:</strong> lấy từng khối trong hàng đợi, quét nội dung của nó theo cách tương tự (BFS/DFS).</li>
+<li>Khối không bao giờ được đánh dấu là <strong>lost</strong>.</li>
+</ol>
+<pre><code>// reach_scan.cpp: mô phỏng trên dữ liệu tự tạo (root là một mảng)
+#include &lt;cstdio&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdlib&gt;
+#include &lt;vector&gt;
+#include &lt;algorithm&gt;
+
+struct Block { std::uintptr_t start; std::size_t size; bool marked = false; };
+
+static Block* find_block(std::vector&lt;Block&gt;&amp; v, std::uintptr_t a) {
+    auto it = std::upper_bound(v.begin(), v.end(), a,
+                               [](std::uintptr_t x, const Block&amp; b) { return x &lt; b.start; });
+    if (it == v.begin()) return nullptr;
+    --it;
+    return a &lt; it-&gt;start + it-&gt;size ? &amp;*it : nullptr;
+}
+
+static void scan(std::vector&lt;Block&gt;&amp; blocks, const void* begin, std::size_t bytes, std::vector&lt;Block*&gt;&amp; work) {
+    auto* w = static_cast&lt;const std::uintptr_t*&gt;(begin);
+    for (std::size_t i = 0; i &lt; bytes / sizeof(std::uintptr_t); ++i)
+        if (Block* b = find_block(blocks, w[i]); b &amp;&amp; !b-&gt;marked) { b-&gt;marked = true; work.push_back(b); }
+}
+
+struct Node { Node* next; char pad[24]; };
+
+int main() {
+    std::vector&lt;Block&gt; blocks;
+    auto track = [&amp;](void* p, std::size_t n) { blocks.push_back({(std::uintptr_t)p, n}); return p; };
+
+    // "Root" giả lập: biến global của chương trình
+    void* roots[2] = {};
+    Node* a = (Node*)track(std::calloc(1, sizeof(Node)), sizeof(Node));
+    Node* b = (Node*)track(std::calloc(1, sizeof(Node)), sizeof(Node));
+    a-&gt;next = b;                               // root → a → b : reachable
+    roots[0] = a;
+    Node* lost1 = (Node*)track(std::calloc(1, sizeof(Node)), sizeof(Node));
+    Node* lost2 = (Node*)track(std::calloc(1, sizeof(Node)), sizeof(Node));
+    lost1-&gt;next = lost2;                       // lost1 → lost2, nhưng không ai trỏ lost1
+    lost1 = lost2 = nullptr;
+
+    std::sort(blocks.begin(), blocks.end(), [](auto&amp; x, auto&amp; y) { return x.start &lt; y.start; });
+    std::vector&lt;Block*&gt; work;
+    scan(blocks, roots, sizeof(roots), work);                    // bước 2: quét root
+    while (!work.empty()) {                                      // bước 3: lan truyền
+        Block* blk = work.back(); work.pop_back();
+        scan(blocks, (const void*)blk-&gt;start, blk-&gt;size, work);
+    }
+    for (auto&amp; blk : blocks)
+        std::printf("%p %zu bytes: %s\n", (void*)blk.start, blk.size, blk.marked ? "reachable" : "LOST");
+}</code></pre>
+
+<h3>6.3 Lấy root set thật trên Windows</h3>
+<table>
+<tr><th>Root</th><th>API / kỹ thuật</th></tr>
+<tr><td>Liệt kê module</td><td><code>EnumProcessModules</code> (psapi) hoặc <code>CreateToolhelp32Snapshot(TH32CS_SNAPMODULE)</code></td></tr>
+<tr><td>Vùng .data/.bss của module</td><td>Đọc PE header: <code>IMAGE_NT_HEADERS</code> → duyệt <code>IMAGE_SECTION_HEADER</code>, lấy section có cờ <code>IMAGE_SCN_MEM_WRITE</code> (<a href="G-windows-msvc.html#g8">phần G.8</a>)</td></tr>
+<tr><td>Liệt kê thread</td><td><code>CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD)</code></td></tr>
+<tr><td>Stack của thread</td><td><code>SuspendThread</code> + <code>GetThreadContext</code> để lấy <code>Rsp</code>; đỉnh stack lấy từ <code>NT_TIB::StackBase</code> (qua <code>NtQueryInformationThread</code>), hoặc <code>GetCurrentThreadStackLimits</code> cho thread hiện tại</td></tr>
+<tr><td>Thanh ghi</td><td>Các trường trong <code>CONTEXT</code> sau <code>GetThreadContext</code></td></tr>
+</table>
+<div class="box warn"><p><strong>Khó khăn thực tế:</strong></p>
+<ul>
+<li><strong>False negative</strong> (bỏ sót leak): một số nguyên tình cờ có giá trị giống một địa chỉ.</li>
+<li><strong>Con trỏ bị "che":</strong> XOR, nén, tagged pointer (bit thấp chứa cờ). Khi đó tool không nhận ra con trỏ.</li>
+<li>Phải <strong>dừng mọi thread</strong> khi quét. Nếu dừng một thread đang giữ lock của heap, chính tool có thể bị deadlock.</li>
+<li>Quét khi thoát chương trình: lúc đó nhiều global đã bị hủy và trỏ đến vùng rác.</li>
+</ul>
+<p>Vì vậy hầu hết tool trên Windows (VLD, CRT Debug Heap) <strong>không</strong> làm reachability, chỉ báo "chưa free". Đây là tính năng mở rộng có giá trị nếu bạn muốn tool khác biệt.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="ex">Bài tập tự kiểm tra</h2>
+<ol>
+<li>Đo thời gian chèn và xóa 1 triệu con trỏ bằng <code>std::unordered_map</code> (hash mặc định) với <code>PtrTable</code> ở mục 2. Chênh lệch bao nhiêu lần?</li>
+<li>Tại sao trong <code>PtrTable</code> ta dùng <code>key == 0</code> để đánh dấu ô trống mà không sợ trùng với địa chỉ thật?</li>
+<li>Viết <code>StackDepot</code> với <code>intern()</code> dùng hash của mảng frame (ví dụ FNV-1a trên các byte).</li>
+<li>Bổ sung histogram vào <code>tracker_v1</code> (phần B.10) và in ra cùng báo cáo leak.</li>
+<li>Trong <code>reach_scan.cpp</code>, cho <code>roots[1]</code> trỏ vào <em>giữa</em> <code>lost1</code> (<code>(char*)lost1 + 8</code>). Kết quả thay đổi thế nào? Thêm phân loại "possibly lost".</li>
+</ol>
+<details><summary>Gợi ý câu 2</summary>
+<p>Địa chỉ 0 là <code>nullptr</code>. Allocator không bao giờ trả về địa chỉ đó cho một khối hợp lệ, và <code>delete nullptr</code> bị bỏ qua trước khi tra bảng.</p>
+</details>
+
+<p style="margin-top:3rem"><a href="B-allocation-mechanics.html">← B. Cơ chế cấp phát</a> · <a href="index.html">Mục lục</a> · <a href="D-multithreading.html">D. Đa luồng →</a></p>
+</main>
+</body>
+</html>

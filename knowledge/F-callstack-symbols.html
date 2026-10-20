@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F. Call stack và symbol</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--warn:#fffbeb;--danger:#fef2f2;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--warn:#2a2205;--danger:#2a0f0f;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2rem;line-height:1.25;margin-bottom:.3rem}
+h2{margin-top:3.2rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+h3{margin-top:2rem}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.5;font-size:.92em}
+pre code{background:none;padding:0;font-size:1em}
+.box{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+.box.warn{border-color:var(--yellow);background:var(--warn)}
+.box.danger{border-color:var(--red);background:var(--danger)}
+.box.tool{border-color:var(--green);background:var(--ok)}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.lv{font-size:.72em;font-weight:600;padding:.15em .6em;border-radius:99px;border:1px solid currentColor;margin-left:.5em;vertical-align:middle;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 20px;margin:1.5rem 0}
+nav.toc ol{margin:.4rem 0;padding-left:1.4rem}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+details{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:.6rem 0}
+summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-bottom:1rem;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">← Mục lục</a>
+<h1>F. Call stack và symbol (Windows)</h1>
+<p class="sub">Cách trả lời câu hỏi "khối nhớ này được cấp từ đâu?" mà không cần <code>#define new</code>: chụp địa chỉ trả về trên stack, rồi đổi chúng thành tên hàm và file:dòng nhờ file PDB.</p>
+
+<nav class="toc"><strong>Nội dung</strong>
+<ol>
+<li><a href="#f1">Stack frame, return address, calling convention x64</a></li>
+<li><a href="#f2">CaptureStackBackTrace: chụp stack nhanh</a></li>
+<li><a href="#f3">DbgHelp: đổi địa chỉ thành tên hàm, file, dòng</a></li>
+<li><a href="#f4">File PDB, /Zi, /DEBUG: vì sao Release mất symbol</a></li>
+<li><a href="#f5">Inlining và tối ưu hóa làm sai lệch stack</a></li>
+<li><a href="#f6">StackWalk64, unwind info x64 và stack của thread khác</a></li>
+<li><a href="#f7">Thiết kế: chụp lúc cấp phát, resolve lúc báo cáo</a></li>
+<li><a href="#ex">Bài tập tự kiểm tra</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="f1">1. Stack frame, return address, calling convention x64 <span class="lv y">Trung cấp</span></h2>
+
+<h3>1.1 Lệnh <code>call</code> và <code>ret</code></h3>
+<ul>
+<li><code>call f</code> = đẩy <strong>địa chỉ của lệnh kế tiếp</strong> (return address) lên stack, rồi nhảy tới <code>f</code>.</li>
+<li><code>ret</code> = lấy return address ra khỏi stack và nhảy về đó.</li>
+</ul>
+<p>Vì vậy, tại bất kỳ thời điểm nào, trên stack có một <strong>chuỗi return address</strong>: hàm hiện tại được gọi từ đâu, hàm đó lại được gọi từ đâu, và cứ thế. Đó chính là <strong>call stack</strong>.</p>
+
+<h3>1.2 Microsoft x64 calling convention</h3>
+<table>
+<tr><th>Quy tắc</th><th>Chi tiết</th></tr>
+<tr><td>4 tham số đầu</td><td><code>RCX</code>, <code>RDX</code>, <code>R8</code>, <code>R9</code> (số nguyên/con trỏ); <code>XMM0</code>-<code>XMM3</code> (số thực)</td></tr>
+<tr><td>Tham số thứ 5 trở đi</td><td>Trên stack</td></tr>
+<tr><td>Giá trị trả về</td><td><code>RAX</code> (hoặc <code>XMM0</code>)</td></tr>
+<tr><td>Shadow space</td><td>Người gọi luôn dành 32 byte trên stack cho 4 tham số thanh ghi</td></tr>
+<tr><td>Căn lề</td><td><code>RSP</code> chia hết cho 16 <em>trước</em> lệnh <code>call</code></td></tr>
+<tr><td>Thanh ghi callee-saved</td><td><code>RBX, RBP, RDI, RSI, RSP, R12-R15, XMM6-15</code></td></tr>
+<tr><td><strong>Frame pointer</strong></td><td><strong>Không bắt buộc.</strong> MSVC x64 thường không dùng <code>RBP</code> làm frame pointer</td></tr>
+</table>
+<pre><code>       địa chỉ cao
+   ┌──────────────────────┐
+   │ ... frame của main   │
+   ├──────────────────────┤
+   │ return addr → main   │ ← do "call foo" trong main đẩy vào
+   │ biến cục bộ của foo  │
+   │ shadow space (32 B)  │
+   ├──────────────────────┤
+   │ return addr → foo    │ ← do "call operator new" trong foo đẩy vào
+   │ ... operator new     │ ← RSP hiện tại
+   └──────────────────────┘
+       địa chỉ thấp (stack mọc xuống)</code></pre>
+
+<h3>1.3 Vì sao không thể "đi theo RBP" trên x64</h3>
+<p>Trên x86 32-bit, mỗi frame thường có <code>push ebp; mov ebp, esp</code>, nên có thể lần theo chuỗi <code>[ebp]</code> → <code>[ebp+4]</code>. Trên x64 không có chuỗi này. Thay vào đó, mỗi hàm có <strong>unwind info</strong> lưu trong section <code>.pdata</code>/<code>.xdata</code> của file PE. Unwind info mô tả hàm đã trừ bao nhiêu byte khỏi RSP và đã lưu những thanh ghi nào. Windows dùng thông tin này để "tháo" từng frame (mục 6).</p>
+
+<h3>1.4 Intrinsic hữu ích</h3>
+<pre><code>#include &lt;intrin.h&gt;
+void* ret = _ReturnAddress();           // return address của hàm hiện tại (người gọi trực tiếp)
+void* frm = _AddressOfReturnAddress();  // địa chỉ ô stack chứa return address</code></pre>
+<p><code>_ReturnAddress()</code> trong <code>operator new</code> cho biết ngay "ai gọi new", chi phí bằng 0. Nhưng nó thường chỉ trả về <code>std::allocator</code> hoặc <code>std::_Allocate</code> chứ không phải code của người dùng.</p>
+
+<!-- ============================================================ -->
+<h2 id="f2">2. CaptureStackBackTrace: chụp stack nhanh <span class="lv y">Trung cấp</span></h2>
+<pre><code>#include &lt;windows.h&gt;
+USHORT WINAPI CaptureStackBackTrace(   // = RtlCaptureStackBackTrace trong ntdll
+    ULONG  FramesToSkip,               // bỏ qua N frame đầu (chính tool)
+    ULONG  FramesToCapture,            // tối đa (trên Windows cũ: &lt; 63)
+    PVOID* BackTrace,                  // mảng nhận các return address
+    PULONG BackTraceHash);             // (tùy chọn) hash của stack, rất tiện cho StackDepot</code></pre>
+<pre><code>void* frames[32];
+ULONG hash = 0;
+USHORT n = CaptureStackBackTrace(1, 32, frames, &amp;hash);   // bỏ frame của chính hàm này</code></pre>
+<table>
+<tr><th>Đặc điểm</th><th>Ý nghĩa với tool</th></tr>
+<tr><td><strong>Không cấp phát heap, không lock</strong></td><td>Gọi an toàn bên trong <code>operator new</code></td></tr>
+<tr><td>Nhanh: khoảng 1-5 µs cho 16-32 frame</td><td>Chấp nhận được trong bản debug; có thể thêm tùy chọn tắt hoặc lấy mẫu (sampling)</td></tr>
+<tr><td>Dùng unwind info (<code>RtlVirtualUnwind</code>)</td><td>Chạy đúng với code tối ưu hóa, không cần frame pointer</td></tr>
+<tr><td>Dừng khi gặp frame không có unwind info</td><td>Code JIT, hoặc code sinh động mà không đăng ký <code>RtlAddFunctionTable</code>, sẽ làm stack bị cụt</td></tr>
+<tr><td><code>BackTraceHash</code></td><td>Có sẵn một hash 32-bit để gom nhóm; vẫn phải so sánh đầy đủ khi hash trùng</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="f3">3. DbgHelp: đổi địa chỉ thành tên hàm, file, dòng <span class="lv y">Trung cấp</span></h2>
+
+<h3>3.1 Các hàm chính</h3>
+<table>
+<tr><th>Hàm</th><th>Vai trò</th></tr>
+<tr><td><code>SymSetOptions</code></td><td><code>SYMOPT_UNDNAME</code> (bỏ name mangling), <code>SYMOPT_DEFERRED_LOADS</code> (chỉ nạp PDB khi cần), <code>SYMOPT_LOAD_LINES</code> (cần để có số dòng)</td></tr>
+<tr><td><code>SymInitialize(hProcess, searchPath, TRUE)</code></td><td>Khởi tạo. <code>TRUE</code> = tự liệt kê mọi module đã nạp</td></tr>
+<tr><td><code>SymFromAddr</code></td><td>Địa chỉ → tên hàm + offset</td></tr>
+<tr><td><code>SymGetLineFromAddr64</code></td><td>Địa chỉ → file + dòng</td></tr>
+<tr><td><code>SymGetModuleInfo64</code></td><td>Địa chỉ → module (tên DLL/EXE, đường dẫn PDB)</td></tr>
+<tr><td><code>SymRefreshModuleList</code></td><td>Cập nhật khi có DLL mới được nạp</td></tr>
+<tr><td><code>SymCleanup</code></td><td>Giải phóng</td></tr>
+</table>
+
+<h3>3.2 Ví dụ hoàn chỉnh</h3>
+<pre><code>// stack_demo.cpp     biên dịch: cl /EHsc /Zi stack_demo.cpp
+#include &lt;windows.h&gt;
+#include &lt;dbghelp.h&gt;
+#include &lt;cstdio&gt;
+#pragma comment(lib, "dbghelp.lib")
+
+static void print_stack(void* const* frames, USHORT n) {
+    HANDLE proc = GetCurrentProcess();
+    alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256];
+    auto* sym = reinterpret_cast&lt;SYMBOL_INFO*&gt;(buf);
+    for (USHORT i = 0; i &lt; n; ++i) {
+        DWORD64 addr = reinterpret_cast&lt;DWORD64&gt;(frames[i]);
+        sym-&gt;SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym-&gt;MaxNameLen = 255;
+        DWORD64 disp = 0;
+        const char* name = SymFromAddr(proc, addr, &amp;disp, sym) ? sym-&gt;Name : "??";
+
+        IMAGEHLP_LINE64 line{}; line.SizeOfStruct = sizeof(line);
+        DWORD ldisp = 0;
+        if (SymGetLineFromAddr64(proc, addr - 1, &amp;ldisp, &amp;line))   // -1: xem mục 3.3
+            std::printf("  #%u %s(%lu): %s\n", i, line.FileName, line.LineNumber, name);
+        else
+            std::printf("  #%u 0x%llx %s+0x%llx\n", i, addr, name, disp);
+    }
+}
+
+__declspec(noinline) void leaf() {
+    void* frames[32];
+    USHORT n = CaptureStackBackTrace(0, 32, frames, nullptr);
+    print_stack(frames, n);
+}
+__declspec(noinline) void middle() { leaf(); }
+
+int main() {
+    SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+    if (!SymInitialize(GetCurrentProcess(), nullptr, TRUE)) {
+        std::printf("SymInitialize failed: %lu\n", GetLastError());
+        return 1;
+    }
+    middle();
+    SymCleanup(GetCurrentProcess());
+}</code></pre>
+<p>Kết quả (rút gọn):</p>
+<pre><code>  #0 C:\...\stack_demo.cpp(29): leaf
+  #1 C:\...\stack_demo.cpp(32): middle
+  #2 C:\...\stack_demo.cpp(40): main
+  #3 D:\a\_work\1\s\src\vctools\crt\vcstartup\src\startup\exe_common.inl(288): __scrt_common_main_seh
+  #4 0x7ff9... BaseThreadInitThunk+0x17
+  #5 0x7ff9... RtlUserThreadStart+0x2c</code></pre>
+
+<h3>3.3 Vì sao <code>addr - 1</code></h3>
+<p>Return address trỏ vào lệnh <em>sau</em> lệnh <code>call</code>. Lệnh đó có thể thuộc về dòng code kế tiếp, hoặc thậm chí thuộc hàm khác nếu <code>call</code> là lệnh cuối của hàm (noreturn). Trừ đi 1 sẽ đưa địa chỉ về <em>bên trong</em> lệnh <code>call</code>, nên cho ra đúng dòng gọi. Debugger nào cũng làm như vậy.</p>
+
+<h3>3.4 Symbol path và symbol server</h3>
+<ul>
+<li>DbgHelp tìm PDB theo thứ tự: tham số <code>searchPath</code>, biến môi trường <code>_NT_SYMBOL_PATH</code>, thư mục của module, đường dẫn PDB được ghi trong file exe.</li>
+<li>Để có symbol của DLL hệ thống (<code>ntdll</code>, <code>kernel32</code>, <code>ucrtbase</code>), dùng Microsoft Symbol Server:
+<pre><code>set _NT_SYMBOL_PATH=srv*C:\symbols*https://msdl.microsoft.com/download/symbols</code></pre>
+Cần có <code>symsrv.dll</code> nằm cạnh <code>dbghelp.dll</code>. Bản <code>dbghelp.dll</code> trong <code>C:\Windows\System32</code> thường cũ và không kèm symsrv; bản đầy đủ đi kèm "Debugging Tools for Windows" trong Windows SDK.</li>
+</ul>
+
+<div class="box danger"><p><strong>Mọi hàm DbgHelp đều KHÔNG thread-safe.</strong> Phải bao toàn bộ lời gọi DbgHelp bằng một lock riêng. Hơn nữa, <code>SymInitialize</code> và <code>SymFromAddr</code> <strong>có cấp phát heap</strong> và có thể gọi <code>LoadLibrary</code> (nạp symsrv). Vì vậy <strong>tuyệt đối không gọi chúng bên trong <code>operator new</code></strong>, và không gọi trong <code>DllMain</code>.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="f4">4. File PDB, /Zi, /DEBUG: vì sao Release mất symbol <span class="lv y">Trung cấp</span></h2>
+
+<h3>4.1 PDB là gì</h3>
+<p><strong>Program Database (.pdb)</strong> chứa: tên hàm và biến, kiểu dữ liệu, bảng ánh xạ địa chỉ ↔ file:dòng, thông tin inline. File exe chỉ lưu <em>đường dẫn</em> tới PDB cùng một <strong>GUID + Age</strong> để đảm bảo khớp đúng phiên bản.</p>
+
+<h3>4.2 Cờ biên dịch và link</h3>
+<table>
+<tr><th>Cờ</th><th>Ý nghĩa</th></tr>
+<tr><td><code>/Zi</code> (compiler)</td><td>Sinh thông tin debug vào một file PDB riêng của compiler (<code>vc140.pdb</code>)</td></tr>
+<tr><td><code>/Z7</code></td><td>Thông tin debug nằm luôn trong file .obj. Tiện cho static library</td></tr>
+<tr><td><code>/ZI</code></td><td>Như <code>/Zi</code> và hỗ trợ "Edit and Continue". Không dùng được với tối ưu hóa</td></tr>
+<tr><td><code>/DEBUG</code> (linker)</td><td><strong>Bắt buộc</strong> để linker tạo file PDB cuối cùng cho exe/dll</td></tr>
+<tr><td><code>/DEBUG:FULL</code> / <code>/DEBUG:FASTLINK</code></td><td>FULL: PDB độc lập, mang đi được. FASTLINK: chỉ tham chiếu .obj, nhanh nhưng cần giữ các file .obj</td></tr>
+<tr><td><code>/OPT:REF /OPT:ICF</code></td><td>Khi đã bật /DEBUG thì nên bật lại 2 cờ này cho Release (vì /DEBUG tắt chúng)</td></tr>
+</table>
+
+<h3>4.3 Vì sao Release "mất" symbol</h3>
+<ul>
+<li>Cấu hình Release mặc định của CMake không có <code>/Zi</code> và <code>/DEBUG</code>, nên không có PDB.</li>
+<li>PDB không được chép kèm khi deploy, hoặc đã bị build lại nên GUID không khớp.</li>
+<li>Code bị tối ưu hóa: hàm bị inline hoặc gộp (<code>/OPT:ICF</code> gộp các hàm giống nhau, nên 2 tên khác nhau có thể cùng 1 địa chỉ).</li>
+</ul>
+<pre><code># CMake: Release vẫn có PDB
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$&lt;$&lt;CONFIG:Debug,RelWithDebInfo,Release&gt;:ProgramDatabase&gt;")  # CMake ≥ 3.25
+target_link_options(myapp PRIVATE $&lt;$&lt;CONFIG:Release&gt;:/DEBUG /OPT:REF /OPT:ICF&gt;)
+# hoặc đơn giản: dùng cấu hình RelWithDebInfo</code></pre>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> trong tài liệu hướng dẫn của tool, hãy ghi rõ: <em>"Cần build với /Zi + /DEBUG để có file:dòng."</em> Khi không tìm thấy symbol, tool vẫn nên in <code>module!0xOFFSET</code>, tức là địa chỉ trừ base của module. Người dùng có thể tự tra offset này sau bằng PDB.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="f5">5. Inlining và tối ưu hóa làm sai lệch stack <span class="lv y">Trung cấp</span></h2>
+<table>
+<tr><th>Tối ưu hóa</th><th>Ảnh hưởng tới stack</th><th>Cách xử lý</th></tr>
+<tr><td><strong>Inlining</strong> (<code>/Ob2</code>, mặc định với <code>/O2</code>)</td><td>Hàm bị chép vào hàm gọi nó nên <strong>mất frame</strong>: stack nhảy từ <code>main</code> thẳng tới <code>operator new</code></td><td>DbgHelp ≥ 6.2: <code>SymAddrIncludeInlineTrace</code>, <code>SymQueryInlineTrace</code>, <code>SymFromInlineContext</code>, <code>SymGetLineFromInlineContext</code> để dựng lại các frame inline</td></tr>
+<tr><td><strong>Tail call</strong></td><td><code>return g(x);</code> biên dịch thành <code>jmp g</code>, nên frame của hàm hiện tại biến mất</td><td>Không khôi phục được. Báo cho người dùng biết</td></tr>
+<tr><td><strong>ICF</strong> (gộp hàm giống nhau)</td><td>Tên hàm sai: ra tên của một hàm khác có cùng code</td><td>Dùng <code>/OPT:NOICF</code> khi debug</td></tr>
+<tr><td>Hàm của chính tool bị inline</td><td>Số frame cần bỏ qua (<code>FramesToSkip</code>) thay đổi giữa Debug và Release</td><td>Đánh dấu hàm của tool <code>__declspec(noinline)</code>, hoặc bỏ frame theo <em>module</em> thay vì theo số lượng</td></tr>
+</table>
+<pre><code>// Bỏ frame theo module: mọi frame nằm trong module của tool đều bị lược bỏ
+HMODULE tool_mod = nullptr;
+GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                   reinterpret_cast&lt;LPCWSTR&gt;(&amp;some_tool_function), &amp;tool_mod);
+// sau đó, với mỗi frame: tìm module chứa nó, nếu là tool_mod thì bỏ qua</code></pre>
+
+<!-- ============================================================ -->
+<h2 id="f6">6. StackWalk64, unwind info x64 và stack của thread khác <span class="lv r">Nâng cao</span></h2>
+
+<h3>6.1 Tự unwind bằng RtlLookupFunctionEntry + RtlVirtualUnwind</h3>
+<p>Đây là thứ <code>CaptureStackBackTrace</code> làm bên trong. Viết tay sẽ giúp bạn hiểu cơ chế, và cho phép unwind từ một <code>CONTEXT</code> bất kỳ, ví dụ của thread khác hoặc lúc có exception.</p>
+<pre><code>// unwind_demo.cpp
+#include &lt;windows.h&gt;
+#include &lt;cstdio&gt;
+
+__declspec(noinline) void walk() {
+    CONTEXT ctx;
+    RtlCaptureContext(&amp;ctx);                    // thanh ghi hiện tại
+    for (int i = 0; i &lt; 32 &amp;&amp; ctx.Rip; ++i) {
+        std::printf("  #%d 0x%llx\n", i, ctx.Rip);
+        DWORD64 image_base = 0;
+        PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &amp;image_base, nullptr);  // tra .pdata
+        if (!fn) {                              // hàm lá (leaf): không có unwind info
+            ctx.Rip = *reinterpret_cast&lt;DWORD64*&gt;(ctx.Rsp);   // return address ở đỉnh stack
+            ctx.Rsp += 8;
+            continue;
+        }
+        PVOID handler_data; DWORD64 establisher;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, ctx.Rip, fn, &amp;ctx,
+                         &amp;handler_data, &amp;establisher, nullptr);   // "tháo" một frame
+    }
+}
+__declspec(noinline) void b() { walk(); }
+__declspec(noinline) void a() { b(); }
+int main() { a(); }</code></pre>
+
+<h3>6.2 StackWalk64 / StackWalkEx (DbgHelp)</h3>
+<ul>
+<li>API cấp cao, hỗ trợ nhiều kiến trúc (x86, x64, ARM64) và frame inline (<code>StackWalkEx</code>).</li>
+<li>Cần truyền <code>CONTEXT</code> ban đầu và các callback <code>SymFunctionTableAccess64</code>, <code>SymGetModuleBase64</code>.</li>
+<li><strong>Chậm hơn nhiều</strong> và không thread-safe. Chỉ dùng khi báo cáo, không dùng lúc cấp phát.</li>
+</ul>
+
+<h3>6.3 Stack của thread khác</h3>
+<pre><code>HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
+SuspendThread(th);                       // BẮT BUỘC: không đọc được stack của thread đang chạy
+CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_FULL;
+GetThreadContext(th, &amp;ctx);
+// ... unwind từ ctx như mục 6.1, hoặc StackWalk64 ...
+ResumeThread(th);</code></pre>
+<div class="box warn"><p>Trong lúc thread khác đang bị suspend, đừng cấp phát và đừng gọi hàm có lock. Thread bị dừng có thể đang giữ đúng lock đó (<a href="D-multithreading.html#d4">D.4</a>).</p></div>
+
+<!-- ============================================================ -->
+<h2 id="f7">7. Thiết kế: chụp lúc cấp phát, resolve lúc báo cáo <span class="lv y">Trung cấp</span></h2>
+<pre><code>operator new
+  ├─ CaptureStackBackTrace(skip, 32, frames, &amp;hash)      ← nhanh, không lock, không cấp phát
+  ├─ stack_id = depot.intern(frames, n, hash)             ← C.3, lock ngắn hoặc lock-free
+  └─ record { size, stack_id, seq, kind }
+
+report() (khi thoát chương trình)
+  ├─ SymInitialize (một lần)
+  ├─ gom leak theo stack_id                                ← C.3
+  ├─ với mỗi stack_id: resolve từng frame qua cache (địa chỉ → "file(line): func")
+  └─ in báo cáo; SymCleanup</code></pre>
+<table>
+<tr><th>Tối ưu</th><th>Lý do</th></tr>
+<tr><td>Cache địa chỉ → chuỗi đã resolve</td><td>Cùng một địa chỉ xuất hiện trong hàng nghìn stack</td></tr>
+<tr><td>Chỉ resolve stack của <em>leak</em>, không phải của mọi lần cấp phát</td><td>Số leak thường nhỏ hơn nhiều so với số lần cấp phát</td></tr>
+<tr><td>Cho phép cấu hình độ sâu stack (8/16/32/64)</td><td>Đánh đổi giữa tốc độ và độ chi tiết</td></tr>
+<tr><td>Lưu module base + offset thay vì địa chỉ tuyệt đối</td><td>Vẫn resolve được khi DLL đã bị unload lúc báo cáo (cần ghi lại danh sách module)</td></tr>
+</table>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> đây là bước nâng tool từ v2 (file:dòng nhờ macro) lên v3 (call stack đầy đủ, không cần sửa code người dùng). Visual Leak Detector hoạt động theo đúng mô hình này.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="ex">Bài tập tự kiểm tra</h2>
+<ol>
+<li>Biên dịch <code>stack_demo.cpp</code> với và không có <code>/Zi</code>. Kết quả khác nhau thế nào?</li>
+<li>Biên dịch <code>stack_demo.cpp</code> với <code>/O2</code> nhưng bỏ <code>__declspec(noinline)</code>. Frame <code>middle</code> còn không?</li>
+<li>So sánh kết quả của <code>unwind_demo.cpp</code> với <code>CaptureStackBackTrace</code>: các địa chỉ có trùng nhau không?</li>
+<li>Thêm call stack (16 frame) vào <code>tracker_v1</code>. Nhớ: chụp trong <code>alloc()</code>, còn resolve trong <code>report()</code>.</li>
+<li>Đặt <code>_NT_SYMBOL_PATH</code> trỏ tới Microsoft Symbol Server. Frame trong <code>ntdll.dll</code> có hiện tên đầy đủ không? (Gợi ý: cần <code>symsrv.dll</code>.)</li>
+<li>Đo thời gian 1 triệu lần gọi <code>CaptureStackBackTrace(0, 16, ...)</code>.</li>
+</ol>
+
+<p style="margin-top:3rem"><a href="E-program-lifetime.html">← E. Vòng đời chương trình</a> · <a href="index.html">Mục lục</a> · <a href="G-windows-msvc.html">G. Windows và MSVC →</a></p>
+</main>
+</body>
+</html>

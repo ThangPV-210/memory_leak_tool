@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E. Vòng đời chương trình</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--warn:#fffbeb;--danger:#fef2f2;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--warn:#2a2205;--danger:#2a0f0f;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2rem;line-height:1.25;margin-bottom:.3rem}
+h2{margin-top:3.2rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+h3{margin-top:2rem}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.5;font-size:.92em}
+pre code{background:none;padding:0;font-size:1em}
+.box{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+.box.warn{border-color:var(--yellow);background:var(--warn)}
+.box.danger{border-color:var(--red);background:var(--danger)}
+.box.tool{border-color:var(--green);background:var(--ok)}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.lv{font-size:.72em;font-weight:600;padding:.15em .6em;border-radius:99px;border:1px solid currentColor;margin-left:.5em;vertical-align:middle;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 20px;margin:1.5rem 0}
+nav.toc ol{margin:.4rem 0;padding-left:1.4rem}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+details{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:.6rem 0}
+summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-bottom:1rem;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">← Mục lục</a>
+<h1>E. Vòng đời chương trình và thời điểm báo cáo leak</h1>
+<p class="sub">Tool phải sẵn sàng <em>trước</em> lần cấp phát đầu tiên và in báo cáo <em>sau</em> lần giải phóng cuối cùng. Phần này giải thích chương trình C++ khởi động và kết thúc ra sao trên MSVC, và làm thế nào để chen tool vào đúng chỗ.</p>
+
+<nav class="toc"><strong>Nội dung</strong>
+<ol>
+<li><a href="#e1">Thứ tự khởi tạo và hủy biến static/global</a></li>
+<li><a href="#e2">Chương trình MSVC khởi động và kết thúc thế nào</a></li>
+<li><a href="#e3">Static initialization order fiasco</a></li>
+<li><a href="#e4">atexit, quick_exit và các cách thoát chương trình</a></li>
+<li><a href="#e5">#pragma init_seg: chen tool vào đúng thứ tự</a></li>
+<li><a href="#e6">False positive: bộ nhớ "cố ý giữ" đến lúc thoát</a></li>
+<li><a href="#ex">Bài tập tự kiểm tra</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="e1">1. Thứ tự khởi tạo và hủy biến static/global <span class="lv g">Cơ bản</span></h2>
+
+<h3>1.1 Hai pha khởi tạo</h3>
+<table>
+<tr><th>Pha</th><th>Gồm</th><th>Khi nào</th></tr>
+<tr><td><strong>Static initialization</strong></td><td>
+<ul style="margin:0;padding-left:1.1rem">
+<li><em>Zero-init:</em> mọi biến static mà không có giá trị khởi tạo đều bằng 0 (vùng <code>.bss</code>).</li>
+<li><em>Constant-init:</em> giá trị tính được lúc biên dịch (<code>constexpr</code>, literal, constructor <code>constexpr</code>).</li>
+</ul></td><td>Được "nướng" sẵn vào file exe, có sẵn <strong>trước cả khi chạy dòng code đầu tiên</strong></td></tr>
+<tr><td><strong>Dynamic initialization</strong></td><td>Những gì cần chạy code: gọi hàm, constructor không phải constexpr</td><td>Lúc khởi động, trước <code>main</code>, theo thứ tự bên dưới</td></tr>
+</table>
+<pre><code>int a;                          // zero-init       → có sẵn từ đầu
+int b = 42;                     // constant-init   → có sẵn từ đầu
+constexpr int c = 6 * 7;        // constant-init
+std::mutex mu;                  // constant-init (constructor constexpr) → có sẵn từ đầu
+int d = compute();              // dynamic-init    → chạy trước main
+std::string s = "hello";        // dynamic-init    → chạy trước main, có thể cấp phát!
+std::unordered_map&lt;int,int&gt; m;  // dynamic-init (constructor của MSVC cấp phát sentinel node)</code></pre>
+
+<h3>1.2 Thứ tự dynamic init</h3>
+<ul>
+<li><strong>Trong cùng một file .cpp:</strong> theo thứ tự <em>định nghĩa</em>, từ trên xuống.</li>
+<li><strong>Giữa các file .cpp khác nhau:</strong> <strong>không xác định</strong>. Trên MSVC thực tế nó phụ thuộc thứ tự file .obj truyền cho linker, nhưng không được trông vào điều đó.</li>
+<li><strong>Static cục bộ trong hàm:</strong> được khởi tạo <em>lần đầu tiên</em> luồng chạy đi qua khai báo. Từ C++11, việc này thread-safe ("magic statics").</li>
+</ul>
+
+<h3>1.3 Thứ tự hủy</h3>
+<p>Ngược với thứ tự <em>hoàn thành</em> khởi tạo. Object được tạo sau sẽ bị hủy trước. Cả static cục bộ trong hàm cũng tuân theo quy tắc này: nó được "xếp hàng" vào lúc hoàn thành khởi tạo.</p>
+<pre><code>// order.cpp
+#include &lt;cstdio&gt;
+struct Noisy {
+    const char* n;
+    explicit Noisy(const char* s) : n(s) { std::printf("ctor %s\n", n); }
+    ~Noisy() { std::printf("dtor %s\n", n); }
+};
+Noisy g1("g1");
+Noisy g2("g2");
+Noisy&amp; lazy() { static Noisy s("lazy"); return s; }
+
+int main() {
+    std::puts("main begin");
+    lazy();
+    std::puts("main end");
+}
+// ctor g1, ctor g2, main begin, ctor lazy, main end, dtor lazy, dtor g2, dtor g1</code></pre>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> trạng thái của tool (bảng, lock, bộ đếm) nên chỉ dùng <strong>static initialization</strong>: POD, zero-init hoặc constexpr. Khi đó tool sẵn sàng từ lần <code>new</code> đầu tiên, kể cả khi lần <code>new</code> đó nằm trong constructor của một biến global ở file khác.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="e2">2. Chương trình MSVC khởi động và kết thúc thế nào <span class="lv y">Trung cấp</span></h2>
+<pre><code>Kernel tạo process
+ └─ ntdll: LdrInitializeThunk
+     ├─ nạp các DLL phụ thuộc, gọi DllMain(DLL_PROCESS_ATTACH) cho từng DLL
+     │     (mỗi DLL cũng chạy constructor global của riêng nó ở đây)
+     └─ entry point của EXE: mainCRTStartup  (hoặc wmainCRTStartup, WinMainCRTStartup)
+          └─ __scrt_common_main_seh
+               ├─ khởi tạo CRT (heap, stdio, locale...)
+               ├─ _initterm_e(__xi_a, __xi_z)     ← initializer của C   (section .CRT$XI*)
+               ├─ _initterm  (__xc_a, __xc_z)     ← constructor global C++ (section .CRT$XC*)
+               ├─ main(argc, argv)
+               └─ exit(ret)
+                    ├─ chạy các hàm atexit theo thứ tự ngược (LIFO);
+                    │     destructor của global C++ cũng được đăng ký qua atexit
+                    ├─ _initterm(.CRT$XP*, .CRT$XT*)   ← pre-terminators / terminators
+                    ├─ flush và đóng stdio
+                    └─ ExitProcess
+                         └─ DllMain(DLL_PROCESS_DETACH) cho từng DLL (thứ tự ngược)</code></pre>
+
+<h3>2.1 Các section .CRT$X**</h3>
+<p>Linker gộp mọi section tên <code>.CRT$XCA</code>, <code>.CRT$XCB</code>, ..., <code>.CRT$XCZ</code> theo <strong>thứ tự bảng chữ cái</strong> của phần sau dấu <code>$</code>. CRT đặt <code>__xc_a</code> ở <code>.CRT$XCA</code> và <code>__xc_z</code> ở <code>.CRT$XCZ</code>, rồi gọi mọi con trỏ hàm nằm giữa chúng.</p>
+<table>
+<tr><th>Section</th><th>Ai dùng</th></tr>
+<tr><td><code>.CRT$XCA</code></td><td>Mốc đầu (<code>__xc_a</code>)</td></tr>
+<tr><td><code>.CRT$XCC</code></td><td><code>#pragma init_seg(compiler)</code>: dành riêng cho CRT và STL</td></tr>
+<tr><td><code>.CRT$XCL</code></td><td><code>#pragma init_seg(lib)</code>: dành cho thư viện bên thứ ba, <strong>đây là chỗ cho tool của bạn</strong></td></tr>
+<tr><td><code>.CRT$XCU</code></td><td>Mặc định: code của người dùng</td></tr>
+<tr><td><code>.CRT$XCZ</code></td><td>Mốc cuối (<code>__xc_z</code>)</td></tr>
+</table>
+
+<h3>2.2 Trong DLL</h3>
+<p>Entry point của DLL là <code>_DllMainCRTStartup</code>. Nó khởi tạo CRT, chạy các constructor global của DLL rồi mới gọi <code>DllMain</code> của bạn. Khi <code>DLL_PROCESS_DETACH</code>, nó gọi destructor global của DLL. Tất cả chạy trong <strong>loader lock</strong> (<a href="G-windows-msvc.html#g6">phần G.6</a>).</p>
+
+<!-- ============================================================ -->
+<h2 id="e3">3. Static initialization order fiasco <span class="lv y">Trung cấp</span></h2>
+
+<h3>3.1 Vấn đề</h3>
+<pre><code>// a.cpp
+std::string g_prefix = "LOG: ";
+
+// b.cpp
+extern std::string g_prefix;
+struct Logger { Logger() { std::printf("%s\n", g_prefix.c_str()); } };
+Logger g_logger;     // nếu b.cpp được khởi tạo trước a.cpp, g_prefix chưa được tạo: UB</code></pre>
+<p>Kết quả có thể chạy đúng ở máy bạn và crash ở máy khác. Chỉ cần đổi thứ tự file trong CMake là kết quả thay đổi.</p>
+
+<h3>3.2 Các cách giải quyết</h3>
+<table>
+<tr><th>Cách</th><th>Code</th><th>Ghi chú</th></tr>
+<tr><td><strong>Construct On First Use</strong></td><td><code>std::string&amp; prefix() { static std::string s = "LOG: "; return s; }</code></td><td>Phổ biến nhất. Nhưng thứ tự <em>hủy</em> vẫn có thể gây lỗi</td></tr>
+<tr><td><strong>Leaky singleton</strong></td><td><code>static auto* s = new std::string("LOG: "); return *s;</code></td><td>Không bao giờ hủy, nên không có lỗi thứ tự hủy. Nhưng tool sẽ <strong>báo nó là leak</strong> (mục 6)</td></tr>
+<tr><td><strong><code>constinit</code></strong> (C++20)</td><td><code>constinit int g = 42;</code></td><td>Compiler <em>bắt buộc</em> constant init, báo lỗi nếu không làm được</td></tr>
+<tr><td><strong><code>constexpr</code> constructor</strong></td><td><code>constexpr Tracker() = default;</code></td><td>Cho phép object có constructor mà vẫn được constant init</td></tr>
+<tr><td><strong>Nifty counter</strong> (Schwarz counter)</td><td>Header khai báo một biến static đếm số lần include; lần đầu tạo object bằng placement new, lần cuối thì hủy</td><td>Cách <code>std::cout</code> được đảm bảo dùng được trong constructor global</td></tr>
+</table>
+
+<h3>3.3 Nifty counter (để hiểu iostream)</h3>
+<pre><code>// tracker.h
+struct TrackerInit { TrackerInit(); ~TrackerInit(); };
+static TrackerInit s_tracker_init;     // mỗi file .cpp include header có một bản
+
+// tracker.cpp
+static int s_count;                    // zero-init: 0 từ đầu
+alignas(Tracker) static unsigned char s_buf[sizeof(Tracker)];
+Tracker&amp; g_tracker = reinterpret_cast&lt;Tracker&amp;&gt;(s_buf);
+TrackerInit::TrackerInit()  { if (s_count++ == 0) new (&amp;g_tracker) Tracker(); }  // file đầu tiên
+TrackerInit::~TrackerInit() { if (--s_count == 0) g_tracker.~Tracker(); }       // file cuối cùng</code></pre>
+
+<!-- ============================================================ -->
+<h2 id="e4">4. atexit, quick_exit và các cách thoát chương trình <span class="lv y">Trung cấp</span></h2>
+<table>
+<tr><th>Cách thoát</th><th>Destructor của object trên stack</th><th>Destructor global / hàm atexit</th><th>Flush stdio</th><th>DLL_PROCESS_DETACH</th></tr>
+<tr><td><code>return</code> từ <code>main</code></td><td>Có</td><td>Có</td><td>Có</td><td>Có</td></tr>
+<tr><td><code>std::exit(n)</code></td><td><strong>Không</strong></td><td>Có</td><td>Có</td><td>Có</td></tr>
+<tr><td><code>std::quick_exit(n)</code></td><td>Không</td><td>Không; chỉ chạy hàm <code>at_quick_exit</code></td><td>Không chắc</td><td>Có</td></tr>
+<tr><td><code>_exit(n)</code> / <code>std::_Exit</code></td><td>Không</td><td>Không</td><td>Không</td><td>Có</td></tr>
+<tr><td><code>std::abort()</code>, <code>std::terminate()</code></td><td>Không</td><td>Không</td><td>Không</td><td>Không</td></tr>
+<tr><td><code>ExitProcess(n)</code></td><td>Không</td><td>Không</td><td>Không</td><td>Có</td></tr>
+<tr><td><code>TerminateProcess</code>, crash</td><td>Không</td><td>Không</td><td>Không</td><td><strong>Không</strong></td></tr>
+</table>
+
+<h3>4.1 <code>atexit</code></h3>
+<pre><code>#include &lt;cstdlib&gt;
+void report_leaks();
+int main() {
+    std::atexit(report_leaks);    // chạy khi exit, theo thứ tự LIFO với destructor global
+}</code></pre>
+<div class="box warn"><p>Hàm đăng ký <code>atexit</code> <strong>sớm</strong> sẽ chạy <strong>muộn</strong>. Muốn báo cáo sau mọi destructor global của người dùng, tool phải đăng ký <em>trước</em> khi các constructor của họ chạy. Đó chính là việc <code>init_seg</code> giải quyết (mục 5).</p></div>
+
+<h3>4.2 Báo cáo khi chương trình crash hoặc bị kill</h3>
+<p>Khi chương trình crash, không có hook nào ở trên chạy. Các lựa chọn:</p>
+<ul>
+<li><code>SetUnhandledExceptionFilter</code>: hook khi có exception SEH không được bắt.</li>
+<li>Ghi log liên tục ra file hoặc shared memory, rồi dùng một tool bên ngoài để đọc.</li>
+<li>Kiến trúc "tool là process riêng", dùng Debug API như ở <a href="G-windows-msvc.html#g11">phần G.11</a>.</li>
+</ul>
+<p>Trong thực tế, leak thường chỉ được báo khi chương trình thoát bình thường.</p>
+
+<!-- ============================================================ -->
+<h2 id="e5">5. #pragma init_seg: chen tool vào đúng thứ tự <span class="lv y">Trung cấp</span></h2>
+
+<h3>5.1 Ý tưởng</h3>
+<ol>
+<li>Đặt object "khởi tạo tool" vào <code>.CRT$XCL</code> (<code>init_seg(lib)</code>). Nó được tạo <em>trước</em> mọi global của người dùng (nằm ở <code>.CRT$XCU</code>).</li>
+<li>Vì được tạo trước, destructor của nó được đăng ký atexit trước, nên chạy <em>sau</em> mọi destructor global của người dùng.</li>
+<li>Báo cáo leak đặt trong destructor đó.</li>
+</ol>
+<pre><code>// lifetime_tool.cpp: phần "tool" (file riêng, vì pragma áp dụng cho cả file)
+#include &lt;cstdio&gt;
+#pragma warning(disable : 4073)   // "initializers put in library initialization area": cố ý
+#pragma init_seg(lib)
+
+struct ToolLifetime {
+    ToolLifetime()  { std::puts("[tool] start (before user globals)"); }
+    ~ToolLifetime() { std::puts("[tool] REPORT LEAKS (after user globals destroyed)"); }
+};
+ToolLifetime g_tool_lifetime;</code></pre>
+<pre><code>// lifetime_user.cpp: chương trình của người dùng
+#include &lt;cstdio&gt;
+struct UserGlobal {
+    UserGlobal()  { std::puts("user global ctor"); }
+    ~UserGlobal() { std::puts("user global dtor"); }
+};
+UserGlobal g_user;
+
+int main() { std::puts("main"); }</code></pre>
+<p>Biên dịch: <code>cl /EHsc lifetime_tool.cpp lifetime_user.cpp</code>. Kết quả:</p>
+<pre><code>[tool] start (before user globals)
+user global ctor
+main
+user global dtor
+[tool] REPORT LEAKS (after user globals destroyed)</code></pre>
+<div class="box warn"><p><strong>Vì sao vẫn có false positive:</strong> CRT và STL dùng <code>init_seg(compiler)</code> (<code>.CRT$XCC</code>), nằm <em>trước</em> <code>lib</code>. Đối tượng của chúng sẽ bị hủy <em>sau</em> báo cáo của bạn, nên lúc báo cáo các khối của chúng vẫn còn sống. Thêm vào đó, static cục bộ trong hàm được tạo lười sau khi tool khởi động, và bị hủy trước tool, nên các static này lại không gây vấn đề.</p></div>
+
+<h3>5.2 Các chiến lược khác</h3>
+<table>
+<tr><th>Chiến lược</th><th>Ưu</th><th>Nhược</th></tr>
+<tr><td><code>init_seg(lib)</code> + destructor</td><td>Chuẩn, đúng thứ tự với global của người dùng</td><td>Chỉ dùng được trên MSVC; thoát bằng <code>ExitProcess</code> thì không chạy</td></tr>
+<tr><td>Báo cáo trong <code>DLL_PROCESS_DETACH</code> của một DLL tool</td><td>Chạy rất muộn, sau toàn bộ <code>exit()</code> của EXE</td><td>Đang giữ loader lock: không được gọi nhiều API (DbgHelp có thể cần <code>LoadLibrary</code>)</td></tr>
+<tr><td>Tự thêm con trỏ hàm vào <code>.CRT$XTY</code> (terminator)</td><td>Chạy sau gần như mọi thứ của CRT</td><td>Hack, phụ thuộc vào nội bộ CRT</td></tr>
+<tr><td>Không bao giờ hủy trạng thái của tool</td><td>Các lần free muộn vẫn được ghi nhận đúng</td><td>Phải kết hợp với cách khác để có thời điểm in báo cáo</td></tr>
+</table>
+<div class="box tool"><p><strong>Khuyến nghị cho memory_leak_tool:</strong> dùng <code>init_seg(lib)</code> cho thời điểm báo cáo, và giữ trạng thái tool không bao giờ hủy (POD, không có destructor). Nhờ vậy, nếu có <code>delete</code> nào chạy <em>sau</em> báo cáo, tool vẫn xử lý được mà không crash.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="e6">6. False positive: bộ nhớ "cố ý giữ" đến lúc thoát <span class="lv y">Trung cấp</span></h2>
+
+<h3>6.1 Nguồn false positive hay gặp</h3>
+<table>
+<tr><th>Nguồn</th><th>Ví dụ</th></tr>
+<tr><td>CRT và STL nội bộ</td><td>Locale facet, buffer của <code>std::cout</code>, cấu trúc của <code>std::thread</code>, <code>std::filesystem</code></td></tr>
+<tr><td>Leaky singleton</td><td><code>static Foo* inst = new Foo;</code>, cố ý không hủy để tránh lỗi thứ tự hủy</td></tr>
+<tr><td>Thư viện bên thứ ba</td><td>Nhiều thư viện (Qt, protobuf...) có bộ nhớ toàn cục chỉ giải phóng khi gọi một hàm <code>shutdown()</code></td></tr>
+<tr><td>Thread chưa kết thúc</td><td>Thread <code>detach</code> còn giữ bộ nhớ</td></tr>
+<tr><td>Bộ nhớ được giải phóng <em>sau</em> báo cáo</td><td>Global trong <code>init_seg(compiler)</code>, DLL được unload sau EXE</td></tr>
+</table>
+
+<h3>6.2 Kỹ thuật lọc</h3>
+<ol>
+<li><strong>Checkpoint / baseline:</strong> chụp "ảnh" tập khối đang sống ở một thời điểm (ví dụ đầu <code>main</code>). Báo cáo chỉ liệt kê các khối được cấp <em>sau</em> checkpoint và chưa free. MSVC CRT có sẵn <code>_CrtMemCheckpoint</code> và <code>_CrtMemDifference</code>.
+<pre><code>void mlt_checkpoint();   // ghi lại seq hiện tại
+// báo cáo: chỉ in record có seq &gt; checkpoint_seq</code></pre></li>
+<li><strong>Bỏ qua theo module:</strong> bỏ qua khối có call stack đi qua <code>ucrtbase.dll</code>, <code>msvcp140.dll</code>... (cần phần F).</li>
+<li><strong>Suppression file</strong> (kiểu Valgrind): danh sách các mẫu hàm hoặc file cần bỏ qua, do người dùng cung cấp.
+<pre><code># mlt.supp
+fun:std::locale::*
+fun:*Qt*::*Private*
+file:third_party/*</code></pre></li>
+<li><strong>API đánh dấu:</strong> <code>mlt_ignore(ptr)</code> để người dùng tự đánh dấu khối cố ý giữ, hoặc một vùng RAII <code>mlt::IgnoreScope</code> để mọi cấp phát trong scope không bị tính.</li>
+<li><strong>Reachability</strong> (C.6): khối còn được trỏ từ global thì xếp vào loại "still reachable" thay vì leak.</li>
+<li><strong>Kiểm tra nhiều lần chạy:</strong> leak thật thường <em>tăng</em> theo khối lượng công việc, còn false positive thì cố định.</li>
+</ol>
+<div class="box"><p>VLD làm như sau: chỉ theo dõi các module được bật, mặc định bỏ qua cấp phát từ CRT, và có tùy chọn <code>ReportTo</code>, <code>SkipHeapFreeLeaks</code>... Hãy đọc file cấu hình <code>vld.ini</code> của nó để lấy ý tưởng (<a href="H-debug-tools.html">phần H</a>).</p></div>
+
+<!-- ============================================================ -->
+<h2 id="ex">Bài tập tự kiểm tra</h2>
+<ol>
+<li>Chạy <code>order.cpp</code>. Dự đoán và xác nhận thứ tự in ra.</li>
+<li>Tạo 2 file <code>a.cpp</code> và <code>b.cpp</code> gây SIOF như mục 3.1. Đổi thứ tự file trong lệnh <code>cl</code>: kết quả có thay đổi không? Sửa bằng Construct On First Use.</li>
+<li>Biên dịch <code>lifetime_tool.cpp</code> + <code>lifetime_user.cpp</code>. Sau đó gọi <code>std::exit(0)</code> và <code>ExitProcess(0)</code> trong <code>main</code>: dòng "REPORT LEAKS" có còn in không?</li>
+<li>Tích hợp <code>init_seg(lib)</code> vào <code>tracker_v1</code> (phần B.10) để báo cáo tự động. Có những khối nào bị báo nhầm (ví dụ khi dùng <code>std::cout</code>)?</li>
+<li>Cài đặt <code>mlt_checkpoint()</code> và chỉ báo cáo leak sau checkpoint.</li>
+</ol>
+<details><summary>Gợi ý câu 3</summary>
+<p>Với <code>std::exit(0)</code>: vẫn in, vì destructor global và hàm atexit vẫn chạy. Với <code>ExitProcess(0)</code>: không in. Muốn bắt cả trường hợp này, tool cần báo cáo trong <code>DLL_PROCESS_DETACH</code> của một DLL.</p>
+</details>
+
+<p style="margin-top:3rem"><a href="D-multithreading.html">← D. Đa luồng</a> · <a href="index.html">Mục lục</a> · <a href="F-callstack-symbols.html">F. Call stack và symbol →</a></p>
+</main>
+</body>
+</html>

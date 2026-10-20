@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>H. Công cụ debug và profiling</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--warn:#fffbeb;--danger:#fef2f2;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--warn:#2a2205;--danger:#2a0f0f;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2rem;line-height:1.25;margin-bottom:.3rem}
+h2{margin-top:3.2rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+h3{margin-top:2rem}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.5;font-size:.92em}
+pre code{background:none;padding:0;font-size:1em}
+.box{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+.box.warn{border-color:var(--yellow);background:var(--warn)}
+.box.danger{border-color:var(--red);background:var(--danger)}
+.box.tool{border-color:var(--green);background:var(--ok)}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.lv{font-size:.72em;font-weight:600;padding:.15em .6em;border-radius:99px;border:1px solid currentColor;margin-left:.5em;vertical-align:middle;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 20px;margin:1.5rem 0}
+nav.toc ol{margin:.4rem 0;padding-left:1.4rem}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+details{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:.6rem 0}
+summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-bottom:1rem;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">← Mục lục</a>
+<h1>H. Công cụ debug và profiling</h1>
+<p class="sub">Các công cụ có sẵn để bạn (1) debug chính tool của mình, (2) đối chiếu kết quả với tool chuẩn, và (3) học kiến trúc từ những tool đã thành công.</p>
+
+<nav class="toc"><strong>Nội dung</strong>
+<ol>
+<li><a href="#h1">Debug bằng Visual Studio / VS Code</a></li>
+<li><a href="#h2">AddressSanitizer trên MSVC</a></li>
+<li><a href="#h3">Visual Leak Detector, Dr. Memory, Application Verifier</a></li>
+<li><a href="#h4">WinDbg, !heap, UMDH</a></li>
+<li><a href="#h5">Học kiến trúc từ VLD, Valgrind, ASan</a></li>
+<li><a href="#ex">Bài tập tự kiểm tra</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="h1">1. Debug bằng Visual Studio / VS Code <span class="lv g">Cơ bản</span></h2>
+
+<h3>1.1 Chọn môi trường</h3>
+<table>
+<tr><th>Môi trường</th><th>Cài thêm</th><th>Ghi chú</th></tr>
+<tr><td><strong>VS Code</strong> + extension "C/C++" (Microsoft)</td><td>Chỉ cần extension. Bạn đã có MSVC Build Tools</td><td>Debugger <code>cppvsdbg</code> dùng chung engine với Visual Studio</td></tr>
+<tr><td><strong>Visual Studio Community</strong></td><td>Bộ cài lớn (vài GB)</td><td>Có thêm Diagnostic Tools (snapshot heap), Memory window và Parallel Stacks mạnh hơn</td></tr>
+</table>
+
+<h3>1.2 Cấu hình VS Code: <code>.vscode/launch.json</code></h3>
+<pre><code>{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug tracker",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/Debug/tracker_test.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ]
+}</code></pre>
+<p>Chương trình phải được build với <code>/Zi</code> + <code>/DEBUG</code> (cấu hình Debug của CMake đã có sẵn). Nếu dùng extension CMake Tools, chỉ cần bấm "Debug" trên thanh trạng thái.</p>
+
+<h3>1.3 Các tính năng cần thành thạo</h3>
+<table>
+<tr><th>Tính năng</th><th>Dùng khi</th></tr>
+<tr><td><strong>Breakpoint</strong> (F9)</td><td>Dừng ở một dòng</td></tr>
+<tr><td><strong>Conditional breakpoint</strong></td><td>Chỉ dừng khi điều kiện đúng, ví dụ <code>n == 100</code> trong <code>operator new</code>, hoặc <code>h-&gt;seq == 1234</code></td></tr>
+<tr><td><strong>Hit count</strong></td><td>Dừng ở lần thứ N đi qua dòng đó</td></tr>
+<tr><td><strong>Tracepoint / Logpoint</strong></td><td>In ra thông báo mà không dừng chương trình</td></tr>
+<tr><td><strong>Data breakpoint</strong></td><td>Dừng khi <em>một địa chỉ bị ghi</em>. Dùng thanh ghi debug phần cứng (tối đa 4 cái, mỗi cái 1/2/4/8 byte). <strong>Vũ khí số 1 để tìm ai ghi đè guard byte hoặc ghi sau khi free</strong></td></tr>
+<tr><td><strong>Watch</strong></td><td>Theo dõi biểu thức: <code>*h</code>, <code>(char*)p,32</code> (xem 32 phần tử), <code>p,x</code> (hệ hex)</td></tr>
+<tr><td><strong>Memory window</strong></td><td>Xem byte thô tại một địa chỉ, để thấy các pattern <code>CD</code>/<code>DD</code>/<code>FD</code></td></tr>
+<tr><td><strong>Call Stack</strong></td><td>Đối chiếu với call stack mà tool của bạn chụp được (phần F)</td></tr>
+<tr><td><strong>Threads / Parallel Stacks</strong></td><td>Tìm deadlock: xem thread nào đang chờ lock nào (D.4)</td></tr>
+<tr><td><strong>Exception settings</strong></td><td>Bật "break when thrown" cho Access Violation, <code>std::bad_alloc</code></td></tr>
+</table>
+
+<h3>1.4 Quy trình tìm "ai ghi đè guard byte"</h3>
+<ol>
+<li>Tool báo <code>OVERRUN</code> ở khối có <code>seq = 57</code>.</li>
+<li>Đặt conditional breakpoint trong hàm <code>alloc()</code> của tool: <code>h-&gt;seq == 57</code>.</li>
+<li>Khi dừng, lấy địa chỉ của back guard (<code>user + n</code>) và đặt data breakpoint 8 byte tại đó.</li>
+<li>Bấm Continue. Debugger sẽ dừng <strong>đúng dòng code ghi tràn</strong>.</li>
+</ol>
+<div class="box"><p>Để <code>seq</code> lặp lại giống nhau giữa các lần chạy, chương trình phải chạy <strong>xác định</strong> (deterministic): cùng input, cùng số thread. Đây cũng là lý do CRT có <code>_CrtSetBreakAlloc</code>.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="h2">2. AddressSanitizer trên MSVC <span class="lv y">Trung cấp</span></h2>
+
+<h3>2.1 ASan là gì</h3>
+<p>ASan là công cụ <strong>chèn code kiểm tra lúc biên dịch</strong>: trước mỗi lệnh đọc/ghi bộ nhớ, compiler thêm một lệnh kiểm tra "shadow memory". Nó bắt lỗi ngay tại lệnh sai, với overhead khoảng 2 lần về tốc độ và 2-3 lần về bộ nhớ.</p>
+<table>
+<tr><th>Lỗi</th><th>ASan trên MSVC</th></tr>
+<tr><td>Heap buffer overflow / underflow</td><td>✅</td></tr>
+<tr><td>Stack buffer overflow, global overflow</td><td>✅</td></tr>
+<tr><td>Use-after-free</td><td>✅ (nhờ quarantine)</td></tr>
+<tr><td>Double free, invalid free</td><td>✅</td></tr>
+<tr><td>alloc-dealloc mismatch (new/free, new[]/delete)</td><td>✅ (phải bật bằng biến môi trường <code>ASAN_OPTIONS</code>)</td></tr>
+<tr><td>Use-after-return / use-after-scope</td><td>✅ (một phần, cần cờ thêm)</td></tr>
+<tr><td><strong>Memory leak</strong></td><td>❌ <strong>LeakSanitizer không có trên MSVC.</strong> Đây chính là khoảng trống mà tool của bạn lấp vào</td></tr>
+</table>
+
+<h3>2.2 Dùng thử</h3>
+<pre><code>// asan_demo.cpp     biên dịch: cl /EHsc /Zi /fsanitize=address asan_demo.cpp
+#include &lt;cstdio&gt;
+int main() {
+    int* a = new int[10];
+    a[10] = 42;            // heap-buffer-overflow: ASan dừng NGAY tại đây
+    delete[] a;
+    std::puts("unreachable");
+}</code></pre>
+<p>Kết quả (rút gọn):</p>
+<pre><code>==1234==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1210d8c40068
+WRITE of size 4 at 0x1210d8c40068 thread T0
+    #0 0x7ff6... in main asan_demo.cpp:5
+    ...
+0x1210d8c40068 is located 0 bytes after 40-byte region [0x1210d8c40040,0x1210d8c40068)
+allocated by thread T0 here:
+    #0 0x7ff8... in operator new[](unsigned __int64)
+    #1 0x7ff6... in main asan_demo.cpp:4</code></pre>
+<div class="box warn"><p><strong>Cần có DLL runtime của ASan.</strong> File <code>clang_rt.asan_dynamic-x86_64.dll</code> nằm trong <code>...\VC\Tools\MSVC\&lt;ver&gt;\bin\Hostx64\x64</code>. Chạy chương trình từ Developer Prompt (đã có thư mục này trong PATH), hoặc chép DLL đó ra cạnh file exe. Ngoài ra, ASan không dùng chung được với <code>/RTC1</code> và Edit-and-Continue (<code>/ZI</code>).</p></div>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong></p>
+<ol>
+<li>Build bộ test của tool với ASan để chắc chắn <strong>chính tool không có lỗi bộ nhớ</strong>.</li>
+<li>ASan cũng thay thế <code>operator new</code> và <code>malloc</code>, nên <strong>xung đột</strong> với tool của bạn nếu cả hai cùng bật. Hãy dùng ASan cho code nội bộ của tool, và tắt ASan khi test chức năng thay thế <code>operator new</code>.</li>
+<li>Mô hình báo cáo của ASan (địa chỉ, khoảng, "allocated by", "freed by") là mẫu tốt cho báo cáo của bạn (phần J).</li>
+</ol></div>
+
+<!-- ============================================================ -->
+<h2 id="h3">3. Visual Leak Detector, Dr. Memory, Application Verifier <span class="lv y">Trung cấp</span></h2>
+
+<h3>3.1 Visual Leak Detector (VLD)</h3>
+<ul>
+<li>Mã nguồn mở (LGPL), là tool dò leak phổ biến nhất cho MSVC. Bản fork còn được bảo trì: <code>github.com/Azure/vld</code> hoặc <code>KindDragon/vld</code>.</li>
+<li>Cách dùng: <code>#include &lt;vld.h&gt;</code> trong một file .cpp, link <code>vld.lib</code>, rồi chạy bản Debug. Khi thoát chương trình, báo cáo hiện trong cửa sổ Output, có <strong>call stack đầy đủ</strong> cho mỗi leak.</li>
+<li>Cấu hình qua <code>vld.ini</code>: <code>MaxTraceFrames</code>, <code>ReportTo</code> (debugger/file/both), <code>AggregateDuplicates</code>, <code>ForceIncludeModules</code>...</li>
+</ul>
+<pre><code>---------- Block 3 at 0x00000213A6B8E2B0: 100 bytes ----------
+  Leak Hash: 0x2F1C9D33, Count: 1, Total 100 bytes
+  Call Stack (TID 12345):
+    ucrtbased.dll!malloc()
+    D:\Prj\demo\main.cpp (12): demo.exe!make_buffer() + 0xA bytes
+    D:\Prj\demo\main.cpp (20): demo.exe!main() + 0x5 bytes
+  Data:
+    CD CD CD CD CD CD CD CD    CD CD CD CD CD CD CD CD     ........ ........</code></pre>
+<p>Đây gần như chính là "mục tiêu v3" của tool bạn. Hãy dùng VLD để so sánh kết quả.</p>
+
+<h3>3.2 Dr. Memory</h3>
+<ul>
+<li>Mã nguồn mở, dựa trên DynamoRIO (binary instrumentation: chèn code kiểm tra lúc chạy, <strong>không cần build lại</strong>).</li>
+<li>Bắt leak (có phân loại reachable/possible, giống Valgrind), đọc bộ nhớ chưa khởi tạo, truy cập không hợp lệ, handle leak của GDI.</li>
+<li>Dùng: <code>drmemory.exe -- app.exe</code>. Chậm 10-20 lần.</li>
+<li>Là ví dụ tốt về kiến trúc "tool chạy chương trình đích từ bên ngoài".</li>
+</ul>
+
+<h3>3.3 Application Verifier và gflags (Windows SDK)</h3>
+<ul>
+<li><strong>Application Verifier</strong> (<code>appverif.exe</code>): bật các kiểm tra của hệ điều hành cho một exe. Gồm Heaps (page heap, xem G.5), Handles, Locks (phát hiện lock bị giữ khi thread thoát, hay lỗi CRITICAL_SECTION), TLS...</li>
+<li><strong>gflags</strong> (<code>gflags.exe</code>, nằm trong Debugging Tools for Windows):
+<pre><code>gflags /p /enable app.exe /full     ← bật full page heap cho app.exe
+gflags /p /disable app.exe
+gflags /i app.exe +ust               ← lưu user-mode stack trace cho mỗi lần cấp phát (để dùng UMDH)</code></pre></li>
+<li>Thiết lập được ghi vào registry (<code>Image File Execution Options</code>), nên áp dụng cho mọi lần chạy cho đến khi tắt. Nhớ tắt khi xong việc.</li>
+</ul>
+
+<h3>3.4 So sánh</h3>
+<table>
+<tr><th>Công cụ</th><th>Leak</th><th>Call stack</th><th>Cần build lại?</th><th>Tốc độ</th><th>Release build</th></tr>
+<tr><td>CRT Debug Heap</td><td>✅</td><td>❌ (chỉ file:dòng)</td><td>Có (macro)</td><td>Nhanh</td><td>❌</td></tr>
+<tr><td>VLD</td><td>✅</td><td>✅</td><td>Có (<code>#include</code>)</td><td>Trung bình</td><td>Hạn chế</td></tr>
+<tr><td>ASan (MSVC)</td><td>❌</td><td>✅</td><td>Có</td><td>~2x</td><td>✅</td></tr>
+<tr><td>Dr. Memory</td><td>✅</td><td>✅</td><td>Không</td><td>10-20x</td><td>✅</td></tr>
+<tr><td>UMDH</td><td>✅ (so sánh snapshot)</td><td>✅</td><td>Không</td><td>Nhanh</td><td>✅</td></tr>
+<tr><td><strong>memory_leak_tool</strong> (mục tiêu)</td><td>✅</td><td>✅</td><td>Tùy phiên bản</td><td>Nhanh</td><td>✅</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="h4">4. WinDbg, !heap, UMDH <span class="lv r">Nâng cao</span></h2>
+
+<h3>4.1 WinDbg</h3>
+<p>Debugger mạnh nhất trên Windows. Cài "WinDbg" từ Microsoft Store, hoặc cài Debugging Tools for Windows (trong Windows SDK). Các lệnh liên quan đến heap:</p>
+<table>
+<tr><th>Lệnh</th><th>Tác dụng</th></tr>
+<tr><td><code>.symfix; .reload</code></td><td>Cấu hình Microsoft Symbol Server và nạp lại symbol</td></tr>
+<tr><td><code>!heap -s</code></td><td>Tóm tắt mọi heap của process: kích thước, số khối</td></tr>
+<tr><td><code>!heap -stat -h &lt;heap&gt;</code></td><td>Thống kê theo kích thước khối. Kích thước nào nhiều bất thường thì nghi leak</td></tr>
+<tr><td><code>!heap -flt s &lt;size&gt;</code></td><td>Liệt kê mọi khối có kích thước đó</td></tr>
+<tr><td><code>!heap -p -a &lt;addr&gt;</code></td><td>Thông tin khối chứa <code>addr</code>, kèm <strong>call stack lúc cấp phát</strong> (cần bật <code>+ust</code> hoặc page heap)</td></tr>
+<tr><td><code>k</code>, <code>kp</code>, <code>~*k</code></td><td>Call stack của thread hiện tại hoặc mọi thread</td></tr>
+<tr><td><code>!locks</code>, <code>!cs -l</code></td><td>Xem lock nào đang bị giữ (tìm deadlock)</td></tr>
+<tr><td><code>ba w8 &lt;addr&gt;</code></td><td>Data breakpoint khi ghi 8 byte</td></tr>
+<tr><td><code>!analyze -v</code></td><td>Phân tích crash tự động</td></tr>
+</table>
+
+<h3>4.2 UMDH: User-Mode Dump Heap</h3>
+<p>Quy trình tìm leak <strong>trên chương trình bất kỳ</strong> mà không cần sửa code:</p>
+<pre><code>:: 1. Bật lưu stack trace cho mỗi lần cấp phát
+gflags /i app.exe +ust
+
+:: 2. Chạy app.exe, rồi chụp snapshot đầu tiên
+set _NT_SYMBOL_PATH=srv*C:\symbols*https://msdl.microsoft.com/download/symbols;D:\Prj\app\build
+umdh -pn:app.exe -f:snap1.txt
+
+:: 3. Cho app làm việc một lúc (lặp lại thao tác nghi là gây leak), chụp snapshot thứ hai
+umdh -pn:app.exe -f:snap2.txt
+
+:: 4. So sánh: in các stack có số byte TĂNG lên
+umdh snap1.txt snap2.txt -f:diff.txt
+
+:: 5. Tắt cờ khi xong
+gflags /i app.exe -ust</code></pre>
+<pre><code>+   51200 ( 51200 -     0)    100 allocs  BackTrace4A2C1
++     100 (   100 -     0)  BackTrace4A2C1   allocations
+        ntdll!RtlpAllocateHeapInternal+...
+        ucrtbase!_malloc_base+...
+        app!make_buffer+1A  (D:\Prj\app\main.cpp, 12)
+        app!main+45         (D:\Prj\app\main.cpp, 30)</code></pre>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> kỹ thuật "so sánh 2 snapshot" rất hợp với chương trình chạy lâu (server, game), nơi "leak khi thoát" không có ý nghĩa. Hãy cân nhắc thêm API <code>mlt_snapshot()</code> và <code>mlt_diff(a, b)</code> cho tool của bạn.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="h5">5. Học kiến trúc từ VLD, Valgrind, ASan <span class="lv r">Nâng cao</span></h2>
+
+<h3>5.1 Visual Leak Detector</h3>
+<table>
+<tr><th>Thành phần</th><th>Cách làm</th><th>Phần tương ứng</th></tr>
+<tr><td>Chặn cấp phát</td><td>Patch IAT của các module đã nạp (các hàm heap của CRT và ntdll), đồng thời theo dõi việc nạp module mới để patch tiếp</td><td>G.8, G.9</td></tr>
+<tr><td>Lưu trữ</td><td>Map từ heap → map từ khối → thông tin; dùng heap riêng của VLD</td><td>C.1, G.4</td></tr>
+<tr><td>Call stack</td><td>Có 2 chế độ: "fast" (<code>RtlCaptureStackBackTrace</code>) và "safe" (<code>StackWalk64</code>)</td><td>F.2, F.6</td></tr>
+<tr><td>Báo cáo</td><td>Khi DLL của VLD unload, resolve symbol bằng DbgHelp và gom các leak trùng lặp</td><td>E.5, F.7, C.3</td></tr>
+</table>
+<p>Nên đọc: <code>vld.cpp</code> (luồng chính), <code>callstack.cpp</code>, <code>utility.cpp</code> (phần patch IAT), <code>vldheap.cpp</code>.</p>
+
+<h3>5.2 Valgrind Memcheck (Linux, đọc để lấy ý tưởng)</h3>
+<ul>
+<li>Chạy chương trình trên một <strong>CPU ảo</strong> (dịch động mã máy), nên mọi lệnh đọc/ghi đều được kiểm tra.</li>
+<li><strong>Shadow memory:</strong> mỗi byte bộ nhớ có các bit "A" (addressable: được phép truy cập) và "V" (valid: đã khởi tạo).</li>
+<li>Phát hiện leak bằng quét reachability (C.6), phân loại definitely/indirectly/possibly lost và still reachable.</li>
+<li>File suppression (E.6) và client request (<code>VALGRIND_MALLOCLIKE_BLOCK</code>, xem B.8).</li>
+</ul>
+
+<h3>5.3 AddressSanitizer</h3>
+<ul>
+<li><strong>Shadow memory tỉ lệ 1:8:</strong> mỗi 8 byte bộ nhớ ứng với 1 byte shadow. Giá trị 0 nghĩa là cả 8 byte hợp lệ; giá trị k (1..7) nghĩa là chỉ k byte đầu hợp lệ; giá trị âm là redzone hoặc vùng đã free.</li>
+<li><strong>Redzone</strong> quanh mỗi khối (giống guard byte ở B.6, nhưng được kiểm tra ngay lúc truy cập).</li>
+<li><strong>Quarantine</strong> cho khối đã free (B.5).</li>
+<li><strong>StackDepot</strong> lưu call stack không trùng lặp (C.3).</li>
+<li>Mã nguồn: <code>compiler-rt/lib/asan</code> và <code>compiler-rt/lib/sanitizer_common</code> trong repo LLVM.</li>
+</ul>
+<div class="box"><p>Cả 3 tool đều dùng chung các ý tưởng bạn đã học: chặn cấp phát, metadata, call stack, depot, gom nhóm, và chọn thời điểm báo cáo. Điểm khác nhau chỉ là <em>tầng</em> chúng chen vào: macro, IAT, compiler instrumentation, hay CPU ảo.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="ex">Bài tập tự kiểm tra</h2>
+<ol>
+<li>Cấu hình <code>launch.json</code> và debug <code>tracker_v1.cpp</code> (B.10). Đặt conditional breakpoint trong <code>mlt::alloc</code> với điều kiện <code>n == 100</code>.</li>
+<li>Dùng data breakpoint để tìm dòng ghi tràn trong <code>tracker_v1</code> (lỗi <code>OVERRUN</code>).</li>
+<li>Biên dịch <code>asan_demo.cpp</code> với <code>/fsanitize=address</code> và đọc báo cáo. Thử đổi thành use-after-free.</li>
+<li>Cài VLD và chạy với một chương trình có 3 loại leak. So sánh với báo cáo của <code>tracker_v1</code>.</li>
+<li>Làm theo quy trình UMDH với một chương trình leak 1 KB mỗi giây.</li>
+</ol>
+
+<p style="margin-top:3rem"><a href="G-windows-msvc.html">← G. Windows và MSVC</a> · <a href="index.html">Mục lục</a> · <a href="I-build-test.html">I. Build và kiểm thử →</a></p>
+</main>
+</body>
+</html>

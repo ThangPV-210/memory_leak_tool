@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>J. Đầu ra và trải nghiệm người dùng</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--warn:#fffbeb;--danger:#fef2f2;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--warn:#2a2205;--danger:#2a0f0f;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2rem;line-height:1.25;margin-bottom:.3rem}
+h2{margin-top:3.2rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+h3{margin-top:2rem}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.5;font-size:.92em}
+pre code{background:none;padding:0;font-size:1em}
+.box{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+.box.warn{border-color:var(--yellow);background:var(--warn)}
+.box.danger{border-color:var(--red);background:var(--danger)}
+.box.tool{border-color:var(--green);background:var(--ok)}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.lv{font-size:.72em;font-weight:600;padding:.15em .6em;border-radius:99px;border:1px solid currentColor;margin-left:.5em;vertical-align:middle;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 20px;margin:1.5rem 0}
+nav.toc ol{margin:.4rem 0;padding-left:1.4rem}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+details{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:.6rem 0}
+summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-bottom:1rem;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">← Mục lục</a>
+<h1>J. Đầu ra và trải nghiệm người dùng</h1>
+<p class="sub">Tool có tốt đến đâu mà báo cáo khó đọc thì cũng không ai dùng. Phần này nói về cách trình bày leak cho dễ hiểu, xuất ra những định dạng mà máy và IDE đọc được, và cho người dùng cấu hình tool.</p>
+
+<nav class="toc"><strong>Nội dung</strong>
+<ol>
+<li><a href="#j1">Báo cáo dễ đọc trên console</a></li>
+<li><a href="#j2">Xuất ra file: text, JSON, định dạng click được trong IDE</a></li>
+<li><a href="#j3">Báo cáo HTML</a></li>
+<li><a href="#j4">Tùy chọn cấu hình</a></li>
+<li><a href="#ex">Bài tập tự kiểm tra</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="j1">1. Báo cáo dễ đọc trên console <span class="lv g">Cơ bản</span></h2>
+
+<h3>1.1 Một báo cáo tốt cần có</h3>
+<ol>
+<li><strong>Tóm tắt trước</strong>: có leak không, bao nhiêu khối, bao nhiêu byte. Người đọc phải biết ngay kết quả.</li>
+<li><strong>Gom nhóm</strong> theo nơi cấp phát (C.3), <strong>sắp xếp</strong> theo tổng byte giảm dần.</li>
+<li>Mỗi nhóm có: kích thước, số khối, <strong>vị trí có thể click</strong> (file(dòng)), tên hàm, và call stack đã lược bỏ các frame của tool và CRT.</li>
+<li>Một vài byte đầu của khối (hex + ASCII). Thường đọc ra được chuỗi, giúp đoán khối đó là gì.</li>
+<li>Giới hạn số nhóm in ra (ví dụ top 20), kèm dòng "... và 37 nhóm khác (xem file JSON)".</li>
+</ol>
+<pre><code>==== memory_leak_tool: 3 leak groups, 1,004 blocks, 35,120 bytes ====
+
+[1] 32,000 bytes in 1,000 blocks (32 B each)
+    D:\Prj\demo\parser.cpp(42): parse_line
+    D:\Prj\demo\parser.cpp(88): parse_file
+    D:\Prj\demo\main.cpp(15): main
+    data: 70 61 72 73 65 64 00 cd  cd cd cd cd cd cd cd cd   parsed..........
+
+[2] 3,072 bytes in 3 blocks (1,024 B each)
+    D:\Prj\demo\cache.cpp(88): Cache::put
+    D:\Prj\demo\main.cpp(20): main
+
+[3] 48 bytes in 1 block
+    D:\Prj\demo\config.cpp(17): load_config
+    D:\Prj\demo\main.cpp(12): main
+
+Summary: 35,120 bytes leaked in 1,004 allocations (peak usage 2.4 MB, 182,003 allocations total)</code></pre>
+
+<h3>1.2 Định dạng số và hex dump</h3>
+<pre><code>// format.cpp
+#include &lt;cstdio&gt;
+#include &lt;cstddef&gt;
+#include &lt;cctype&gt;
+
+// 1234567 → "1,234,567"
+void fmt_thousands(char* out, std::size_t cap, unsigned long long v) {
+    char tmp[32]; int n = std::snprintf(tmp, sizeof tmp, "%llu", v);
+    std::size_t o = 0;
+    for (int i = 0; i &lt; n &amp;&amp; o + 1 &lt; cap; ++i) {
+        out[o++] = tmp[i];
+        int left = n - i - 1;
+        if (left &gt; 0 &amp;&amp; left % 3 == 0 &amp;&amp; o + 1 &lt; cap) out[o++] = ',';
+    }
+    out[o] = '\0';
+}
+
+// 2516582 → "2.4 MB"
+void fmt_bytes(char* out, std::size_t cap, double v) {
+    const char* units[] = {"B", "KB", "MB", "GB"};
+    int u = 0;
+    while (v &gt;= 1024 &amp;&amp; u &lt; 3) { v /= 1024; ++u; }
+    std::snprintf(out, cap, u ? "%.1f %s" : "%.0f %s", v, units[u]);
+}
+
+// 16 byte đầu: hex + ASCII
+void hex_line(FILE* f, const unsigned char* p, std::size_t n) {
+    if (n &gt; 16) n = 16;
+    for (std::size_t i = 0; i &lt; 16; ++i) {
+        if (i &lt; n) std::fprintf(f, "%02x ", p[i]); else std::fputs("   ", f);
+        if (i == 7) std::fputc(' ', f);
+    }
+    std::fputs("  ", f);
+    for (std::size_t i = 0; i &lt; n; ++i) std::fputc(std::isprint(p[i]) ? p[i] : '.', f);
+    std::fputc('\n', f);
+}
+
+int main() {
+    char a[32], b[32];
+    fmt_thousands(a, sizeof a, 1234567);
+    fmt_bytes(b, sizeof b, 2516582);
+    std::printf("%s | %s\n", a, b);
+    const unsigned char data[] = "parsed\0\xcd\xcd\xcd\xcd\xcd\xcd\xcd\xcd\xcd";
+    hex_line(stdout, data, 16);
+}</code></pre>
+<div class="box warn"><p><strong>Nhớ:</strong> code in báo cáo chạy bên trong tool, nên <strong>không được cấp phát qua tool</strong> (B.7). Hãy dùng buffer cố định trên stack và các hàm <code>snprintf</code>/<code>fputs</code> như trên. Tránh <code>std::string</code>, <code>std::cout</code> và <code>std::format</code>, hoặc bật cờ chống tái nhập trong suốt lúc báo cáo.</p></div>
+
+<h3>1.3 Màu sắc trên terminal</h3>
+<pre><code>#include &lt;windows.h&gt;
+#include &lt;io.h&gt;
+bool enable_vt_colors() {
+    HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD mode = 0;
+    if (!_isatty(_fileno(stderr)) || !GetConsoleMode(h, &amp;mode)) return false;  // đang ghi ra file: không dùng màu
+    return SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
+}
+// "\x1b[31m" đỏ, "\x1b[33m" vàng, "\x1b[1m" đậm, "\x1b[0m" về mặc định</code></pre>
+<ul>
+<li>Chỉ dùng màu khi output là terminal thật. Tôn trọng biến môi trường <code>NO_COLOR</code> (quy ước chung giữa các tool).</li>
+<li>Màu chỉ để nhấn mạnh. Báo cáo vẫn phải đọc được khi không có màu, vì log của CI thường bị mất màu.</li>
+</ul>
+
+<h3>1.4 Ghi ra đâu?</h3>
+<table>
+<tr><th>Đích</th><th>Khi nào</th></tr>
+<tr><td><code>stderr</code></td><td>Mặc định cho chương trình console. Không lẫn với dữ liệu thật mà chương trình in ra stdout</td></tr>
+<tr><td><code>OutputDebugStringA</code></td><td>Hiện trong cửa sổ Output của Visual Studio/VS Code khi đang debug. Bắt buộc với chương trình GUI (không có console). VLD mặc định dùng cách này</td></tr>
+<tr><td>File</td><td>CI, chương trình GUI, báo cáo lớn (mục 2)</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="j2">2. Xuất ra file: text, JSON, định dạng click được trong IDE <span class="lv y">Trung cấp</span></h2>
+
+<h3>2.1 Định dạng "click được"</h3>
+<p>Visual Studio, VS Code và MSBuild đều nhận diện dòng có dạng sau là một vị trí trong code, và cho phép click để nhảy tới:</p>
+<pre><code>D:\Prj\demo\parser.cpp(42): warning MLT001: 32,000 bytes leaked in 1,000 blocks
+D:\Prj\demo\parser.cpp(42,17): error MLT002: double free of 0x1F3A1B2C3D0</code></pre>
+<table>
+<tr><th>Phần</th><th>Quy tắc</th></tr>
+<tr><td><code>đường_dẫn(dòng)</code> hoặc <code>(dòng,cột)</code></td><td>Không có khoảng trắng trước <code>(</code>. Dùng đường dẫn đầy đủ (MSVC <code>/FC</code>, hoặc PDB luôn cho đường dẫn đầy đủ)</td></tr>
+<tr><td><code>: warning MLT001:</code></td><td>"Canonical error format" của MSBuild: <code>warning</code>/<code>error</code> + mã lỗi. Khi tool chạy như một bước build, dòng này sẽ hiện trong <strong>Error List</strong> của Visual Studio</td></tr>
+</table>
+<p>Với VS Code, thêm một <em>problem matcher</em> để các leak hiện trong tab Problems:</p>
+<pre><code>// .vscode/tasks.json
+{
+  "version": "2.0.0",
+  "tasks": [{
+    "label": "run with leak check",
+    "type": "shell",
+    "command": "${workspaceFolder}/build/Debug/app.exe",
+    "problemMatcher": {
+      "owner": "mlt",
+      "fileLocation": "absolute",
+      "pattern": {
+        "regexp": "^(.*)\\((\\d+)\\):\\s+(warning|error)\\s+(MLT\\d+):\\s+(.*)$",
+        "file": 1, "line": 2, "severity": 3, "code": 4, "message": 5
+      }
+    }
+  }]
+}</code></pre>
+
+<h3>2.2 JSON cho máy đọc</h3>
+<p>JSON cho phép: so sánh giữa các lần chạy, vẽ báo cáo HTML (mục 3), tích hợp CI (fail khi leak tăng), và viết script lọc riêng.</p>
+<pre><code>{
+  "tool": "memory_leak_tool", "version": "0.3.0",
+  "process": { "exe": "D:\\Prj\\demo\\app.exe", "pid": 12345, "exit_code": 0 },
+  "summary": { "leak_groups": 3, "leaked_blocks": 1004, "leaked_bytes": 35120,
+               "total_allocs": 182003, "peak_bytes": 2516582 },
+  "leaks": [
+    { "id": 1, "bytes": 32000, "blocks": 1000, "block_size_min": 32, "block_size_max": 32,
+      "kind": "new[]",
+      "stack": [
+        { "module": "app.exe", "function": "parse_line", "file": "D:\\Prj\\demo\\parser.cpp", "line": 42 },
+        { "module": "app.exe", "function": "main",       "file": "D:\\Prj\\demo\\main.cpp",   "line": 15 }
+      ],
+      "sample_data_hex": "7061727365640" }
+  ],
+  "errors": [
+    { "type": "double_free", "address": "0x1F3A1B2C3D0", "stack": [ ... ] }
+  ]
+}</code></pre>
+
+<h3>2.3 Ghi JSON không cần thư viện</h3>
+<p>Tool không nên phụ thuộc vào thư viện JSON (thêm phụ thuộc, và thư viện đó cũng cấp phát). Viết tay rất đơn giản, chỉ cần <strong>escape chuỗi đúng</strong>, đặc biệt là dấu <code>\</code> trong đường dẫn Windows.</p>
+<pre><code>// json_out.cpp
+#include &lt;cstdio&gt;
+
+void json_str(FILE* f, const char* s) {
+    std::fputc('"', f);
+    for (; *s; ++s) {
+        unsigned char c = static_cast&lt;unsigned char&gt;(*s);
+        switch (c) {
+        case '"':  std::fputs("\\\"", f); break;
+        case '\\': std::fputs("\\\\", f); break;   // D:\Prj → "D:\\Prj"
+        case '\n': std::fputs("\\n", f);  break;
+        case '\r': std::fputs("\\r", f);  break;
+        case '\t': std::fputs("\\t", f);  break;
+        default:
+            if (c &lt; 0x20) std::fprintf(f, "\\u%04x", c);   // ký tự điều khiển khác
+            else std::fputc(c, f);                         // UTF-8 giữ nguyên
+        }
+    }
+    std::fputc('"', f);
+}
+
+struct Frame { const char* func; const char* file; int line; };
+struct Leak  { unsigned long long bytes, blocks; const Frame* stack; int depth; };
+
+void write_report(FILE* f, const Leak* leaks, int n) {
+    std::fputs("{\n  \"leaks\": [", f);
+    for (int i = 0; i &lt; n; ++i) {
+        std::fprintf(f, "%s\n    { \"bytes\": %llu, \"blocks\": %llu, \"stack\": [",
+                     i ? "," : "", leaks[i].bytes, leaks[i].blocks);
+        for (int k = 0; k &lt; leaks[i].depth; ++k) {
+            const Frame&amp; fr = leaks[i].stack[k];
+            std::fputs(k ? ", {" : "{", f);
+            std::fputs("\"function\": ", f); json_str(f, fr.func);
+            std::fputs(", \"file\": ", f);   json_str(f, fr.file);
+            std::fprintf(f, ", \"line\": %d}", fr.line);
+        }
+        std::fputs("] }", f);
+    }
+    std::fputs("\n  ]\n}\n", f);
+}
+
+int main() {
+    Frame s1[] = {{"parse_line", "D:\\Prj\\demo\\parser.cpp", 42}, {"main", "D:\\Prj\\demo\\main.cpp", 15}};
+    Frame s2[] = {{"load \"config\"", "D:\\Prj\\demo\\config.cpp", 17}};
+    Leak leaks[] = {{32000, 1000, s1, 2}, {48, 1, s2, 1}};
+    write_report(stdout, leaks, 2);
+}</code></pre>
+<div class="box"><p><strong>Ghi file an toàn:</strong> ghi vào <code>report.json.tmp</code> trước, rồi <code>MoveFileExW(tmp, final, MOVEFILE_REPLACE_EXISTING)</code>. Nếu chương trình chết giữa chừng, file cũ vẫn còn nguyên. Ngoài ra, hãy chèn PID vào tên file mặc định (<code>mlt-12345.json</code>) để nhiều process chạy cùng lúc không ghi đè lên nhau.</p></div>
+
+<h3>2.4 Đường dẫn Unicode</h3>
+<p>Tên file và thư mục trên Windows có thể chứa tiếng Việt. DbgHelp có bản wide (<code>SymFromAddrW</code>, <code>SymGetLineFromAddrW64</code>). Hãy chuyển sang UTF-8 bằng <code>WideCharToMultiByte(CP_UTF8, ...)</code> trước khi ghi JSON, và mở file bằng <code>_wfopen</code> để đường dẫn output cũng hỗ trợ Unicode.</p>
+
+<!-- ============================================================ -->
+<h2 id="j3">3. Báo cáo HTML <span class="lv r">Nâng cao</span></h2>
+<p>Từ file JSON, sinh ra một file HTML <strong>tự chứa</strong> (CSS và JS viết inline, mở bằng trình duyệt là xem được). Có hai cách:</p>
+<ul>
+<li><strong>Tool tự ghi HTML:</strong> nhúng một template HTML vào tool dưới dạng chuỗi hằng, rồi chèn JSON vào giữa: <code>&lt;script&gt;const DATA = {...};&lt;/script&gt;</code>. Phần JavaScript trong template sẽ dựng bảng.</li>
+<li><strong>Tool riêng:</strong> script Python hoặc chương trình riêng đọc JSON. Cách này tách biệt và dễ phát triển hơn.</li>
+</ul>
+<p>Tính năng nên có:</p>
+<table>
+<tr><th>Tính năng</th><th>Lợi ích</th></tr>
+<tr><td>Bảng leak sắp xếp được theo byte, số khối, file</td><td>Tìm leak lớn nhất</td></tr>
+<tr><td>Bấm vào một dòng để mở call stack</td><td>Đỡ rối mắt</td></tr>
+<tr><td>Ô lọc theo tên file hoặc hàm</td><td>Tập trung vào module của mình</td></tr>
+<tr><td>Ẩn frame hệ thống (ntdll, ucrtbase, msvcp)</td><td>Bớt nhiễu</td></tr>
+<tr><td>Link <code>vscode://file/D:/Prj/demo/parser.cpp:42</code></td><td>Mở thẳng file trong VS Code</td></tr>
+<tr><td>So sánh hai báo cáo (diff)</td><td>Xem leak mới xuất hiện sau một commit</td></tr>
+<tr><td>Biểu đồ histogram kích thước (C.4)</td><td>Thấy phân bố cấp phát</td></tr>
+</table>
+<div class="box warn"><p><strong>Escape khi nhúng vào HTML:</strong> tên hàm C++ chứa <code>&lt;</code> và <code>&gt;</code> (template). Khi chèn vào HTML phải escape thành <code>&amp;lt;</code> <code>&amp;gt;</code>. Trong JavaScript, hãy dùng <code>textContent</code> thay cho <code>innerHTML</code>. Còn khi nhúng JSON vào thẻ <code>&lt;script&gt;</code>, phải thay <code>&lt;/</code> bằng <code>&lt;\/</code> để chuỗi <code>&lt;/script&gt;</code> trong dữ liệu không đóng thẻ sớm.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="j4">4. Tùy chọn cấu hình <span class="lv r">Nâng cao</span></h2>
+
+<h3>4.1 Ba kênh cấu hình (ưu tiên từ cao xuống thấp)</h3>
+<table>
+<tr><th>Kênh</th><th>Ví dụ</th><th>Khi nào</th></tr>
+<tr><td>API trong code</td><td><code>mlt_set_option("stack_depth", "32");</code></td><td>Người dùng có quyền sửa code</td></tr>
+<tr><td>Biến môi trường</td><td><code>set MLT_OPTIONS=stack_depth=32:report=json:out=leaks.json:exitcode=23</code></td><td>Đổi cấu hình mà không phải build lại; CI. Cùng kiểu với <code>ASAN_OPTIONS</code></td></tr>
+<tr><td>File cấu hình</td><td><code>mlt.ini</code> cạnh file exe</td><td>Cấu hình lâu dài, nhiều tùy chọn (cùng kiểu với <code>vld.ini</code>)</td></tr>
+</table>
+<div class="box"><p>Đọc biến môi trường bằng <code>GetEnvironmentVariableA</code> vào một buffer cố định, <strong>không dùng</strong> <code>std::getenv</code> + <code>std::string</code>, vì có thể đang ở trong <code>operator new</code> lần đầu tiên. Parse một lần duy nhất, rồi lưu vào struct POD.</p></div>
+
+<h3>4.2 Danh sách tùy chọn nên có</h3>
+<table>
+<tr><th>Tùy chọn</th><th>Mặc định</th><th>Ý nghĩa</th></tr>
+<tr><td><code>enabled</code></td><td>1</td><td>Tắt hẳn tool mà không cần build lại</td></tr>
+<tr><td><code>stack_depth</code></td><td>16</td><td>Số frame chụp (0 = chỉ dùng file:dòng). Đánh đổi tốc độ (F.7)</td></tr>
+<tr><td><code>report</code></td><td><code>text</code></td><td><code>text</code> | <code>json</code> | <code>html</code> | <code>msbuild</code>; có thể kết hợp: <code>text,json</code></td></tr>
+<tr><td><code>out</code></td><td><code>stderr</code></td><td>Đường dẫn file; hỗ trợ <code>%p</code> = PID</td></tr>
+<tr><td><code>min_bytes</code></td><td>0</td><td>Bỏ qua nhóm leak nhỏ hơn ngưỡng</td></tr>
+<tr><td><code>max_groups</code></td><td>50</td><td>Số nhóm in ra console</td></tr>
+<tr><td><code>ignore_modules</code></td><td><code>ucrtbase*;msvcp*</code></td><td>Bỏ qua cấp phát mà frame đầu tiên của người dùng nằm trong các module này (E.6)</td></tr>
+<tr><td><code>suppressions</code></td><td>(trống)</td><td>Đường dẫn file suppression (E.6)</td></tr>
+<tr><td><code>guard_bytes</code></td><td>16</td><td>0 = tắt kiểm tra overrun</td></tr>
+<tr><td><code>quarantine_kb</code></td><td>0</td><td>Dung lượng giữ khối đã free để bắt UAF (B.5)</td></tr>
+<tr><td><code>abort_on_error</code></td><td>0</td><td>Dừng ngay (<code>__debugbreak()</code>) khi double free hoặc overrun, để debugger dừng đúng chỗ</td></tr>
+<tr><td><code>exitcode</code></td><td>0</td><td>Nếu khác 0 và có leak thì gọi <code>_exit(exitcode)</code> sau khi báo cáo. <strong>Dùng cho CI</strong>: build fail khi có leak</td></tr>
+<tr><td><code>break_on_alloc</code></td><td>(trống)</td><td>Gọi <code>__debugbreak()</code> ở lần cấp phát có số thứ tự N (giống <code>_CrtSetBreakAlloc</code>)</td></tr>
+</table>
+
+<h3>4.3 Parse chuỗi tùy chọn (không cấp phát)</h3>
+<pre><code>// options.cpp
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstring&gt;
+
+struct Options { int stack_depth = 16; unsigned long long min_bytes = 0; int exitcode = 0; char out[260] = "stderr"; };
+
+// "stack_depth=32:out=leaks.json:exitcode=23"
+void parse_options(const char* s, Options&amp; o) {
+    char buf[1024];
+    strncpy_s(buf, s, _TRUNCATE);                 // bản an toàn của MSVC: luôn kết thúc bằng '\0'
+    char* ctx = nullptr;
+    for (char* kv = strtok_s(buf, ":", &amp;ctx); kv; kv = strtok_s(nullptr, ":", &amp;ctx)) {
+        char* eq = std::strchr(kv, '=');
+        if (!eq) { std::fprintf(stderr, "[mlt] bad option '%s'\n", kv); continue; }
+        *eq = '\0';
+        const char* key = kv; const char* val = eq + 1;
+        if      (!std::strcmp(key, "stack_depth")) o.stack_depth = std::atoi(val);
+        else if (!std::strcmp(key, "min_bytes"))   o.min_bytes = std::strtoull(val, nullptr, 10);
+        else if (!std::strcmp(key, "exitcode"))    o.exitcode = std::atoi(val);
+        else if (!std::strcmp(key, "out"))         strncpy_s(o.out, val, _TRUNCATE);
+        else std::fprintf(stderr, "[mlt] unknown option '%s'\n", key);   // báo lỗi rõ ràng, không im lặng
+    }
+}
+
+int main() {
+    Options o;
+    parse_options("stack_depth=32:out=leaks.json:exitcode=23:colour=1", o);
+    std::printf("depth=%d out=%s exitcode=%d\n", o.stack_depth, o.out, o.exitcode);
+}</code></pre>
+<div class="box tool"><p><strong>Nguyên tắc UX cho tool:</strong></p>
+<ul>
+<li><strong>Mặc định hợp lý:</strong> chạy được ngay mà không cần cấu hình gì.</li>
+<li><strong>Báo lỗi cấu hình rõ ràng:</strong> gõ sai tên tùy chọn thì phải nói ra, không âm thầm bỏ qua.</li>
+<li><strong>In một dòng khi khởi động</strong>, ví dụ <code>[mlt] active, stack_depth=16, report=text</code>, để người dùng biết tool đang chạy (với tùy chọn <code>quiet=1</code> để tắt).</li>
+<li><strong>Không có leak thì nói rõ là không có</strong> (<code>[mlt] no leaks detected</code>). Im lặng dễ bị hiểu nhầm là tool không chạy.</li>
+</ul></div>
+
+<!-- ============================================================ -->
+<h2 id="ex">Bài tập tự kiểm tra</h2>
+<ol>
+<li>Nâng cấp hàm <code>report()</code> của <code>tracker_v1</code> (B.10): gom nhóm, sắp xếp, định dạng số có dấu phẩy, hex dump 16 byte đầu.</li>
+<li>Thêm chế độ <code>report=msbuild</code>, chạy chương trình trong VS Code với problem matcher ở mục 2.1, và xác nhận leak hiện trong tab Problems.</li>
+<li>Ghi báo cáo JSON. Kiểm tra file hợp lệ bằng <code>python -m json.tool leaks.json</code> hoặc một trình kiểm tra JSON online, với đường dẫn có dấu <code>\</code> và tên hàm có <code>"</code>.</li>
+<li>Viết một trang HTML đọc file JSON đó và hiển thị bảng leak có thể bấm mở call stack.</li>
+<li>Cài đặt tùy chọn <code>exitcode</code> và cấu hình CTest để test FAIL khi có leak.</li>
+</ol>
+
+<p style="margin-top:3rem"><a href="I-build-test.html">← I. Build và kiểm thử</a> · <a href="index.html">Mục lục</a></p>
+</main>
+</body>
+</html>

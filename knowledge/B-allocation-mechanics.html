@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B. Cơ chế cấp phát trong C++</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--warn:#fffbeb;--danger:#fef2f2;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--warn:#2a2205;--danger:#2a0f0f;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2rem;line-height:1.25;margin-bottom:.3rem}
+h2{margin-top:3.2rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+h3{margin-top:2rem}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.5;font-size:.92em}
+pre code{background:none;padding:0;font-size:1em}
+.box{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+.box.warn{border-color:var(--yellow);background:var(--warn)}
+.box.danger{border-color:var(--red);background:var(--danger)}
+.box.tool{border-color:var(--green);background:var(--ok)}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.lv{font-size:.72em;font-weight:600;padding:.15em .6em;border-radius:99px;border:1px solid currentColor;margin-left:.5em;vertical-align:middle;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 20px;margin:1.5rem 0}
+nav.toc ol{margin:.4rem 0;padding-left:1.4rem}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+details{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:.6rem 0}
+summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-bottom:1rem;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">← Mục lục</a>
+<h1>B. Cơ chế cấp phát trong C++</h1>
+<p class="sub">Phần lõi của memory_leak_tool: cách "chen" vào mọi lần <code>new</code>/<code>delete</code>, ghi lại thông tin, phát hiện lỗi, và tránh các bẫy kỹ thuật.</p>
+
+<nav class="toc"><strong>Nội dung</strong>
+<ol>
+<li><a href="#b1">new-expression và hàm operator new</a></li>
+<li><a href="#b2">Thay thế operator new/delete toàn cục (đủ mọi biến thể)</a></li>
+<li><a href="#b3">Placement new và tham số bổ sung</a></li>
+<li><a href="#b4">Macro __FILE__, __LINE__, #define new và các bẫy</a></li>
+<li><a href="#b5">Kiểm tra khi delete: mismatch, double free, invalid free</a></li>
+<li><a href="#b6">Guard byte / canary phát hiện tràn bộ nhớ</a></li>
+<li><a href="#b7">Tránh đệ quy cấp phát</a></li>
+<li><a href="#b8">Custom allocator và memory pool</a></li>
+<li><a href="#b9">std::pmr: polymorphic memory resource</a></li>
+<li><a href="#b10">Ghép lại: một leak tracker v1 hoàn chỉnh</a></li>
+<li><a href="#ex">Bài tập tự kiểm tra</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="b1">1. new-expression và hàm operator new <span class="lv g">Cơ bản</span></h2>
+<p>Đây là điểm mấu chốt mà nhiều người nhầm: <code>new</code> trong C++ là <strong>hai thứ khác nhau</strong>.</p>
+<table>
+<tr><th></th><th>new-expression: <code>new T(args)</code></th><th>Hàm cấp phát: <code>operator new(size)</code></th></tr>
+<tr><td>Là gì</td><td>Toán tử của ngôn ngữ, <strong>không overload được</strong></td><td>Một hàm bình thường, <strong>thay thế hoặc overload được</strong></td></tr>
+<tr><td>Làm gì</td><td>(1) gọi <code>operator new(sizeof(T))</code> để lấy storage, (2) gọi constructor của T trên storage đó</td><td>Chỉ trả về <code>sizeof(T)</code> byte thô, giống <code>malloc</code></td></tr>
+<tr><td>Nếu constructor ném</td><td>Tự động gọi <code>operator delete</code> tương ứng rồi ném tiếp</td><td>Không liên quan</td></tr>
+</table>
+<p>Tương tự, <code>delete p</code> = (1) gọi <code>p-&gt;~T()</code>, (2) gọi <code>operator delete(p)</code>.</p>
+<pre><code>// Compiler biến:   T* p = new T(1, 2);
+// thành khoảng như sau:
+void* mem = ::operator new(sizeof(T));      // ← tool chen vào đây
+T* p;
+try { p = ::new (mem) T(1, 2); }            // placement new: chỉ gọi constructor
+catch (...) { ::operator delete(mem); throw; }
+
+// Compiler biến:   delete p;
+// thành:
+if (p) { p-&gt;~T(); ::operator delete(p); }   // ← và đây</code></pre>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> bạn không thể thay đổi <code>new T</code>, nhưng <strong>thay thế được <code>operator new</code></strong>, và vì mọi <code>new T</code> đều gọi nó nên bạn bắt được tất cả. Đây là nền móng của tool.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="b2">2. Thay thế operator new/delete toàn cục <span class="lv g">Cơ bản</span></h2>
+
+<h3>2.1 Quy tắc "replaceable allocation functions"</h3>
+<ul>
+<li>Chuẩn C++ cho phép bạn <strong>định nghĩa lại</strong> các hàm <code>::operator new/delete</code> trong chương trình. Linker sẽ chọn bản của bạn thay cho bản của thư viện chuẩn.</li>
+<li>Định nghĩa đúng <strong>1 lần</strong> trong <strong>1 file .cpp</strong>. Không được <code>inline</code>, không được <code>static</code>, phải ở namespace toàn cục.</li>
+<li>Không cần khai báo trong header: <code>&lt;new&gt;</code> đã khai báo sẵn.</li>
+</ul>
+
+<h3>2.2 Danh sách đầy đủ (C++17 trở lên)</h3>
+<table>
+<tr><th>Nhóm</th><th>Chữ ký</th><th>Khi nào được gọi</th></tr>
+<tr><td rowspan="2">Thường</td><td><code>void* operator new(std::size_t)</code></td><td><code>new T</code></td></tr>
+<tr><td><code>void* operator new[](std::size_t)</code></td><td><code>new T[n]</code></td></tr>
+<tr><td rowspan="2">nothrow</td><td><code>void* operator new(std::size_t, const std::nothrow_t&amp;) noexcept</code></td><td><code>new (std::nothrow) T</code></td></tr>
+<tr><td><code>void* operator new[](std::size_t, const std::nothrow_t&amp;) noexcept</code></td><td><code>new (std::nothrow) T[n]</code></td></tr>
+<tr><td rowspan="4">Aligned (C++17)</td><td><code>void* operator new(std::size_t, std::align_val_t)</code></td><td><code>new T</code> với <code>alignof(T) &gt; 16</code></td></tr>
+<tr><td><code>void* operator new[](std::size_t, std::align_val_t)</code></td><td></td></tr>
+<tr><td><code>void* operator new(std::size_t, std::align_val_t, const std::nothrow_t&amp;) noexcept</code></td><td></td></tr>
+<tr><td><code>void* operator new[](std::size_t, std::align_val_t, const std::nothrow_t&amp;) noexcept</code></td><td></td></tr>
+<tr><td rowspan="2">delete thường</td><td><code>void operator delete(void*) noexcept</code></td><td><code>delete p</code></td></tr>
+<tr><td><code>void operator delete[](void*) noexcept</code></td><td><code>delete[] p</code></td></tr>
+<tr><td rowspan="2">Sized delete (C++14)</td><td><code>void operator delete(void*, std::size_t) noexcept</code></td><td><code>delete p</code> khi compiler biết kích thước</td></tr>
+<tr><td><code>void operator delete[](void*, std::size_t) noexcept</code></td><td></td></tr>
+<tr><td rowspan="2">nothrow delete</td><td><code>void operator delete(void*, const std::nothrow_t&amp;) noexcept</code></td><td>Constructor ném sau <code>new (nothrow)</code></td></tr>
+<tr><td><code>void operator delete[](void*, const std::nothrow_t&amp;) noexcept</code></td><td></td></tr>
+<tr><td rowspan="6">Aligned delete</td><td><code>void operator delete(void*, std::align_val_t) noexcept</code></td><td></td></tr>
+<tr><td><code>void operator delete[](void*, std::align_val_t) noexcept</code></td><td></td></tr>
+<tr><td><code>void operator delete(void*, std::size_t, std::align_val_t) noexcept</code></td><td></td></tr>
+<tr><td><code>void operator delete[](void*, std::size_t, std::align_val_t) noexcept</code></td><td></td></tr>
+<tr><td><code>void operator delete(void*, std::align_val_t, const std::nothrow_t&amp;) noexcept</code></td><td></td></tr>
+<tr><td><code>void operator delete[](void*, std::align_val_t, const std::nothrow_t&amp;) noexcept</code></td><td></td></tr>
+</table>
+<div class="box warn"><p><strong>Bẫy hay gặp:</strong></p>
+<ul>
+<li>Chỉ thay <code>operator new</code> mà quên <strong>sized delete</strong> <code>operator delete(void*, size_t)</code>. MSVC bật <code>/Zc:sizedDealloc</code> mặc định từ C++14, nên compiler có thể gọi bản sized. Bản sized mặc định của thư viện sẽ gọi sang bản <code>operator delete(void*)</code> của bạn, nhưng đừng trông vào điều đó: hãy tự định nghĩa đủ.</li>
+<li><strong>Aligned new</strong> phải trả bộ nhớ căn lề đúng. Trên MSVC hãy dùng <code>_aligned_malloc</code>/<code>_aligned_free</code> (không có <code>std::aligned_alloc</code>). Khối aligned phải được free bằng aligned delete tương ứng.</li>
+</ul></div>
+
+<h3>2.3 Bản thay thế tối thiểu (chỉ đếm)</h3>
+<pre><code>#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;new&gt;
+#include &lt;atomic&gt;
+
+static std::atomic&lt;long long&gt; g_live{0};
+
+void* operator new(std::size_t n) {
+    if (n == 0) n = 1;                         // chuẩn yêu cầu trả con trỏ duy nhất kể cả khi n == 0
+    for (;;) {
+        if (void* p = std::malloc(n)) { ++g_live; return p; }
+        std::new_handler h = std::get_new_handler();
+        if (!h) throw std::bad_alloc();       // hợp đồng: ném bad_alloc
+        h();                                   // cho new_handler cơ hội giải phóng bộ nhớ
+    }
+}
+void* operator new[](std::size_t n) { return ::operator new(n); }
+void* operator new(std::size_t n, const std::nothrow_t&amp;) noexcept {
+    try { return ::operator new(n); } catch (...) { return nullptr; }
+}
+void* operator new[](std::size_t n, const std::nothrow_t&amp; t) noexcept { return ::operator new(n, t); }
+
+void operator delete(void* p) noexcept { if (p) { --g_live; std::free(p); } }
+void operator delete[](void* p) noexcept { ::operator delete(p); }
+void operator delete(void* p, std::size_t) noexcept { ::operator delete(p); }
+void operator delete[](void* p, std::size_t) noexcept { ::operator delete(p); }
+void operator delete(void* p, const std::nothrow_t&amp;) noexcept { ::operator delete(p); }
+void operator delete[](void* p, const std::nothrow_t&amp;) noexcept { ::operator delete(p); }
+
+int main() {
+    int* a = new int(1);
+    int* b = new int[10];
+    delete a;
+    (void)b;                                   // cố tình quên delete[] b
+    std::printf("live allocations: %lld\n", g_live.load());   // in 1
+}</code></pre>
+
+<h3>2.4 Đặc thù của MSVC</h3>
+<ul>
+<li>Phạm vi thay thế là <strong>module</strong> (EXE hoặc DLL) chứa định nghĩa, cùng các module dùng chung CRT DLL với nó khi link <code>/MD</code>. Một DLL link <code>/MT</code> có <code>operator new</code> riêng, nên tool không thấy các cấp phát trong đó.</li>
+<li>Code C và các cấp phát bên trong CRT (ví dụ <code>strdup</code>, <code>fopen</code>) đi thẳng vào <code>malloc</code> mà <strong>không qua</strong> <code>operator new</code>. Muốn bắt chúng phải hook <code>malloc</code> (<a href="G-windows-msvc.html#g9">phần G.9</a>).</li>
+<li><code>/Zc:alignedNew</code> mặc định bật với <code>/std:c++17</code>.</li>
+</ul>
+
+<h3>2.5 Overload theo class (khác với thay thế toàn cục)</h3>
+<pre><code>struct Widget {
+    static void* operator new(std::size_t n);     // chỉ dùng cho new Widget
+    static void  operator delete(void* p) noexcept;
+};
+// ::new Widget  → bỏ qua bản của class, dùng bản toàn cục</code></pre>
+<p>Class có <code>operator new</code> riêng (ví dụ dùng memory pool) sẽ <strong>không đi qua</strong> bản toàn cục của bạn. Đây là một nguồn "điểm mù" của tool.</p>
+
+<!-- ============================================================ -->
+<h2 id="b3">3. Placement new và tham số bổ sung <span class="lv g">Cơ bản</span></h2>
+
+<h3>3.1 Placement new chuẩn: tạo object trên vùng nhớ có sẵn</h3>
+<pre><code>#include &lt;new&gt;
+alignas(Point) unsigned char buf[sizeof(Point)];
+Point* p = new (buf) Point(1, 2);   // KHÔNG cấp phát, chỉ gọi constructor
+p-&gt;~Point();                        // phải tự gọi destructor, KHÔNG được delete p</code></pre>
+<p>Bản chất là gọi hàm <code>void* operator new(std::size_t, void* where) noexcept { return where; }</code>. Hàm này <strong>không được phép thay thế</strong>. Từ C++20 có <code>std::construct_at</code> và <code>std::destroy_at</code> làm việc tương tự.</p>
+
+<h3>3.2 Placement new tùy ý: truyền thêm thông tin</h3>
+<p>Bất kỳ <code>operator new</code> nào có tham số thứ 2 trở đi đều là "placement form". Bạn có thể tự định nghĩa:</p>
+<pre><code>void* operator new(std::size_t n, const char* file, int line);
+void* operator new[](std::size_t n, const char* file, int line);
+
+int* p = new ("main.cpp", 42) int(5);  // gọi bản trên với file="main.cpp", line=42</code></pre>
+
+<h3>3.3 Placement delete tương ứng</h3>
+<p>Nếu constructor ném sau <code>new (args...) T</code>, compiler sẽ gọi <code>operator delete(void*, args...)</code> <strong>có cùng tham số bổ sung</strong>. Nếu bạn không định nghĩa hàm này, bộ nhớ bị leak một cách âm thầm (MSVC báo warning C4291).</p>
+<pre><code>void operator delete(void* p, const char*, int) noexcept;   // chỉ được gọi khi constructor ném
+void operator delete[](void* p, const char*, int) noexcept;</code></pre>
+<div class="box"><p><code>delete p</code> thông thường <strong>không bao giờ</strong> gọi bản placement delete. Nó luôn gọi <code>operator delete(void*)</code> hoặc bản sized.</p></div>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> cặp <code>new(size, file, line)</code> + <code>delete(void*, file, line)</code> là cơ chế để tool biết <strong>dòng code nào</strong> đã cấp phát. MSVC CRT (<code>_CRTDBG_MAP_ALLOC</code>) và MFC (<code>DEBUG_NEW</code>) dùng đúng kỹ thuật này.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="b4">4. Macro __FILE__, __LINE__, #define new và các bẫy <span class="lv g">Cơ bản</span></h2>
+
+<h3>4.1 Các macro có sẵn</h3>
+<table>
+<tr><th>Macro</th><th>Giá trị</th></tr>
+<tr><td><code>__FILE__</code></td><td>Đường dẫn file hiện tại (chuỗi hằng). MSVC: dùng <code>/FC</code> để có đường dẫn đầy đủ</td></tr>
+<tr><td><code>__LINE__</code></td><td>Số dòng (int)</td></tr>
+<tr><td><code>__func__</code></td><td>Tên hàm (biến, không phải macro). MSVC còn có <code>__FUNCTION__</code>, <code>__FUNCSIG__</code></td></tr>
+<tr><td><code>std::source_location</code> (C++20)</td><td>Gói cả 4 thông tin: file, line, column, function</td></tr>
+</table>
+
+<h3>4.2 Kỹ thuật <code>#define new</code></h3>
+<pre><code>// leak_tracker.h
+#pragma once
+#include &lt;cstddef&gt;
+void* operator new(std::size_t n, const char* file, int line);
+void* operator new[](std::size_t n, const char* file, int line);
+void  operator delete(void* p, const char* file, int line) noexcept;
+void  operator delete[](void* p, const char* file, int line) noexcept;
+
+#define DEBUG_NEW new(__FILE__, __LINE__)
+#define new DEBUG_NEW          // mọi "new T" thành "new(__FILE__, __LINE__) T"</code></pre>
+<p>Vì macro được thay thế tại <em>nơi viết <code>new</code></em>, nên <code>__FILE__</code>/<code>__LINE__</code> là vị trí của người gọi.</p>
+
+<h3>4.3 Các bẫy của <code>#define new</code></h3>
+<table>
+<tr><th>Bẫy</th><th>Vì sao</th><th>Cách tránh</th></tr>
+<tr><td>Phá placement new</td><td><code>new (buf) T</code> thành <code>new(__FILE__,__LINE__)(buf) T</code>, lỗi biên dịch</td><td>Include header của tool <strong>sau cùng</strong>; hoặc <code>#pragma push_macro("new")</code> / <code>#undef new</code> / <code>#pragma pop_macro("new")</code> quanh đoạn dùng placement</td></tr>
+<tr><td>Phá header thư viện</td><td>Header STL hoặc thư viện ngoài khai báo <code>operator new</code> hay dùng placement new</td><td>Include mọi header hệ thống <strong>trước</strong> header của tool</td></tr>
+<tr><td>Phá <code>operator new</code> trong class</td><td><code>static void* operator new(size_t)</code> cũng bị thay</td><td>Như trên</td></tr>
+<tr><td>Không thấy cấp phát trong STL</td><td>Header STL đã được include trước, nên <code>std::vector</code> vẫn gọi <code>operator new(size_t)</code> thường</td><td>Chấp nhận: file:line sẽ là "unknown", dùng call stack (phần F) để bổ sung</td></tr>
+<tr><td>Không bắt <code>malloc</code></td><td>Macro chỉ thay <code>new</code></td><td><code>#define malloc(n) dbg_malloc(n, __FILE__, __LINE__)</code> (cũng có bẫy tương tự)</td></tr>
+<tr><td>Vi phạm chuẩn</td><td>Chuẩn cấm <code>#define</code> một từ khóa nếu có include header chuẩn</td><td>Thực tế compiler vẫn chấp nhận; chỉ bật khi Debug</td></tr>
+</table>
+<div class="box"><p><strong>Vì sao <code>std::source_location</code> không thay thế được <code>#define new</code>:</strong> <code>new T</code> gọi <code>operator new(size_t)</code> không có tham số nào khác, nên không có chỗ để <code>source_location::current()</code> làm tham số mặc định. Muốn có file:line mà không dùng macro, cách duy nhất là <strong>chụp call stack</strong>.</p></div>
+
+<h3>4.4 Cách MSVC CRT làm (tham khảo)</h3>
+<pre><code>#define _CRTDBG_MAP_ALLOC        // map malloc → _malloc_dbg(..., __FILE__, __LINE__)
+#include &lt;stdlib.h&gt;
+#include &lt;crtdbg.h&gt;
+#ifdef _DEBUG
+  #define DBG_NEW new(_NORMAL_BLOCK, __FILE__, __LINE__)
+  #define new DBG_NEW
+#endif</code></pre>
+
+<!-- ============================================================ -->
+<h2 id="b5">5. Kiểm tra khi delete: mismatch, double free, invalid free <span class="lv y">Trung cấp</span></h2>
+
+<h3>5.1 Lưu "loại cấp phát" cho mỗi khối</h3>
+<pre><code>enum class AllocKind : unsigned char { New, NewArray, Malloc, AlignedNew };
+
+struct AllocRecord {
+    std::size_t size;
+    const char* file;
+    int         line;
+    AllocKind   kind;
+    unsigned    seq;      // số thứ tự cấp phát: giúp đặt breakpoint "lần cấp thứ N"
+};</code></pre>
+<p>Khi giải phóng: <code>operator delete</code> chờ <code>New</code>, <code>operator delete[]</code> chờ <code>NewArray</code>, <code>free</code> chờ <code>Malloc</code>. Không khớp thì báo <strong>alloc-dealloc mismatch</strong>.</p>
+
+<h3>5.2 Hai cách lưu metadata</h3>
+<table>
+<tr><th></th><th>Header in-band (đặt trước khối)</th><th>Bảng out-of-band (hash map)</th></tr>
+<tr><td>Bố cục</td><td><code>[Header][dữ liệu người dùng]</code>, trả về con trỏ sau Header</td><td>Khối giữ nguyên; map: địa chỉ → record</td></tr>
+<tr><td>Tốc độ</td><td>Rất nhanh, O(1), không cấp phát thêm</td><td>Hash lookup O(1) trung bình, cần lock</td></tr>
+<tr><td>Double / invalid free</td><td>Phải <em>đọc</em> header của con trỏ lạ: nếu con trỏ rác thì <strong>crash khi đọc</strong></td><td><strong>An toàn</strong>: chỉ tra map, không chạm vào vùng nhớ</td></tr>
+<tr><td>Liệt kê leak</td><td>Cần nối các header thành danh sách liên kết đôi</td><td>Duyệt map</td></tr>
+<tr><td>Tương thích</td><td>Khối không còn là khối malloc "gốc", nên <code>free()</code> trên nó sẽ hỏng</td><td>Không làm thay đổi khối</td></tr>
+</table>
+
+<h3>5.3 Phát hiện double free với header</h3>
+<pre><code>constexpr std::uint32_t kAliveMagic = 0xA11CA7ED;
+constexpr std::uint32_t kFreedMagic = 0xDEADF4EE;
+
+void track_free(void* user) {
+    Header* h = reinterpret_cast&lt;Header*&gt;(user) - 1;
+    if (h-&gt;magic == kFreedMagic) { report("double free", user); return; }
+    if (h-&gt;magic != kAliveMagic) { report("invalid free / heap corruption", user); return; }
+    h-&gt;magic = kFreedMagic;      // đánh dấu trước khi trả cho malloc
+    unlink(h);
+    std::free(h);
+}</code></pre>
+<div class="box warn"><p>Sau <code>free(h)</code>, vùng nhớ có thể bị tái sử dụng ngay. Khi đó lần double free thứ hai đọc ra magic của khối <em>mới</em>, nên kiểm tra theo magic không đáng tin 100%. Giải pháp: <strong>quarantine</strong>, tức là giữ lại N khối đã free gần nhất trong một hàng đợi FIFO, chưa trả cho malloc ngay. AddressSanitizer làm đúng như vậy.</p></div>
+
+<h3>5.4 Kiểm tra delete trên con trỏ lệch</h3>
+<p><code>delete</code> qua con trỏ base trong đa kế thừa có thể truyền địa chỉ lệch so với địa chỉ gốc. Thực ra compiler tự chỉnh nếu destructor là virtual. Nếu không có virtual destructor, tool sẽ nhận một địa chỉ <em>không có trong bảng</em> và báo invalid free. Đây là thông tin hữu ích để chẩn đoán.</p>
+
+<!-- ============================================================ -->
+<h2 id="b6">6. Guard byte / canary phát hiện tràn bộ nhớ <span class="lv y">Trung cấp</span></h2>
+
+<h3>6.1 Bố cục khối có guard</h3>
+<pre><code>  ┌──────────┬───────────────┬───────────────────────┬───────────────┐
+  │  Header  │ front guard   │   dữ liệu người dùng  │  back guard   │
+  │ (metadata)│ 0xFD × 16    │   size byte (0xCD)    │  0xFD × 16    │
+  └──────────┴───────────────┴───────────────────────┴───────────────┘
+                              ↑ con trỏ trả cho người dùng</code></pre>
+<pre><code>constexpr std::size_t   kGuard = 16;
+constexpr unsigned char kGuardByte = 0xFD, kCleanByte = 0xCD, kDeadByte = 0xDD;
+
+void* guarded_alloc(std::size_t n) {
+    auto* raw  = static_cast&lt;unsigned char*&gt;(std::malloc(sizeof(Header) + kGuard + n + kGuard));
+    auto* h    = reinterpret_cast&lt;Header*&gt;(raw);
+    auto* user = raw + sizeof(Header) + kGuard;
+    h-&gt;size = n;
+    std::memset(raw + sizeof(Header), kGuardByte, kGuard);   // front guard
+    std::memset(user, kCleanByte, n);                        // tô khối mới: lộ lỗi đọc chưa khởi tạo
+    std::memset(user + n, kGuardByte, kGuard);               // back guard
+    return user;
+}
+
+bool check_guards(const unsigned char* user, std::size_t n) {
+    for (std::size_t i = 0; i &lt; kGuard; ++i)
+        if (user[-1 - (std::ptrdiff_t)i] != kGuardByte || user[n + i] != kGuardByte) return false;
+    return true;
+}</code></pre>
+
+<h3>6.2 Khi nào kiểm tra</h3>
+<ul>
+<li><strong>Khi free:</strong> luôn kiểm tra. Rẻ và bắt được hầu hết lỗi.</li>
+<li><strong>Định kỳ / theo yêu cầu:</strong> duyệt toàn bộ khối đang sống (giống <code>_CrtCheckMemory</code>). Chậm, nhưng phát hiện lỗi sớm hơn.</li>
+<li><strong>Khi kết thúc chương trình:</strong> kiểm tra các khối bị leak.</li>
+</ul>
+
+<h3>6.3 Giới hạn của guard byte</h3>
+<ul>
+<li>Chỉ phát hiện <em>sau khi</em> lỗi xảy ra, và không biết <em>dòng nào</em> ghi tràn.</li>
+<li>Bỏ sót nếu chương trình ghi nhảy qua vùng guard, hoặc ghi đúng giá trị <code>0xFD</code>.</li>
+<li>Muốn bắt <strong>ngay lúc ghi</strong> thì dùng <strong>guard page</strong>: đặt khối sát cuối một trang nhớ, trang sau để <code>PAGE_NOACCESS</code>. Ghi tràn sẽ gây access violation ngay tại dòng lỗi. Đây là cách PageHeap của Application Verifier làm (<a href="G-windows-msvc.html#g5">phần G.5</a>).</li>
+</ul>
+<div class="box"><p><strong>Alignment:</strong> <code>sizeof(Header) + kGuard</code> phải là bội số của <code>alignof(std::max_align_t)</code> (16 trên x64). Nếu không, con trỏ trả về bị lệch và các kiểu như <code>__m128</code> hay <code>long double</code> sẽ hỏng. Hãy dùng <code>alignas(16)</code> cho Header.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="b7">7. Tránh đệ quy cấp phát <span class="lv y">Trung cấp</span></h2>
+
+<h3>7.1 Vấn đề</h3>
+<pre><code>std::unordered_map&lt;void*, AllocRecord&gt; g_table;   // map này cấp phát qua ::operator new
+
+void* operator new(std::size_t n) {
+    void* p = std::malloc(n);
+    g_table[p] = {...};   // ← chèn node mới thì gọi operator new, mà operator new lại chèn tiếp...
+    return p;             //   ĐỆ QUY VÔ HẠN → stack overflow
+}</code></pre>
+<p>Những thứ khác cũng cấp phát ngầm: <code>std::string</code>, <code>std::cout</code>, <code>printf</code> (lần đầu chạy có thể cấp buffer), <code>SymFromAddr</code> của DbgHelp, <code>std::mutex</code> trên một số nền tảng.</p>
+
+<h3>7.2 Giải pháp 1: allocator riêng cho cấu trúc nội bộ</h3>
+<pre><code>template &lt;class T&gt;
+struct RawAllocator {                       // đi thẳng xuống malloc, không qua operator new
+    using value_type = T;
+    RawAllocator() = default;
+    template &lt;class U&gt; RawAllocator(const RawAllocator&lt;U&gt;&amp;) noexcept {}
+    T* allocate(std::size_t n) {
+        if (void* p = std::malloc(n * sizeof(T))) return static_cast&lt;T*&gt;(p);
+        throw std::bad_alloc();
+    }
+    void deallocate(T* p, std::size_t) noexcept { std::free(p); }
+    template &lt;class U&gt; bool operator==(const RawAllocator&lt;U&gt;&amp;) const noexcept { return true; }
+    template &lt;class U&gt; bool operator!=(const RawAllocator&lt;U&gt;&amp;) const noexcept { return false; }
+};
+
+using Table = std::unordered_map&lt;void*, AllocRecord, std::hash&lt;void*&gt;, std::equal_to&lt;void*&gt;,
+                                 RawAllocator&lt;std::pair&lt;void* const, AllocRecord&gt;&gt;&gt;;</code></pre>
+<div class="box warn"><p>Nếu sau này bạn hook <code>malloc</code> (phần G), thì <code>RawAllocator</code> phải gọi <strong>bản gốc</strong> (con trỏ hàm thật, đã lưu trước khi hook) hoặc dùng <code>HeapAlloc</code> trên một heap riêng do tool tạo bằng <code>HeapCreate</code>.</p></div>
+
+<h3>7.3 Giải pháp 2: cờ chống tái nhập (reentrancy guard)</h3>
+<pre><code>thread_local bool t_inside = false;
+
+struct ReentryGuard {
+    bool active;
+    ReentryGuard() : active(!t_inside) { t_inside = true; }
+    ~ReentryGuard() { if (active) t_inside = false; }
+};
+
+void* operator new(std::size_t n) {
+    void* p = std::malloc(n ? n : 1);
+    if (!p) throw std::bad_alloc();
+    ReentryGuard g;
+    if (g.active) record(p, n);   // chỉ ghi khi đây là lần vào đầu tiên trên thread này
+    return p;
+}</code></pre>
+<p>Cách này cho phép code ghi log tự do dùng STL, nhưng các khối do chính tool cấp sẽ <strong>không được theo dõi</strong>. Đó là điều ta muốn, miễn là việc free chúng cũng được bỏ qua tương ứng. Nếu không, tool sẽ báo "free địa chỉ lạ".</p>
+
+<h3>7.4 Giải pháp 3: header in-band + danh sách liên kết intrusive</h3>
+<p>Metadata nằm ngay trong khối được cấp, nên không cần cấp phát thêm và đệ quy không thể xảy ra. Đây là cách đơn giản nhất cho v1 (xem mục 10).</p>
+
+<h3>7.5 Thời điểm "khởi tạo" của tool</h3>
+<p>Có thể <code>operator new</code> được gọi <strong>trước</strong> khi các biến global của tool được khởi tạo (do constructor của một biến static ở file khác). Hãy dùng biến có <strong>constant initialization</strong> (<code>constexpr</code>, POD, zero-init) hoặc idiom "Construct On First Use". Chi tiết ở <a href="E-program-lifetime.html">phần E</a>.</p>
+
+<!-- ============================================================ -->
+<h2 id="b8">8. Custom allocator và memory pool <span class="lv y">Trung cấp</span></h2>
+
+<h3>8.1 Vì sao cần biết</h3>
+<ul>
+<li>Nhiều chương trình thật (game engine, server) dùng pool hoặc arena riêng. Chúng lấy 1 khối lớn từ <code>operator new</code> rồi tự chia nhỏ. Tool chỉ thấy 1 khối lớn, <strong>không thấy leak bên trong pool</strong>.</li>
+<li>Bản thân tool có thể dùng pool để lưu record cho nhanh và tránh đệ quy.</li>
+</ul>
+
+<h3>8.2 Fixed-size pool (free list)</h3>
+<pre><code>template &lt;std::size_t BlockSize, std::size_t Count&gt;
+class FixedPool {
+    union Slot { Slot* next; alignas(std::max_align_t) unsigned char data[BlockSize]; };
+    Slot  slots_[Count];
+    Slot* free_ = nullptr;
+public:
+    FixedPool() {
+        for (std::size_t i = 0; i &lt; Count; ++i) { slots_[i].next = free_; free_ = &amp;slots_[i]; }
+    }
+    void* allocate() {
+        if (!free_) return nullptr;
+        Slot* s = free_; free_ = s-&gt;next; return s-&gt;data;
+    }
+    void deallocate(void* p) {
+        Slot* s = reinterpret_cast&lt;Slot*&gt;(p); s-&gt;next = free_; free_ = s;
+    }
+};</code></pre>
+<p>Cấp phát và giải phóng đều O(1), không phân mảnh, không gọi hệ điều hành.</p>
+
+<h3>8.3 Arena / bump allocator</h3>
+<pre><code>class Arena {
+    unsigned char* base_; std::size_t cap_, off_ = 0;
+public:
+    explicit Arena(std::size_t cap) : base_(static_cast&lt;unsigned char*&gt;(std::malloc(cap))), cap_(cap) {}
+    ~Arena() { std::free(base_); }                      // giải phóng TẤT CẢ một lần
+    void* allocate(std::size_t n, std::size_t align = alignof(std::max_align_t)) {
+        std::size_t p = (off_ + align - 1) &amp; ~(align - 1);  // làm tròn lên bội số của align
+        if (p + n &gt; cap_) return nullptr;
+        off_ = p + n; return base_ + p;
+    }
+    void reset() { off_ = 0; }                          // "free" toàn bộ
+};</code></pre>
+<p>Không có hàm free từng khối. Arena không leak theo nghĩa thường, nhưng có thể <strong>phình to</strong> nếu không reset.</p>
+
+<h3>8.4 Hỗ trợ pool trong tool (nâng cao)</h3>
+<p>Visual Leak Detector và Valgrind cung cấp API để pool tự khai báo với tool, kiểu <code>VALGRIND_MALLOCLIKE_BLOCK(addr, size)</code> / <code>VALGRIND_FREELIKE_BLOCK</code>. Tool của bạn có thể cung cấp API tương tự: <code>mlt_register_alloc(ptr, size)</code> / <code>mlt_register_free(ptr)</code>.</p>
+
+<!-- ============================================================ -->
+<h2 id="b9">9. std::pmr: polymorphic memory resource <span class="lv r">Nâng cao</span></h2>
+<p>C++17 thêm header <code>&lt;memory_resource&gt;</code>: allocator được chọn <strong>lúc chạy</strong> qua một interface ảo, thay vì qua tham số template.</p>
+<table>
+<tr><th>Thành phần</th><th>Vai trò</th></tr>
+<tr><td><code>std::pmr::memory_resource</code></td><td>Lớp cơ sở trừu tượng: <code>do_allocate</code>, <code>do_deallocate</code>, <code>do_is_equal</code></td></tr>
+<tr><td><code>std::pmr::polymorphic_allocator&lt;T&gt;</code></td><td>Allocator bọc một con trỏ <code>memory_resource*</code></td></tr>
+<tr><td><code>std::pmr::vector</code>, <code>std::pmr::string</code>, ...</td><td>Alias của container dùng <code>polymorphic_allocator</code></td></tr>
+<tr><td><code>monotonic_buffer_resource</code></td><td>Arena: chỉ cấp, giải phóng tất cả khi hủy</td></tr>
+<tr><td><code>(un)synchronized_pool_resource</code></td><td>Pool theo nhiều kích thước</td></tr>
+<tr><td><code>new_delete_resource()</code> / <code>null_memory_resource()</code></td><td>Dùng <code>::operator new</code> / luôn ném lỗi</td></tr>
+</table>
+
+<h3>9.1 Một memory_resource theo dõi leak</h3>
+<pre><code>#include &lt;memory_resource&gt;
+#include &lt;vector&gt;
+#include &lt;cstdio&gt;
+
+class TrackingResource : public std::pmr::memory_resource {
+    std::pmr::memory_resource* up_;
+    std::size_t live_bytes_ = 0, live_blocks_ = 0;
+public:
+    explicit TrackingResource(std::pmr::memory_resource* up = std::pmr::get_default_resource()) : up_(up) {}
+    ~TrackingResource() override {
+        if (live_blocks_) std::printf("[pmr] LEAK: %zu blocks, %zu bytes\n", live_blocks_, live_bytes_);
+    }
+private:
+    void* do_allocate(std::size_t n, std::size_t a) override {
+        void* p = up_-&gt;allocate(n, a); live_bytes_ += n; ++live_blocks_; return p;
+    }
+    void do_deallocate(void* p, std::size_t n, std::size_t a) override {
+        up_-&gt;deallocate(p, n, a); live_bytes_ -= n; --live_blocks_;
+    }
+    bool do_is_equal(const memory_resource&amp; o) const noexcept override { return this == &amp;o; }
+};
+
+int main() {
+    TrackingResource tr;
+    {
+        std::pmr::vector&lt;int&gt; v(&amp;tr);
+        for (int i = 0; i &lt; 100; ++i) v.push_back(i);
+    }   // v giải phóng hết, nên tr không báo leak
+    void* leaked = tr.allocate(64);    // cố tình
+    (void)leaked;
+}   // ~TrackingResource in: LEAK: 1 blocks, 64 bytes</code></pre>
+<p>Lưu ý: <code>do_deallocate</code> nhận được <strong>cả size</strong>, khác với <code>free</code>. Nhờ vậy resource không cần tự lưu kích thước.</p>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> bạn có thể cung cấp một <code>mlt::TrackingResource</code> như tính năng phụ. Nó cho phép theo dõi leak <em>cục bộ</em> theo từng module hay subsystem mà không cần thay <code>operator new</code> toàn cục.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="b10">10. Ghép lại: một leak tracker v1 hoàn chỉnh <span class="lv y">Trung cấp</span></h2>
+<p>Ví dụ dưới đây gộp các kỹ thuật: header in-band, danh sách liên kết đôi, file:line, phân loại new/new[], phát hiện double free và mismatch, guard byte, thread-safe. Toàn bộ nằm trong 1 file, biên dịch bằng <code>cl /EHsc /std:c++17 tracker_v1.cpp</code>.</p>
+<pre><code>// tracker_v1.cpp
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstring&gt;
+#include &lt;cstdint&gt;
+#include &lt;new&gt;
+#include &lt;mutex&gt;
+
+namespace mlt {
+enum Kind : std::uint8_t { kNew = 1, kNewArray = 2 };
+constexpr std::uint32_t kAlive = 0xA11CA7ED, kFreed = 0xDEADF4EE;
+constexpr std::size_t   kGuard = 16;
+constexpr unsigned char kGuardByte = 0xFD;
+
+struct alignas(16) Header {
+    Header*       prev;
+    Header*       next;
+    std::size_t   size;
+    const char*   file;
+    int           line;
+    std::uint32_t magic;
+    std::uint32_t seq;
+    Kind          kind;
+};
+
+// Constant-initialized: sẵn sàng trước cả khi bất kỳ constructor static nào chạy
+Header        g_head{&amp;g_head, &amp;g_head, 0, nullptr, 0, 0, 0, kNew};
+std::mutex    g_mu;           // std::mutex có constexpr constructor
+std::uint32_t g_seq = 0;
+
+void* alloc(std::size_t n, Kind k, const char* file, int line) {
+    std::size_t total = sizeof(Header) + kGuard + n + kGuard;
+    auto* raw = static_cast&lt;unsigned char*&gt;(std::malloc(total));
+    if (!raw) throw std::bad_alloc();
+    auto* h = reinterpret_cast&lt;Header*&gt;(raw);
+    unsigned char* user = raw + sizeof(Header) + kGuard;
+    std::memset(raw + sizeof(Header), kGuardByte, kGuard);
+    std::memset(user + n, kGuardByte, kGuard);
+    h-&gt;size = n; h-&gt;file = file; h-&gt;line = line; h-&gt;kind = k; h-&gt;magic = kAlive;
+    std::lock_guard&lt;std::mutex&gt; lk(g_mu);
+    h-&gt;seq = ++g_seq;
+    h-&gt;next = &amp;g_head; h-&gt;prev = g_head.prev;   // chèn vào cuối danh sách
+    g_head.prev-&gt;next = h; g_head.prev = h;
+    return user;
+}
+
+bool guards_ok(const Header* h) {
+    auto* user = reinterpret_cast&lt;const unsigned char*&gt;(h) + sizeof(Header) + kGuard;
+    for (std::size_t i = 0; i &lt; kGuard; ++i)
+        if (user[-1 - (std::ptrdiff_t)i] != kGuardByte || user[h-&gt;size + i] != kGuardByte) return false;
+    return true;
+}
+
+void release(void* p, Kind k) noexcept {
+    if (!p) return;
+    auto* h = reinterpret_cast&lt;Header*&gt;(static_cast&lt;unsigned char*&gt;(p) - kGuard - sizeof(Header));
+    std::lock_guard&lt;std::mutex&gt; lk(g_mu);
+    if (h-&gt;magic == kFreed) { std::fprintf(stderr, "[mlt] DOUBLE FREE %p\n", p); return; }
+    if (h-&gt;magic != kAlive) { std::fprintf(stderr, "[mlt] INVALID FREE %p\n", p); return; }
+    if (h-&gt;kind != k)
+        std::fprintf(stderr, "[mlt] MISMATCH %s:%d allocated with %s, freed with %s\n",
+                     h-&gt;file ? h-&gt;file : "?", h-&gt;line,
+                     h-&gt;kind == kNew ? "new" : "new[]", k == kNew ? "delete" : "delete[]");
+    if (!guards_ok(h))
+        std::fprintf(stderr, "[mlt] OVERRUN %s:%d (%zu bytes)\n", h-&gt;file ? h-&gt;file : "?", h-&gt;line, h-&gt;size);
+    h-&gt;prev-&gt;next = h-&gt;next; h-&gt;next-&gt;prev = h-&gt;prev;
+    h-&gt;magic = kFreed;
+    std::free(h);
+}
+
+void report() {
+    std::lock_guard&lt;std::mutex&gt; lk(g_mu);
+    std::size_t blocks = 0, bytes = 0;
+    for (Header* h = g_head.next; h != &amp;g_head; h = h-&gt;next) {
+        std::fprintf(stderr, "%s(%d): leak #%u, %zu bytes\n",
+                     h-&gt;file ? h-&gt;file : "(unknown)", h-&gt;line, h-&gt;seq, h-&gt;size);
+        ++blocks; bytes += h-&gt;size;
+    }
+    std::fprintf(stderr, "[mlt] %zu leak(s), %zu bytes total\n", blocks, bytes);
+}
+} // namespace mlt
+
+// ----- thay thế toàn cục -----
+void* operator new(std::size_t n)                    { return mlt::alloc(n, mlt::kNew, nullptr, 0); }
+void* operator new[](std::size_t n)                  { return mlt::alloc(n, mlt::kNewArray, nullptr, 0); }
+void* operator new(std::size_t n, const std::nothrow_t&amp;) noexcept
+    { try { return mlt::alloc(n, mlt::kNew, nullptr, 0); } catch (...) { return nullptr; } }
+void* operator new[](std::size_t n, const std::nothrow_t&amp;) noexcept
+    { try { return mlt::alloc(n, mlt::kNewArray, nullptr, 0); } catch (...) { return nullptr; } }
+void operator delete(void* p) noexcept                        { mlt::release(p, mlt::kNew); }
+void operator delete[](void* p) noexcept                      { mlt::release(p, mlt::kNewArray); }
+void operator delete(void* p, std::size_t) noexcept           { mlt::release(p, mlt::kNew); }
+void operator delete[](void* p, std::size_t) noexcept         { mlt::release(p, mlt::kNewArray); }
+void operator delete(void* p, const std::nothrow_t&amp;) noexcept  { mlt::release(p, mlt::kNew); }
+void operator delete[](void* p, const std::nothrow_t&amp;) noexcept{ mlt::release(p, mlt::kNewArray); }
+
+// ----- bản có file:line -----
+void* operator new(std::size_t n, const char* f, int l)       { return mlt::alloc(n, mlt::kNew, f, l); }
+void* operator new[](std::size_t n, const char* f, int l)     { return mlt::alloc(n, mlt::kNewArray, f, l); }
+void operator delete(void* p, const char*, int) noexcept      { mlt::release(p, mlt::kNew); }
+void operator delete[](void* p, const char*, int) noexcept    { mlt::release(p, mlt::kNewArray); }
+
+#define new new(__FILE__, __LINE__)
+
+// ----- chương trình thử -----
+struct Big { char data[100]; };
+
+int main() {
+    int*  a = new int(5);
+    int*  b = new int[10];
+    Big*  c = new Big;
+    char* d = new char[4];
+
+    delete a;
+    delete b;            // MISMATCH: new[] nhưng delete
+    std::memcpy(d, "overflow", 9);
+    delete[] d;          // OVERRUN
+    (void)c;             // LEAK: quên delete c
+
+    mlt::report();       // gọi tay ở cuối main, xem phần E để tự động hóa
+}</code></pre>
+<p>Kết quả dự kiến:</p>
+<pre><code>[mlt] MISMATCH tracker_v1.cpp:110 allocated with new[], freed with delete
+[mlt] OVERRUN tracker_v1.cpp:112 (4 bytes)
+tracker_v1.cpp(111): leak #3, 100 bytes
+[mlt] 1 leak(s), 100 bytes total</code></pre>
+<div class="box warn"><p><strong>Những hạn chế của v1</strong> (sẽ khắc phục ở các phần sau):</p>
+<ul>
+<li>Phải gọi <code>report()</code> bằng tay (phần E).</li>
+<li>Cấp phát từ STL hiện "(unknown)" (phần F: call stack).</li>
+<li>Không bắt <code>malloc</code> và aligned new (phần G).</li>
+<li>Kiểm tra magic với con trỏ rác có thể crash (phần C: bảng out-of-band).</li>
+<li>Một mutex toàn cục gây nghẽn khi nhiều thread (phần D).</li>
+</ul></div>
+
+<!-- ============================================================ -->
+<h2 id="ex">Bài tập tự kiểm tra</h2>
+<ol>
+<li>Biên dịch và chạy <code>tracker_v1.cpp</code>. Sau đó bỏ dòng <code>#define new</code>: kết quả thay đổi thế nào?</li>
+<li>Thêm hỗ trợ <code>operator new(std::size_t, std::align_val_t)</code> dùng <code>_aligned_malloc</code>, rồi thử <code>struct alignas(64) X {}; new X;</code>.</li>
+<li>Thêm placement new chuẩn <code>new (buf) int</code> vào chương trình thử. Vì sao biên dịch lỗi? Sửa bằng <code>#pragma push_macro</code>.</li>
+<li>Viết một class có constructor ném exception rồi gọi <code>new T</code>. Xác nhận rằng <code>operator delete(void*, const char*, int)</code> được gọi và không có leak.</li>
+<li>Chuyển bảng theo dõi sang <code>std::unordered_map</code> với <code>RawAllocator</code>. So sánh: double free với một con trỏ rác còn crash nữa không?</li>
+<li>Thêm quarantine: giữ 64 khối đã free gần nhất, tô <code>0xDD</code>. Khi một khối bị đẩy ra khỏi hàng đợi, kiểm tra xem nó còn toàn <code>0xDD</code> không. Nếu không, ai đó đã ghi sau khi free (use-after-free).</li>
+<li>Viết <code>TrackingResource</code> cho <code>std::pmr::string</code> và kiểm tra xem chuỗi ngắn (SSO) có gọi <code>do_allocate</code> không.</li>
+</ol>
+<details><summary>Gợi ý câu 3</summary>
+<pre><code>#pragma push_macro("new")
+#undef new
+alignas(int) unsigned char buf[sizeof(int)];
+int* x = new (buf) int(7);
+#pragma pop_macro("new")</code></pre>
+</details>
+
+<p style="margin-top:3rem"><a href="A-cpp-memory-basics.html">← A. C++ nền tảng</a> · <a href="index.html">Mục lục</a> · <a href="C-data-structures.html">C. Cấu trúc dữ liệu →</a></p>
+</main>
+</body>
+</html>

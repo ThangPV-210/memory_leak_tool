@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiến thức memory_leak_tool</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:32px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2.1rem;line-height:1.2;margin:0 0 .3rem}
+h2{margin-top:2.8rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+.progress{display:flex;align-items:center;gap:12px;margin:1.2rem 0}
+.bar{flex:1;height:10px;background:var(--code-bg);border:1px solid var(--border);border-radius:99px;overflow:hidden}
+.bar>div{height:100%;width:0;background:var(--green);transition:width .3s}
+.cards{display:grid;gap:12px}
+.card{display:flex;gap:14px;align-items:flex-start;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+.card.done{border-color:var(--green);background:var(--ok)}
+.letter{flex:none;width:40px;height:40px;border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:1.2rem;background:var(--note);color:var(--accent)}
+.card .body{flex:1;min-width:0}
+.card h3{margin:0;font-size:1.08rem}
+.card h3 a{text-decoration:none}
+.card p{margin:.2rem 0 .4rem;color:var(--muted);font-size:.95rem}
+.lvls{font-size:.8rem;display:flex;gap:6px;flex-wrap:wrap}
+.lv{font-weight:600;padding:.05em .55em;border-radius:99px;border:1px solid currentColor;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+.chk{flex:none;display:flex;align-items:center;gap:6px;font-size:.85rem;color:var(--muted);cursor:pointer;white-space:nowrap}
+.chk input{width:18px;height:18px;accent-color:var(--green)}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+.note{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+@media (max-width:560px){.card{flex-wrap:wrap}.chk{width:100%;justify-content:flex-end}}
+</style>
+</head>
+<body>
+<main>
+<h1>Kiến thức cho memory_leak_tool</h1>
+<p class="sub">Tài liệu học từ cơ bản đến nâng cao để xây dựng một công cụ dò memory leak C++ trên Windows/MSVC. Mỗi file là một chủ đề độc lập, có ví dụ biên dịch được bằng MSVC 19.44 và bài tập ở cuối.</p>
+
+<div class="progress"><div class="bar"><div id="bar"></div></div><span id="count">0/10</span></div>
+
+<p><span class="lv g">Cơ bản</span> bắt buộc &nbsp; <span class="lv y">Trung cấp</span> cần cho bản đầy đủ &nbsp; <span class="lv r">Nâng cao</span> tùy chọn / mở rộng</p>
+
+<h2>Các chủ đề</h2>
+<div class="cards" id="cards">
+  <div class="card" data-id="A"><div class="letter">A</div><div class="body">
+    <h3><a href="A-cpp-memory-basics.html">C++ nền tảng về bộ nhớ</a></h3>
+    <p>Stack/heap/static, con trỏ, new/delete/malloc, mismatch, các lỗi bộ nhớ, RAII, Rule of 3/5/0, smart pointer, exception safety, move semantics, cấp phát trong STL.</p>
+    <div class="lvls"><span class="lv g">Cơ bản</span><span class="lv y">Trung cấp</span></div></div>
+    <label class="chk"><input type="checkbox"> Đã học</label></div>
+
+  <div class="card" data-id="B"><div class="letter">B</div><div class="body">
+    <h3><a href="B-allocation-mechanics.html">Cơ chế cấp phát trong C++ (lõi của tool)</a></h3>
+    <p>new-expression và operator new, thay thế toàn cục, placement new, #define new, phát hiện mismatch/double free, guard byte, tránh đệ quy, memory pool, std::pmr, <strong>tracker v1 hoàn chỉnh</strong>.</p>
+    <div class="lvls"><span class="lv g">Cơ bản</span><span class="lv y">Trung cấp</span><span class="lv r">Nâng cao</span></div></div>
+    <label class="chk"><input type="checkbox"> Đã học</label></div>
+
+  <div class="card" data-id="C"><div class="letter">C</div><div class="body">
+    <h3><a href="C-data-structures.html">Cấu trúc dữ liệu và thuật toán</a></h3>
+    <p>Hash map cho con trỏ, open addressing không cấp phát, gom nhóm leak, StackDepot, thống kê và peak, tra theo khoảng địa chỉ, quét reachability.</p>
+    <div class="lvls"><span class="lv g">Cơ bản</span><span class="lv y">Trung cấp</span><span class="lv r">Nâng cao</span></div></div>
+    <label class="chk"><input type="checkbox"> Đã học</label></div>
+
+  <div class="card" data-id="D"><div class="letter">D</div><div class="body">
+    <h3><a href="D-multithreading.html">Đa luồng</a></h3>
+    <p>Data race, mutex, SRWLOCK, thread_local, atomic và memory order, deadlock trong operator new, shard và lock-free.</p>
+    <div class="lvls"><span class="lv g">Cơ bản</span><span class="lv y">Trung cấp</span><span class="lv r">Nâng cao</span></div></div>
+    <label class="chk"><input type="checkbox"> Đã học</label></div>
+
+  <div class="card" data-id="E"><div class="letter">E</div><div class="body">
+    <h3><a href="E-program-lifetime.html">Vòng đời chương trình và thời điểm báo cáo</a></h3>
+    <p>Thứ tự khởi tạo/hủy, quá trình khởi động của MSVC CRT, SIOF, atexit và các cách thoát, #pragma init_seg, lọc false positive.</p>
+    <div class="lvls"><span class="lv g">Cơ bản</span><span class="lv y">Trung cấp</span></div></div>
+    <label class="chk"><input type="checkbox"> Đã học</label></div>
+
+  <div class="card" data-id="F"><div class="letter">F</div><div class="body">
+    <h3><a href="F-callstack-symbols.html">Call stack và symbol</a></h3>
+    <p>Calling convention x64, CaptureStackBackTrace, DbgHelp, PDB, ảnh hưởng của inlining, RtlVirtualUnwind, thiết kế "chụp nhanh, resolve sau".</p>
+    <div class="lvls"><span class="lv y">Trung cấp</span><span class="lv r">Nâng cao</span></div></div>
+    <label class="chk"><input type="checkbox"> Đã học</label></div>
+
+  <div class="card" data-id="G"><div class="letter">G</div><div class="body">
+    <h3><a href="G-windows-msvc.html">Windows và MSVC</a></h3>
+    <p>cl và các cờ, /MD và /MT, CRT Debug Heap, Heap API, VirtualAlloc và guard page, DLL và loader lock, heap theo module, định dạng PE/IAT, API hooking, Debug API.</p>
+    <div class="lvls"><span class="lv g">Cơ bản</span><span class="lv y">Trung cấp</span><span class="lv r">Nâng cao</span></div></div>
+    <label class="chk"><input type="checkbox"> Đã học</label></div>
+
+  <div class="card" data-id="H"><div class="letter">H</div><div class="body">
+    <h3><a href="H-debug-tools.html">Công cụ debug và profiling</a></h3>
+    <p>Debug bằng VS/VS Code, data breakpoint, AddressSanitizer, VLD, Dr. Memory, Application Verifier, WinDbg, UMDH, học kiến trúc từ VLD/Valgrind/ASan.</p>
+    <div class="lvls"><span class="lv g">Cơ bản</span><span class="lv y">Trung cấp</span><span class="lv r">Nâng cao</span></div></div>
+    <label class="chk"><input type="checkbox"> Đã học</label></div>
+
+  <div class="card" data-id="I"><div class="letter">I</div><div class="body">
+    <h3><a href="I-build-test.html">Build, đóng gói, kiểm thử</a></h3>
+    <p>CMake trung cấp (static/shared, install, presets), GoogleTest/CTest, 16 kịch bản test lỗi bộ nhớ, đo overhead, CI GitHub Actions.</p>
+    <div class="lvls"><span class="lv y">Trung cấp</span><span class="lv r">Nâng cao</span></div></div>
+    <label class="chk"><input type="checkbox"> Đã học</label></div>
+
+  <div class="card" data-id="J"><div class="letter">J</div><div class="body">
+    <h3><a href="J-output-ux.html">Đầu ra và trải nghiệm người dùng</a></h3>
+    <p>Báo cáo console dễ đọc, định dạng click được trong IDE, JSON, báo cáo HTML, các tùy chọn cấu hình (MLT_OPTIONS, exitcode cho CI).</p>
+    <div class="lvls"><span class="lv g">Cơ bản</span><span class="lv y">Trung cấp</span><span class="lv r">Nâng cao</span></div></div>
+    <label class="chk"><input type="checkbox"> Đã học</label></div>
+</div>
+
+<div class="note">Theo yêu cầu, hai mục bạn đã biết được bỏ qua: <strong>"Định nghĩa memory leak"</strong> (A) và <strong>"CMake cơ bản"</strong> (I).</div>
+
+<h2>Lộ trình xây dựng tool</h2>
+<table>
+<tr><th>Phiên bản</th><th>Mục tiêu</th><th>Kiến thức cần</th></tr>
+<tr><td><strong>v0</strong></td><td>Dùng <code>_CrtDumpMemoryLeaks</code> trên chương trình cố tình leak để biết một báo cáo chuẩn trông thế nào</td><td><a href="A-cpp-memory-basics.html">A</a>, <a href="G-windows-msvc.html#g3">G.3</a></td></tr>
+<tr><td><strong>v1</strong></td><td>Thay <code>operator new/delete</code> + bảng theo dõi, báo cáo leak khi thoát</td><td><a href="B-allocation-mechanics.html">B</a> (đặc biệt <a href="B-allocation-mechanics.html#b10">B.10</a>), <a href="C-data-structures.html">C</a>, <a href="E-program-lifetime.html">E</a></td></tr>
+<tr><td><strong>v2</strong></td><td><code>__FILE__</code>/<code>__LINE__</code>, thread-safe, phát hiện mismatch/double free/overrun</td><td><a href="B-allocation-mechanics.html#b4">B.4-B.6</a>, <a href="D-multithreading.html">D</a></td></tr>
+<tr><td><strong>v3</strong></td><td>Call stack đầy đủ bằng DbgHelp, gom nhóm</td><td><a href="F-callstack-symbols.html">F</a>, <a href="C-data-structures.html#c3">C.3</a></td></tr>
+<tr><td><strong>v4</strong></td><td>Đóng gói thành thư viện CMake, bộ test, báo cáo JSON/IDE, cấu hình</td><td><a href="I-build-test.html">I</a>, <a href="J-output-ux.html">J</a></td></tr>
+<tr><td><strong>v5</strong></td><td>Hook <code>malloc</code>/<code>HeapAlloc</code> để bắt mọi cấp phát, kể cả từ code C và các module khác</td><td><a href="G-windows-msvc.html#g7">G.7-G.9</a>, <a href="H-debug-tools.html#h5">H.5</a></td></tr>
+</table>
+
+<h2>Cách biên dịch các ví dụ</h2>
+<p>Mở <strong>"x64 Native Tools Command Prompt for VS 2022"</strong>, hoặc chạy <code>vcvars64.bat</code> trước, rồi:</p>
+<p><code>cl /EHsc /std:c++17 /W4 ten_file.cpp</code></p>
+<p>Ví dụ nào cần cờ đặc biệt (<code>/MDd</code>, <code>/Zi</code>, <code>/fsanitize=address</code>...) sẽ ghi ngay ở dòng đầu của code. Nếu Windows báo <em>"An Application Control policy has blocked this file"</em>, đó là Smart App Control chặn file exe chưa ký: build lại với tên khác (<code>/Fe:ten_khac.exe</code>) hoặc tạm tắt Smart App Control.</p>
+</main>
+<script>
+(function () {
+  var KEY = 'mlt-knowledge-done';
+  var done = {};
+  try { done = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { done = {}; }
+  var cards = document.querySelectorAll('.card');
+  function refresh() {
+    var n = 0;
+    cards.forEach(function (c) { var on = !!done[c.dataset.id]; c.classList.toggle('done', on); if (on) n++; });
+    document.getElementById('bar').style.width = (n / cards.length * 100) + '%';
+    document.getElementById('count').textContent = n + '/' + cards.length;
+  }
+  cards.forEach(function (c) {
+    var box = c.querySelector('input');
+    box.checked = !!done[c.dataset.id];
+    box.addEventListener('change', function () {
+      done[c.dataset.id] = box.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(done)); } catch (e) {}
+      refresh();
+    });
+  });
+  refresh();
+})();
+</script>
+</body>
+</html>

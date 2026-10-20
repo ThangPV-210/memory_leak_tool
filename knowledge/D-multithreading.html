@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D. Đa luồng</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--border:#e7e5e4;--accent:#2563eb;--code-bg:#f5f5f4;--green:#16a34a;--yellow:#b45309;--red:#dc2626;--note:#eff6ff;--warn:#fffbeb;--danger:#fef2f2;--ok:#f0fdf4}
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#e7e5e4;--muted:#a8a29e;--card:#1c1917;--border:#292524;--accent:#60a5fa;--code-bg:#171412;--green:#4ade80;--yellow:#fbbf24;--red:#f87171;--note:#0f1d3a;--warn:#2a2205;--danger:#2a0f0f;--ok:#0b2414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+a{color:var(--accent)}
+h1{font-size:2rem;line-height:1.25;margin-bottom:.3rem}
+h2{margin-top:3.2rem;padding-bottom:.3rem;border-bottom:2px solid var(--border)}
+h3{margin-top:2rem}
+.sub{color:var(--muted);margin-top:0}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.9em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.5;font-size:.92em}
+pre code{background:none;padding:0;font-size:1em}
+.box{border-left:4px solid var(--accent);background:var(--note);padding:10px 14px;border-radius:6px;margin:1rem 0}
+.box.warn{border-color:var(--yellow);background:var(--warn)}
+.box.danger{border-color:var(--red);background:var(--danger)}
+.box.tool{border-color:var(--green);background:var(--ok)}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.lv{font-size:.72em;font-weight:600;padding:.15em .6em;border-radius:99px;border:1px solid currentColor;margin-left:.5em;vertical-align:middle;white-space:nowrap}
+.g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 20px;margin:1.5rem 0}
+nav.toc ol{margin:.4rem 0;padding-left:1.4rem}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:1rem 0}
+th,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--code-bg)}
+details{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:.6rem 0}
+summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-bottom:1rem;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">← Mục lục</a>
+<h1>D. Đa luồng</h1>
+<p class="sub"><code>operator new</code> được gọi đồng thời từ mọi thread. Tool phải vừa đúng (không race, không deadlock) vừa nhanh (không biến chương trình thành đơn luồng).</p>
+
+<nav class="toc"><strong>Nội dung</strong>
+<ol>
+<li><a href="#d1">std::thread và data race</a></li>
+<li><a href="#d2">std::mutex, lock_guard và các loại lock</a></li>
+<li><a href="#d3">thread_local và std::atomic (memory order)</a></li>
+<li><a href="#d4">Deadlock khi lock bên trong operator new</a></li>
+<li><a href="#d5">Giảm contention: shard, lock-free, cache theo thread</a></li>
+<li><a href="#d6">Thread kết thúc và bộ nhớ của thread</a></li>
+<li><a href="#ex">Bài tập tự kiểm tra</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="d1">1. std::thread và data race <span class="lv g">Cơ bản</span></h2>
+
+<h3>1.1 Tạo và chờ thread</h3>
+<pre><code>#include &lt;thread&gt;
+#include &lt;vector&gt;
+
+void work(int id) { /* ... */ }
+
+int main() {
+    std::vector&lt;std::thread&gt; ts;
+    for (int i = 0; i &lt; 4; ++i) ts.emplace_back(work, i);   // bắt đầu chạy ngay
+    for (auto&amp; t : ts) t.join();                             // chờ kết thúc
+}   // nếu một std::thread bị hủy khi chưa join/detach thì gọi std::terminate</code></pre>
+<ul>
+<li><code>join()</code>: chờ thread xong. <code>detach()</code>: để thread chạy độc lập (nguy hiểm khi chương trình thoát).</li>
+<li>C++20 có <code>std::jthread</code>: tự join trong destructor.</li>
+<li>Số luồng phần cứng: <code>std::thread::hardware_concurrency()</code>.</li>
+</ul>
+
+<h3>1.2 Data race là gì</h3>
+<p><strong>Data race</strong> xảy ra khi 2 thread truy cập cùng một vùng nhớ, ít nhất một thread <em>ghi</em>, và không có đồng bộ hóa. Theo chuẩn C++, data race là <strong>undefined behavior</strong>, không chỉ là "kết quả sai".</p>
+<pre><code>// race.cpp
+#include &lt;thread&gt;
+#include &lt;cstdio&gt;
+#include &lt;atomic&gt;
+
+long long plain = 0;
+std::atomic&lt;long long&gt; atom{0};
+
+int main() {
+    auto f = [] { for (int i = 0; i &lt; 1'000'000; ++i) { ++plain; ++atom; } };
+    std::thread a(f), b(f);
+    a.join(); b.join();
+    std::printf("plain=%lld (thường &lt; 2000000)  atomic=%lld\n", plain, atom.load());
+}</code></pre>
+<p><code>++plain</code> thực chất gồm 3 bước: đọc, cộng, ghi. Hai thread xen kẽ các bước này nên làm mất các lần tăng của nhau.</p>
+<div class="box danger"><p><strong>Với tool của bạn:</strong> nếu 2 thread cùng chèn vào danh sách liên kết hay hash table mà không có lock, cấu trúc sẽ hỏng: node bị mất, vòng lặp vô hạn, crash. Lỗi kiểu này thường chỉ xuất hiện ngẫu nhiên khi tải cao, rất khó debug.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="d2">2. std::mutex, lock_guard và các loại lock <span class="lv g">Cơ bản</span></h2>
+
+<h3>2.1 Mutex cơ bản</h3>
+<pre><code>#include &lt;mutex&gt;
+std::mutex mu;
+long long counter = 0;
+
+void inc() {
+    std::lock_guard&lt;std::mutex&gt; lk(mu);   // lock trong constructor
+    ++counter;
+}                                          // unlock trong destructor (RAII), kể cả khi có exception</code></pre>
+
+<h3>2.2 Các công cụ lock</h3>
+<table>
+<tr><th>Loại</th><th>Dùng khi</th></tr>
+<tr><td><code>std::lock_guard</code></td><td>Lock suốt scope, đơn giản nhất</td></tr>
+<tr><td><code>std::unique_lock</code></td><td>Cần unlock sớm, lock lại, hoặc dùng với <code>condition_variable</code></td></tr>
+<tr><td><code>std::scoped_lock</code> (C++17)</td><td>Lock <em>nhiều</em> mutex cùng lúc mà không deadlock</td></tr>
+<tr><td><code>std::recursive_mutex</code></td><td>Cùng thread được lock nhiều lần. Chậm hơn, và thường là dấu hiệu thiết kế chưa tốt</td></tr>
+<tr><td><code>std::shared_mutex</code></td><td>Nhiều reader hoặc 1 writer</td></tr>
+</table>
+
+<h3>2.3 Primitive của Windows</h3>
+<table>
+<tr><th>Primitive</th><th>Đặc điểm</th></tr>
+<tr><td><code>SRWLOCK</code></td><td>Nhẹ nhất (kích thước bằng 1 con trỏ), khởi tạo tĩnh bằng <code>SRWLOCK_INIT</code>, <strong>không đệ quy</strong>. <code>std::mutex</code> của MSVC (VS2022) được cài bằng SRWLOCK</td></tr>
+<tr><td><code>CRITICAL_SECTION</code></td><td><strong>Đệ quy được</strong>, cần <code>InitializeCriticalSection</code> lúc chạy, có spin count</td></tr>
+<tr><td>Mutex kernel (<code>CreateMutex</code>)</td><td>Dùng được giữa nhiều process, chậm (system call)</td></tr>
+</table>
+<pre><code>#include &lt;windows.h&gt;
+static SRWLOCK g_lock = SRWLOCK_INIT;      // constant init: an toàn từ lần cấp phát đầu tiên
+
+void* tracked_alloc(std::size_t n) {
+    AcquireSRWLockExclusive(&amp;g_lock);
+    // ... cập nhật bảng ...
+    ReleaseSRWLockExclusive(&amp;g_lock);
+    return nullptr;
+}</code></pre>
+<div class="box tool"><p><strong>Liên hệ với memory_leak_tool:</strong> chọn primitive có <strong>khởi tạo tĩnh</strong> (<code>SRWLOCK_INIT</code>, hoặc <code>std::mutex</code> vì nó có constructor <code>constexpr</code>). Lý do: <code>operator new</code> có thể bị gọi trước khi constructor của các biến global chạy (<a href="E-program-lifetime.html">phần E</a>).</p></div>
+
+<!-- ============================================================ -->
+<h2 id="d3">3. thread_local và std::atomic <span class="lv y">Trung cấp</span></h2>
+
+<h3>3.1 <code>thread_local</code></h3>
+<pre><code>thread_local int t_depth = 0;              // mỗi thread có một bản riêng, không cần lock
+thread_local bool t_in_tracker = false;    // cờ chống tái nhập (B.7)</code></pre>
+<ul>
+<li>Biến <code>thread_local</code> kiểu POD và zero-init có chi phí truy cập rất thấp: một lần đọc qua thanh ghi segment <code>gs:</code> trên x64.</li>
+<li><code>thread_local</code> có constructor hoặc destructor thì được khởi tạo lười (lazy) và hủy khi thread thoát. Hãy tránh dùng loại này trong tool.</li>
+<li>Trên Windows còn có TLS API: <code>TlsAlloc</code>/<code>TlsGetValue</code>/<code>TlsSetValue</code>. Cách này dùng được cả trong DLL load động trên Windows cũ.</li>
+</ul>
+
+<h3>3.2 <code>std::atomic</code></h3>
+<pre><code>#include &lt;atomic&gt;
+std::atomic&lt;std::size_t&gt; live{0};
+live.fetch_add(32);                         // cộng nguyên tử
+live.fetch_sub(32);
+std::size_t v = live.load();
+bool ok = live.compare_exchange_strong(v, v + 1);   // CAS: nếu live == v thì gán v+1</code></pre>
+<p>Trên x64, <code>fetch_add</code> biên dịch thành lệnh <code>lock xadd</code>, không cần lock của OS.</p>
+
+<h3>3.3 Memory order (thứ tự bộ nhớ)</h3>
+<p>Compiler và CPU được phép <strong>đổi thứ tự</strong> các lệnh đọc/ghi. Memory order quy định mức đảm bảo về thứ tự:</p>
+<table>
+<tr><th>Order</th><th>Đảm bảo</th><th>Dùng cho</th></tr>
+<tr><td><code>relaxed</code></td><td>Chỉ đảm bảo thao tác đó là nguyên tử, không đảm bảo thứ tự với lệnh khác</td><td>Bộ đếm thống kê (<code>live_bytes</code>, histogram)</td></tr>
+<tr><td><code>release</code> (khi ghi)</td><td>Mọi lệnh ghi <em>trước</em> nó được nhìn thấy bởi thread đọc bằng <code>acquire</code></td><td>"Xuất bản" dữ liệu: điền record xong rồi mới bật cờ</td></tr>
+<tr><td><code>acquire</code> (khi đọc)</td><td>Ghép cặp với release</td><td>Đọc cờ rồi đọc dữ liệu</td></tr>
+<tr><td><code>seq_cst</code> (mặc định)</td><td>Một thứ tự toàn cục duy nhất. An toàn nhất, chậm nhất (nhưng trên x64 chỉ chậm hơn ở thao tác store)</td><td>Khi không chắc chắn nên chọn gì</td></tr>
+</table>
+<pre><code>Record g_rec;
+std::atomic&lt;bool&gt; g_ready{false};
+
+// Thread A                                // Thread B
+g_rec = {32, "a.cpp", 10};                 // while (!g_ready.load(std::memory_order_acquire)) {}
+g_ready.store(true, std::memory_order_release);   // use(g_rec);   // chắc chắn thấy dữ liệu đầy đủ</code></pre>
+<div class="box"><p>Quy tắc thực dụng: dùng <code>relaxed</code> cho bộ đếm độc lập, còn lại dùng mặc định. Chỉ tối ưu xuống acquire/release khi đã đo được nó là nút thắt và hiểu rõ mình đang làm gì.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="d4">4. Deadlock khi lock bên trong operator new <span class="lv y">Trung cấp</span></h2>
+
+<h3>4.1 Kịch bản 1: tự deadlock (self-deadlock)</h3>
+<pre><code>void* operator new(std::size_t n) {
+    std::lock_guard&lt;std::mutex&gt; lk(g_mu);
+    void* p = std::malloc(n);
+    log_allocation(p, n);   // ← bên trong dùng std::string hoặc std::ostringstream
+    return p;               //   gọi operator new, lock g_mu LẦN NỮA trên cùng thread: DEADLOCK
+}                           //   (std::mutex không đệ quy; SRWLOCK đệ quy là UB)</code></pre>
+<p><strong>Cách sửa:</strong> dùng cờ chống tái nhập <code>thread_local</code> (B.7) <em>trước</em> khi lock, hoặc đảm bảo không có gì cấp phát trong vùng giữ lock.</p>
+
+<h3>4.2 Kịch bản 2: đảo thứ tự lock (lock-order inversion)</h3>
+<pre><code>Thread 1: giữ lock L_tool (trong operator new)  → gọi SymFromAddr → chờ lock L_dbghelp
+Thread 2: giữ lock L_dbghelp (đang resolve symbol) → cấp phát → chờ lock L_tool
+                                                     → DEADLOCK</code></pre>
+<p>Các lock "ẩn" có thể dính vào trên Windows:</p>
+<ul>
+<li><strong>Loader lock:</strong> được giữ khi chạy <code>DllMain</code> và khi <code>LoadLibrary</code>.</li>
+<li><strong>Heap lock:</strong> bên trong <code>HeapAlloc</code>.</li>
+<li><strong>Lock nội bộ của DbgHelp:</strong> mọi hàm DbgHelp đều <em>không thread-safe</em>, nên bạn phải tự serialize.</li>
+<li>Lock của CRT <code>stdio</code> (<code>printf</code>).</li>
+</ul>
+<p><strong>Quy tắc vàng:</strong></p>
+<ol>
+<li>Giữ lock trong thời gian <em>ngắn nhất</em>: chỉ chèn/xóa record.</li>
+<li><strong>Không gọi ra ngoài</strong> (DbgHelp, printf, LoadLibrary) khi đang giữ lock của tool.</li>
+<li>Chụp stack bằng <code>CaptureStackBackTrace</code> (không lock, không cấp phát) <em>ngoài</em> lock. Việc resolve symbol để đến lúc báo cáo.</li>
+<li>Nếu bắt buộc phải giữ nhiều lock, hãy cố định một thứ tự lock toàn cục.</li>
+</ol>
+
+<h3>4.3 Kịch bản 3: thread bị treo khi đang giữ lock</h3>
+<p>Khi tool cần dừng mọi thread (ví dụ để quét reachability, C.6), nó gọi <code>SuspendThread</code>. Nếu thread bị dừng đang giữ lock của heap, và tool sau đó gọi <code>malloc</code>, thì tool sẽ deadlock. Cách tránh: cấp phát sẵn mọi thứ cần dùng <em>trước</em> khi suspend, và chỉ dùng bộ nhớ đã cấp sẵn trong lúc quét.</p>
+<div class="box danger"><p>Deadlock trong allocator làm <strong>toàn bộ chương trình bị treo</strong> mà không để lại lỗi gì. Hãy luôn có test chạy nhiều thread cấp phát dồn dập (mục bài tập), chạy hàng chục lần.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="d5">5. Giảm contention: shard, lock-free, cache theo thread <span class="lv r">Nâng cao</span></h2>
+
+<h3>5.1 Vấn đề</h3>
+<p>Một mutex toàn cục khiến 16 thread cùng cấp phát phải xếp hàng. Chương trình có thể chậm đi 10 lần hoặc hơn. Kỹ thuật bên dưới giảm tranh chấp lock (contention).</p>
+
+<h3>5.2 Lock striping / sharding</h3>
+<p>Chia bảng thành N shard, mỗi shard có lock riêng. Địa chỉ được đưa vào shard <code>hash(p) % N</code>. Hai thread chỉ tranh nhau khi rơi vào cùng shard.</p>
+<pre><code>// sharded.cpp
+#include &lt;mutex&gt;
+#include &lt;unordered_map&gt;
+#include &lt;thread&gt;
+#include &lt;vector&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdint&gt;
+#include &lt;chrono&gt;
+
+struct Record { std::size_t size; };
+
+template &lt;std::size_t N&gt;
+class ShardedTable {
+    struct alignas(64) Shard {                 // 64 = cache line: tránh false sharing
+        std::mutex mu;
+        std::unordered_map&lt;void*, Record&gt; map;
+    };
+    Shard shards_[N];
+    static std::size_t idx(void* p) {
+        auto x = reinterpret_cast&lt;std::uintptr_t&gt;(p);
+        return (std::size_t)(((x &gt;&gt; 4) * 0x9E3779B97F4A7C15ULL) &gt;&gt; 58) % N;
+    }
+public:
+    void insert(void* p, Record r) { auto&amp; s = shards_[idx(p)]; std::lock_guard&lt;std::mutex&gt; l(s.mu); s.map[p] = r; }
+    void erase(void* p)            { auto&amp; s = shards_[idx(p)]; std::lock_guard&lt;std::mutex&gt; l(s.mu); s.map.erase(p); }
+    std::size_t size() {
+        std::size_t n = 0;
+        for (auto&amp; s : shards_) { std::lock_guard&lt;std::mutex&gt; l(s.mu); n += s.map.size(); }
+        return n;
+    }
+};
+
+template &lt;class Table&gt;
+double bench(Table&amp; t, int threads) {
+    auto t0 = std::chrono::steady_clock::now();
+    std::vector&lt;std::thread&gt; ts;
+    for (int k = 0; k &lt; threads; ++k)
+        ts.emplace_back([&amp;t, k] {
+            for (int i = 0; i &lt; 200000; ++i) {
+                void* p = reinterpret_cast&lt;void*&gt;((std::uintptr_t)(k + 1) &lt;&lt; 40 | (std::uintptr_t)i &lt;&lt; 4);
+                t.insert(p, {16}); t.erase(p);
+            }
+        });
+    for (auto&amp; th : ts) th.join();
+    return std::chrono::duration&lt;double, std::milli&gt;(std::chrono::steady_clock::now() - t0).count();
+}
+
+int main() {
+    ShardedTable&lt;1&gt;  one;     // tương đương 1 lock toàn cục
+    ShardedTable&lt;64&gt; many;
+    std::printf("1 shard  : %.0f ms\n", bench(one, 8));
+    std::printf("64 shards: %.0f ms\n", bench(many, 8));
+}</code></pre>
+<p>Kết quả đo thực tế trên máy này (8 thread): <strong>1 shard: 441 ms, 64 shard: 76 ms</strong>, tức nhanh hơn khoảng 6 lần. MSVC sẽ báo warning <code>C4324</code> ("structure was padded due to alignment specifier"). Đây chính là điều ta muốn, có thể tắt bằng <code>/wd4324</code>.</p>
+<div class="box"><p><strong>False sharing:</strong> hai biến khác nhau nằm chung một cache line 64 byte. Khi 2 core ghi 2 biến đó, cache line bị chuyển qua lại giữa các core liên tục, gây chậm. Vì vậy cần <code>alignas(64)</code> (hoặc <code>std::hardware_destructive_interference_size</code>) cho từng shard và từng bộ đếm theo thread.</p></div>
+
+<h3>5.3 Cache theo thread + gộp định kỳ (batching)</h3>
+<p>Mỗi thread ghi sự kiện cấp/giải phóng vào một buffer <code>thread_local</code> không cần lock. Khi buffer đầy, khoảng 256 sự kiện, thread mới lock một lần để đổ vào bảng chung. Cách này giảm số lần lock khoảng 256 lần.</p>
+<div class="box warn"><p>Cái giá phải trả: một khối được cấp ở thread A và free ở thread B, trước khi A kịp flush, sẽ gây "free địa chỉ không có trong bảng". Bảng chung phải xử lý trường hợp này, ví dụ ghi nhận một bản ghi "free trước, alloc sau" rồi khớp lại khi A flush.</p></div>
+
+<h3>5.4 Lock-free</h3>
+<ul>
+<li><strong>Bộ đếm thống kê:</strong> chỉ cần <code>std::atomic</code> + <code>relaxed</code>.</li>
+<li><strong>Danh sách chỉ thêm (append-only)</strong> như StackDepot (C.3): chèn bằng CAS vào đầu danh sách liên kết, không bao giờ xóa, nên không có ABA problem.</li>
+<li><strong>Hash table lock-free</strong> hỗ trợ xóa là bài toán khó: ABA problem, giải phóng node an toàn (hazard pointer, epoch). Chỉ nên làm khi thật cần.</li>
+</ul>
+<pre><code>// Chèn lock-free vào đầu danh sách (append-only, không xóa)
+struct Node { Node* next; /* data */ };
+std::atomic&lt;Node*&gt; g_head{nullptr};
+
+void push(Node* n) {
+    Node* old = g_head.load(std::memory_order_relaxed);
+    do { n-&gt;next = old; }
+    while (!g_head.compare_exchange_weak(old, n, std::memory_order_release, std::memory_order_relaxed));
+}</code></pre>
+
+<!-- ============================================================ -->
+<h2 id="d6">6. Thread kết thúc và bộ nhớ của thread <span class="lv y">Trung cấp</span></h2>
+<ul>
+<li>Biến <code>thread_local</code> có destructor được hủy khi thread thoát. Nếu destructor đó <code>delete</code> gì đó, <code>operator new/delete</code> của tool có thể chạy khi TLS của thread đã bị dọn dẹp một phần. Vì vậy cờ chống tái nhập phải là POD.</li>
+<li>Thread bị <code>TerminateThread</code> không chạy destructor: mọi bộ nhớ mà nó giữ bị leak. Tool sẽ báo đúng, nhưng nguyên nhân là cách kết thúc thread.</li>
+<li>Thread pool tái sử dụng thread: dữ liệu <code>thread_local</code> sống suốt chương trình nên có thể bị báo là leak.</li>
+<li>Khi <code>main</code> return, các thread <code>detach</code> vẫn có thể đang chạy và cấp phát trong lúc tool đang in báo cáo. Hãy lock trong suốt quá trình báo cáo, và chấp nhận rằng kết quả có thể lệch một chút.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="ex">Bài tập tự kiểm tra</h2>
+<ol>
+<li>Chạy <code>race.cpp</code> nhiều lần. Giá trị <code>plain</code> có bao giờ đúng 2.000.000 không?</li>
+<li>Gỡ mutex khỏi <code>tracker_v1</code> (phần B.10) rồi viết test 8 thread, mỗi thread <code>new</code>/<code>delete</code> 1 triệu lần. Quan sát lỗi.</li>
+<li>Viết <code>operator new</code> có lock và gọi <code>std::string</code> bên trong. Xác nhận deadlock, rồi sửa bằng cờ <code>thread_local</code>.</li>
+<li>Chạy <code>sharded.cpp</code> với 1, 2, 4, 8, 16 thread và vẽ bảng thời gian. Thử bỏ <code>alignas(64)</code>.</li>
+<li>Giải thích vì sao bộ đếm <code>live_bytes</code> dùng <code>memory_order_relaxed</code> là đủ, trong khi cờ "record đã sẵn sàng" thì cần release/acquire.</li>
+</ol>
+<details><summary>Gợi ý câu 5</summary>
+<p>Bộ đếm là một giá trị độc lập: ta chỉ cần không mất lần cộng nào. Không có dữ liệu nào khác phụ thuộc vào thứ tự nhìn thấy nó. Cờ "sẵn sàng" thì khác: nó báo rằng <em>dữ liệu khác</em> đã được ghi xong, nên cần đảm bảo thứ tự.</p>
+</details>
+
+<p style="margin-top:3rem"><a href="C-data-structures.html">← C. Cấu trúc dữ liệu</a> · <a href="index.html">Mục lục</a> · <a href="E-program-lifetime.html">E. Vòng đời chương trình →</a></p>
+</main>
+</body>
+</html>
