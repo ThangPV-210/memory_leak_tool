@@ -1,8 +1,85 @@
 #include <windows.h>
 
-BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID /*reserved*/) {
+#include "core/formatter.h"
+#include "core/option_parser.h"
+#include "runtime/capture.h"
+#include "runtime/hooks_iat.h"
+#include "runtime/registry.h"
+#include "runtime/report.h"
+#include "runtime/runtime.h"
+
+namespace mlt::runtime {
+
+namespace {
+
+constexpr DWORD max_options_length = 1024;
+
+RuntimeState state;
+
+// Quotes values so stray spaces such as 'quiet=1 ' are visible.
+void print_option_error(const core::OptionError& error, void*) {
+    char line[max_options_length + 64];
+    core::Formatter out(line, sizeof(line));
+    out.put("[mlt] MLT_OPTIONS: ");
+    if (error.status == core::OptionStatus::missing_equals) {
+        out.put("missing '=' in '");
+        out.put(error.key);
+        out.put('\'');
+    } else if (error.status == core::OptionStatus::unknown_key) {
+        out.put("unknown option '");
+        out.put(error.key);
+        out.put('\'');
+    } else {
+        out.put("invalid value '");
+        out.put(error.value);
+        out.put("' for '");
+        out.put(error.key);
+        out.put('\'');
+    }
+    out.put('\n');
+    write_stderr({line, out.length()});
+}
+
+void load_options() {
+    char text[max_options_length];
+    const DWORD length = GetEnvironmentVariableA("MLT_OPTIONS", text, max_options_length);
+    if (length == 0) {
+        return;
+    }
+    if (length >= max_options_length) {
+        write_stderr("[mlt] MLT_OPTIONS is too long, ignored\n");
+        return;
+    }
+    core::parse_options({text, length}, state.options, &print_option_error);
+}
+
+// Runs under the loader lock: no CRT allocation, no LoadLibrary, no threads.
+void initialize(HMODULE self_module) {
+    load_options();
+    if (!state.options.enabled) {
+        return;
+    }
+    if (!init_registry() || !init_capture(self_module, state.options.stack_depth)) {
+        write_stderr("[mlt] init failed, leak tracking is off\n");
+        return;
+    }
+    state.hooked_module_count = install_iat_hooks(self_module, state.options.hook_system_modules);
+    state.is_active = true;
+}
+
+}  // namespace
+
+const RuntimeState& runtime_state() { return state; }
+
+}  // namespace mlt::runtime
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
+        mlt::runtime::initialize(instance);
+    } else if (reason == DLL_PROCESS_DETACH && reserved == nullptr) {
+        // FreeLibrary unmaps our code, so the imports must point back at the CRT.
+        mlt::runtime::remove_iat_hooks();
     }
     return TRUE;
 }
