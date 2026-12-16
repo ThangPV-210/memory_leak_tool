@@ -16,3 +16,19 @@ function(add_mlt_scenario name)
     set_tests_properties(component.${name} PROPERTIES ENVIRONMENT "${scenario_ENVIRONMENT}")
   endif()
 endfunction()
+
+add_mlt_scenario(no_leak SOURCES no_leak.cpp
+  PASS_REGEX "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====.*SCENARIO OK")
+add_mlt_scenario(single_leak SOURCES single_leak.cpp
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====\n32 bytes in 1 blocks [(]32 B each[)]\n    scenario_single_leak.exe[+]0x.*SCENARIO OK")
+add_mlt_scenario(loop_leak SOURCES loop_leak.cpp
+  PASS_REGEX "==== mlt: 1 leak groups, 5 blocks, 80 bytes ====\n80 bytes in 5 blocks [(]16 B each[)]\n    scenario_loop_leak.exe[+]0x.*SCENARIO OK")
+add_mlt_scenario(realloc_leak SOURCES realloc_leak.cpp
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====\n48 bytes in 1 blocks [(]48 B each[)]\n    scenario_realloc_leak.exe[+]0x.*SCENARIO OK")
+add_mlt_scenario(calloc_leak SOURCES calloc_leak.cpp
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 100 bytes ====\n100 bytes in 1 blocks [(]100 B each[)]\n    scenario_calloc_leak.exe[+]0x.*SCENARIO OK")
+add_mlt_scenario(stack_depth_zero SOURCES loop_leak.cpp ENVIRONMENT "MLT_OPTIONS=stack_depth=0"
+  PASS_REGEX "stack_depth=0,.*==== mlt: 1 leak groups, 5 blocks, 80 bytes ====\n80 bytes in 5 blocks [(]16 B each[)]\n    [(]no stack[)]\n.*SCENARIO OK")
+add_mlt_scenario(option_errors SOURCES no_leak.cpp ENVIRONMENT "MLT_OPTIONS=quiet=1 :colour=1:stack_depth"
+  PASS_REGEX "invalid value '1 ' for 'quiet'\n.*unknown option 'colour'\n.*missing '=' in 'stack_depth'\n.*SCENARIO OK")
+add_mlt_scenario(force_link SOURCES force_link.cpp PASS_REGEX "SCENARIO OK")
