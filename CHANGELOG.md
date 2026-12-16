@@ -5,3 +5,9 @@
 - Project skeleton: CMake, presets, CI, unit test
 - Source layout: module-prefixed includes, shared compile options
 - mlt_core: PtrTable, StackDepot, Stats, Aggregator, Formatter, option parser
+- Component test harness: `add_mlt_scenario` builds a scenario exe and checks its output in CTest
+- mlt.dll: IAT hooks for malloc, calloc, realloc, free, _aligned_malloc, _aligned_free, _msize
+  (plus _free_dbg of the debug CRT); system modules and mlt.dll are skipped
+- Sharded block registry on a private heap; allocation stacks interned in StackDepot
+- `mlt_report()` prints a raw report with `module+0xOFFSET` frames
+- `MLT_OPTIONS` read at load; errors quote the value; `stack_depth=0` tracks blocks without stacks
