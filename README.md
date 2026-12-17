@@ -2,13 +2,13 @@
 
 Thư viện C++ dò memory leak cho Windows/MSVC.
 
-> Trạng thái: đang phát triển (Sprint 0 — khung dự án, chưa có logic dò leak).
+> Trạng thái: đang phát triển (Sprint 1 — lõi mlt_core, chưa có hook).
 
 ## Yêu cầu
 
 - Windows x64
 - Visual Studio 2022 (MSVC)
-- CMake >= 3.21
+- CMake >= 3.25
 
 ## Build và test
 

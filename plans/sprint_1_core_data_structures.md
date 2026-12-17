@@ -5,6 +5,7 @@
 - **Plan tổng:** [memory_leak_tool_plan.md](memory_leak_tool_plan.md).
 - **Đọc lại:** `knowledge/C-data-structures.html` mục C.1–C.4, `knowledge/J-output-ux.html` mục J.1, J.4.
 - **Trạng thái repo lúc lên plan (2026-11-22):** đã `git fetch`, `develop` khớp `origin/develop` (0 commit chênh). Sprint 0 đã merge. Trên develop chưa có file nào của Sprint 1 (`src/core/` chỉ có `version.*`).
+- **Cập nhật 2026-11-28:** đã chốt đủ 7 câu thiết kế ([sprint_1_design_questions.md](sprint_1_design_questions.md)). Làm sau [source_restructure.md](source_restructure.md): include theo dạng `core/...`, unit test chỉ còn 1 test cũ.
 
 ## Mục tiêu
 Toàn bộ logic không phụ thuộc hook nằm trong `mlt_core` (thư viện tĩnh), mỗi lớp có unit test riêng. Sprint này **chưa đụng tới Windows API** (trừ intrinsic `_BitScanReverse64`) và **chưa sửa `mlt.dll`**.
@@ -13,6 +14,7 @@ Toàn bộ logic không phụ thuộc hook nằm trong `mlt_core` (thư viện t
 - Không viết hook, registry chia shard, capture stack, báo cáo (Sprint 2–3).
 - Không sửa `src/runtime/`, `include/mlt/mlt.h`, CI, `.gitignore`.
 - Không có tùy chọn ngoài danh sách của plan tổng (không `out`, `json`, `guard_bytes`...).
+- **Chủ động bỏ** biên "stack trùng hash" của plan tổng: hash 64-bit không trùng tự nhiên, ép trùng thì phải thêm tham số hash chỉ để test. Nhánh `memcmp` khi trùng hash vẫn có trong code nhưng không có test riêng.
 
 ## Danh sách file
 ```
@@ -32,20 +34,20 @@ tests/CMakeLists.txt          (sửa)  thêm file test
 CHANGELOG.md, README.md       (sửa)  một dòng mỗi file
 ```
 
-## Đề xuất thêm so với plan tổng (cần anh/chị chốt)
-Plan tổng chỉ ghi tên lớp và chức năng. Những điểm dưới đây là **quyết định thiết kế**, kèm lý do để làm và lý do để không làm:
+## Đề xuất thêm so với plan tổng (đã chốt 2026-11-28)
+Plan tổng chỉ ghi tên lớp và chức năng. Những điểm dưới đây là quyết định thiết kế, kèm lý do để làm và lý do để không làm. Mục 3, 4, 8 đã đổi theo lựa chọn của bạn:
 
 | # | Đề xuất | Lý do làm | Lý do để không làm |
 |---|---|---|---|
 | 1 | `RawAllocator` là struct 2 con trỏ hàm + `context` (không phải template, không phải `std::pmr`) | Sprint 2 cắm heap riêng (`HeapCreate`) vào mà không phải sửa lớp; ABI đơn giản, không cấp phát | Gọi gián tiếp qua con trỏ hàm, chậm hơn template một chút. Chỉ xảy ra lúc grow nên không đáng kể |
 | 2 | `hash.h` chứa `mix64` (finalizer MurmurHash3, C.1.3) dùng chung cho PtrTable và StackDepot | DRY; địa chỉ chia hết cho 16 vẫn rải đều mọi bit | Thêm một file header nhỏ. Fibonacci hashing (`(x>>4)*0x9E37...`) rẻ hơn nhưng bit thấp kém, mà bảng dùng `& mask` |
-| 3 | `StackDepot` nhận `StackHashFn` qua constructor (mặc định `hash_frames`) | Test "stack trùng hash" cần ép hai stack khác nhau có cùng hash; không có cách nào khác một cách tất định | Tham số này chỉ phục vụ test. Phương án thay thế: tự dựng cặp va chạm dựa trên công thức hash, nhưng test sẽ phụ thuộc vào chi tiết cài đặt |
-| 4 | `OptionParser` và `Formatter` là **hàm tự do** (`parse_options`, `set_option`, `format_*`), không phải class | Không có trạng thái; `set_option` dùng thẳng cho API `mlt_set_option` ở Sprint 7 | Lệch tên với plan tổng (plan ghi `OptionParser`). Giữ tên file `option_parser.*`, `formatter.*` |
+| 3 | `StackDepot` **không** nhận hàm hash; `hash_frames` nằm trong `.cpp`. Bỏ test "stack trùng hash" | API gọn, không có tham số chỉ để phục vụ test | Nhánh so `memcmp` khi hai stack trùng hash 64-bit không được kiểm chứng bằng test |
+| 4 | Option parser là **hàm tự do** (`parse_options`, `set_option`); `Formatter` là **class có trạng thái** (`put`, `put_decimal`, `put_thousands`, `put_bytes`, `put_hex_dump`, `length`) | Parser không có trạng thái, `set_option` dùng thẳng cho `mlt_set_option` ở Sprint 7. Formatter giữ buffer nên Sprint 3 ghép một dòng báo cáo từ nhiều mảnh mà không cần `snprintf` | Parser lệch tên `OptionParser` của plan tổng. Muốn lấy riêng một chuỗi như `1.5 KB` thì phải tạo `Formatter` trước |
 | 5 | `AllocRecord` có `seq` (số thứ tự cấp phát) ngay từ giờ | Cần cho `mlt_checkpoint`, `break_on_alloc` và chọn "khối cũ nhất" làm mẫu hex dump. Slot vẫn đúng 32 byte | Sprint 1–6 chưa dùng `seq` cho checkpoint. Nếu bỏ, slot vẫn 32 byte do padding |
 | 6 | `LeakGroup` có `min_size`, `max_size`, `sample`, `sample_seq` | Báo cáo cần "(32 B each)" và dòng `data:` (định dạng đã chốt trong plan tổng) | Thêm 4 trường; có thể hoãn tới Sprint 3 |
 | 7 | `Aggregator` tra nhóm bằng **mảng đánh chỉ số theo stack id** (`reset(depot.size())`), không dùng hash map | Stack id của depot liên tục 1..N nên tra O(1) không cần băm; cấp phát một lần, không grow | Tốn `(N+1) × 60` byte lúc báo cáo (100k stack ≈ 6 MB) kể cả khi ít stack bị leak |
-| 8 | Giá trị option: bool là `0/1`; `color=auto|0|1`; `report=text|msbuild`; `stack_depth` 0..64; `exitcode` 0..255 | Strict, khớp kiểu ASAN_OPTIONS; 64 là `max_stack_depth` dùng chung với depot | `exitcode` trên Windows cho phép số lớn hơn 255; chọn 255 để giống quy ước POSIX/CI |
-| 9 | `format_bytes` làm tròn bằng số nguyên, không dùng `snprintf("%.1f")` như J.1.2 | Không phụ thuộc locale: chương trình người dùng gọi `setlocale(vi_VN)` sẽ in `2,4 MB` nếu dùng `%f`; cũng không cấp phát | Code dài hơn khoảng 10 dòng |
+| 8 | Giá trị option **nới lỏng**: bool nhận `0/1/true/false/yes/no` (chữ thường); `color=auto` hoặc một giá trị bool; `report=text|msbuild`; `stack_depth` 0..64; `exitcode` đủ dải `int` (nhận dấu `-`) | Gõ tay thân thiện hơn; exit code trên Windows không bị giới hạn 255 | Thêm nhánh parse và test. Cùng một giá trị có nhiều cách viết. `stack_depth` vẫn chặn ở 64 vì đó là `max_stack_depth` của depot |
+| 9 | `put_bytes` làm tròn bằng số nguyên, không dùng `snprintf("%.1f")` như J.1.2 | Không phụ thuộc locale: chương trình người dùng gọi `setlocale(vi_VN)` sẽ in `2,4 MB` nếu dùng `%f`; cũng không cấp phát | Code dài hơn khoảng 10 dòng |
 | 10 | Lỗi option báo qua **callback** `OptionErrorFn`, core không tự in | `mlt_core` thuần, test được; runtime tự in `[mlt] unknown option 'colour'` ở Sprint 2 | Người gọi phải viết callback nếu muốn in |
 | 11 | Helper test `tests/unit/test_allocator.h` trong namespace `mlt::test` | Ba file test cần cùng allocator đếm block và giả lỗi | Coding rule chỉ liệt kê `mlt`, `mlt::core`, `mlt::runtime` làm ví dụ |
 
@@ -103,7 +105,7 @@ inline std::uint64_t mix64(std::uint64_t value) {
 #include <cstddef>
 #include <cstdint>
 
-#include "raw_allocator.h"
+#include "core/raw_allocator.h"
 
 namespace mlt::core {
 
@@ -196,7 +198,7 @@ bool PtrTable::erase(const void* ptr, AllocRecord* removed) {
 #include <cstddef>
 #include <cstdint>
 
-#include "raw_allocator.h"
+#include "core/raw_allocator.h"
 
 namespace mlt::core {
 
@@ -208,14 +210,10 @@ struct StackView {
     std::uint32_t depth;
 };
 
-using StackHashFn = std::uint64_t (*)(const void* const* frames, std::uint32_t depth);
-
-std::uint64_t hash_frames(const void* const* frames, std::uint32_t depth);
-
 // Append-only store holding each distinct stack once; not thread-safe.
 class StackDepot {
 public:
-    explicit StackDepot(RawAllocator allocator = malloc_allocator(), StackHashFn hash = hash_frames);
+    explicit StackDepot(RawAllocator allocator = malloc_allocator());
     ~StackDepot();
     StackDepot(const StackDepot&) = delete;
     StackDepot& operator=(const StackDepot&) = delete;
@@ -238,7 +236,6 @@ private:
     bool grow_buckets();
 
     RawAllocator allocator_;
-    StackHashFn hash_;
     Entry* entries_ = nullptr;  // Stack id N lives at entries_[N - 1].
     std::size_t entry_count_ = 0;
     std::size_t entry_capacity_ = 0;
@@ -253,13 +250,14 @@ private:
 ```
 - Ba mảng: `entries_` (hash, vị trí frame đầu, depth), `frames_` (mọi frame nối liền), `buckets_` (bảng băm chứa stack id, 0 = trống, load factor ≤ 0.5). Chỉ thêm, không xóa.
 - Id bắt đầu từ 1; `invalid_stack_id = 0` dùng cho "không chụp stack" (`stack_depth=0`) và lỗi.
-- So khớp bằng `hash` + `depth` + `memcmp` frame, nên hai stack trùng hash vẫn ra hai id.
+- So khớp bằng `hash` + `depth` + `memcmp` frame, nên hai stack trùng hash vẫn ra hai id (không có test riêng, xem "Ngoài phạm vi").
+- `hash_frames` là hàm nội bộ trong `stack_depot.cpp` (namespace ẩn danh), gộp các frame bằng `mix64`.
 ```cpp
 std::uint32_t StackDepot::intern(const void* const* frames, std::uint32_t depth) {
     if (frames == nullptr || depth == 0 || depth > max_stack_depth) {
         return invalid_stack_id;
     }
-    const std::uint64_t hash = hash_(frames, depth);
+    const std::uint64_t hash = hash_frames(frames, depth);
     if (bucket_capacity_ != 0) {
         const std::uint32_t existing_id = buckets_[find_bucket(hash, frames, depth)];
         if (existing_id != 0) {
@@ -358,8 +356,8 @@ void Stats::on_alloc(std::size_t size) {
 #include <cstddef>
 #include <cstdint>
 
-#include "ptr_table.h"
-#include "raw_allocator.h"
+#include "core/ptr_table.h"
+#include "core/raw_allocator.h"
 
 namespace mlt::core {
 
@@ -415,6 +413,7 @@ Cách dùng ở Sprint 3: `aggregator.reset(depot.size()); table.for_each([&](au
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace mlt::core {
 
@@ -422,30 +421,61 @@ constexpr std::size_t hex_dump_max_bytes = 16;
 // Full 16-byte line plus the terminating NUL.
 constexpr std::size_t hex_dump_line_size = 67;
 
-// Each function writes a NUL-terminated string cut to capacity, returns its length, and never allocates.
-std::size_t format_thousands(char* out, std::size_t capacity, std::uint64_t value);
-std::size_t format_bytes(char* out, std::size_t capacity, std::uint64_t bytes);
-std::size_t format_hex_dump(char* out, std::size_t capacity, const unsigned char* data, std::size_t length);
+// Appends to a fixed buffer, cuts at capacity, keeps it NUL-terminated, never allocates.
+class Formatter {
+public:
+    Formatter(char* out, std::size_t capacity);
+
+    void put(char ch);
+    void put(std::string_view text);
+    void put_decimal(std::uint64_t value);
+    void put_thousands(std::uint64_t value);
+    void put_bytes(std::uint64_t bytes);
+    void put_hex_dump(const unsigned char* data, std::size_t length);
+
+    std::size_t length() const { return length_; }
+
+private:
+    char* out_;
+    std::size_t capacity_;
+    std::size_t length_ = 0;
+};
 
 }  // namespace mlt::core
 ```
+- `capacity == 0` thì không ghi gì (cho phép `out == nullptr`). Ngược lại luôn còn chỗ cho NUL; phần vượt quá bị cắt, `length()` là số ký tự đã ghi thật.
+- Bản nháp có lớp nội bộ `BufferWriter`; lớp đó trở thành chính `Formatter`, nên chỉ còn một chỗ ghi buffer.
+
 Kết quả mẫu (đều có trong test):
 
 | Gọi | Kết quả |
 |---|---|
-| `format_thousands(..., 1234567)` | `1,234,567` |
-| `format_bytes(..., 1536)` / `2516582` / `1048575` | `1.5 KB` / `2.4 MB` / `1.0 MB` (làm tròn nhảy đơn vị) |
-| `format_hex_dump` 16 byte | `70 61 72 73 65 64 00 cd  cd cd cd cd cd cd cd cd  parsed..........` |
+| `put_thousands(1234567)` | `1,234,567` |
+| `put_bytes(1536)` / `2516582` / `1048575` | `1.5 KB` / `2.4 MB` / `1.0 MB` (làm tròn nhảy đơn vị) |
+| `put_hex_dump` 16 byte | `70 61 72 73 65 64 00 cd  cd cd cd cd cd cd cd cd  parsed..........` |
+
+Ghép một dòng báo cáo ở Sprint 3:
+```cpp
+char line[512];
+Formatter out(line, sizeof(line));
+out.put(file_name);
+out.put('(');
+out.put_decimal(line_number);
+out.put("): warning MLT001: ");
+out.put_thousands(group.bytes);
+out.put(" bytes in ");
+out.put_thousands(group.blocks);
+out.put(" blocks");
+```
 
 ```cpp
-std::size_t format_bytes(char* out, std::size_t capacity, std::uint64_t bytes) {
+void Formatter::put_bytes(std::uint64_t bytes) {
     static const char* const unit_names[] = {"B", "KB", "MB", "GB"};
     constexpr std::size_t unit_count = sizeof(unit_names) / sizeof(unit_names[0]);
-    BufferWriter writer(out, capacity);
     if (bytes < 1024) {
-        writer.put_decimal(bytes);
-        writer.put(" B");
-        return writer.length();
+        put_decimal(bytes);
+        put(" B");
+        return;
     }
     std::size_t unit = 1;
     std::uint64_t unit_bytes = 1024;
@@ -464,12 +494,11 @@ std::size_t format_bytes(char* out, std::size_t capacity, std::uint64_t bytes) {
         ++unit;
         whole = 1;
     }
-    writer.put_decimal(whole);
-    writer.put('.');
-    writer.put(static_cast<char>('0' + tenths));
-    writer.put(' ');
-    writer.put(unit_names[unit]);
-    return writer.length();
+    put_decimal(whole);
+    put('.');
+    put(static_cast<char>('0' + tenths));
+    put(' ');
+    put(unit_names[unit]);
 }
 ```
 
@@ -494,7 +523,7 @@ struct Options {
     ReportFormat report = ReportFormat::text;
     bool debugger_output = true;
     ColorMode color = ColorMode::automatic;
-    std::uint32_t exitcode = 0;
+    int exitcode = 0;
     std::uint64_t break_on_alloc = 0;
     bool hook_system_modules = false;
     bool quiet = false;
@@ -519,7 +548,8 @@ std::size_t parse_options(std::string_view text, Options& options, OptionErrorFn
 }  // namespace mlt::core
 ```
 - Tách theo `:`, mục rỗng bỏ qua, không trim khoảng trắng, key lặp thì giá trị sau thắng.
-- Số dùng `std::from_chars` (không locale, không cấp phát, không nhận dấu `-`/`+`), vượt khoảng thì `invalid_value` và giữ nguyên giá trị cũ.
+- Số dùng `std::from_chars` (không locale, không cấp phát), vượt khoảng thì `invalid_value` và giữ nguyên giá trị cũ. Chỉ `exitcode` nhận dấu `-`; không option nào nhận dấu `+`.
+- Bool nhận `1/true/yes` và `0/false/no`, đúng chữ thường. `color` nhận `auto` hoặc một giá trị bool (`1` = `always`, `0` = `never`).
 - Áp dụng mọi cặp hợp lệ, gọi callback cho từng mục lỗi, trả về số mục lỗi.
 
 ## Sửa CMake
@@ -552,16 +582,16 @@ std::size_t parse_options(std::string_view text, Options& options, OptionErrorFn
 `CHANGELOG.md` thêm dưới `## [Unreleased]`: `- mlt_core: PtrTable, StackDepot, Stats, Aggregator, Formatter, option parser`.
 `README.md` đổi dòng trạng thái thành `Sprint 1 — lõi mlt_core, chưa có hook`.
 
-## Test tầng 1 (49 test mới + 2 test cũ = 51)
+## Test tầng 1 (51 test mới + 1 test cũ = 52)
 
 | File | Test | Kiểm tra |
 |---|---|---|
 | `ptr_table_test.cpp` (11) | InsertThenFind, FindMissingReturnsNull, RejectsNullPointer, InsertExistingOverwrites, EraseReturnsRemovedRecord, **EraseTwiceFailsSecondTime**, **GrowKeepsAllEntries** (20.000 entry), ForEachVisitsEveryEntryOnce, **RandomOperationsMatchReference** (200.000 thao tác ngẫu nhiên so với `std::unordered_map`, seed cố định), UsesAllocatorAndFreesEverything, AllocationFailureKeepsTableUsable | Biên: bảng grow, xóa lần 2, backward-shift qua cụm và vòng quanh cuối mảng, allocator lỗi |
-| `stack_depot_test.cpp` (10) | SameFramesGiveSameId, DifferentFramesGiveDifferentIds, PrefixIsDistinctStack, GetReturnsStoredFrames, RejectsEmptyAndTooDeepStacks, GetInvalidIdReturnsEmptyView, **HashCollisionKeepsStacksApart** (hash hằng), GrowKeepsEveryStack (5.000 stack), AllocationFailureReturnsInvalidId, UsesAllocatorAndFreesEverything | Biên: stack trùng hash, depth 0 / 65 |
+| `stack_depot_test.cpp` (9) | SameFramesGiveSameId, DifferentFramesGiveDifferentIds, PrefixIsDistinctStack, GetReturnsStoredFrames, RejectsEmptyAndTooDeepStacks, GetInvalidIdReturnsEmptyView, GrowKeepsEveryStack (5.000 stack, có va chạm bucket), AllocationFailureReturnsInvalidId, UsesAllocatorAndFreesEverything | Biên: depth 0 / 65, va chạm bucket |
 | `stats_test.cpp` (5) | CountsAllocsAndFrees, PeakKeepsMaximumLiveBytes, SizeBucketBoundaries (0, 1, 2, 3, 4, 16, 17, `SIZE_MAX`), HistogramCountsAllocationsOnly, ConcurrentUpdatesAreExact (8 thread × 100.000 vòng) | Peak, histogram, atomic |
 | `aggregator_test.cpp` (7) | GroupsBlocksByStack, SortsByBytesDescending, TieBreaksByBlocksThenStackId, TracksSizeRangeAndOldestSample, AddAfterSortJoinsExistingGroup, RejectsStackIdOutOfRange, ResetDropsGroupsAndFreesMemory | Gom nhóm, sắp xếp tất định |
-| `formatter_test.cpp` (7) | ThousandsSeparators (tới `UINT64_MAX`), TruncatesToCapacity (kể cả capacity 0), BytesPickUnit, BytesRoundingCarriesToNextUnit, HexDumpFullLine, HexDumpShortLineKeepsAsciiColumn, HexDumpCapsAtSixteenBytes | Buffer cố định, cắt an toàn |
-| `option_parser_test.cpp` (9) | DefaultsMatchPlan, ParsesEveryKey, **ReportsUnknownKey** (`colour`), **ReportsInvalidValueAndKeepsDefault**, RejectsOutOfRangeNumbers, ReportsItemWithoutEquals, AppliesValidPairsDespiteErrors, IgnoresEmptyItemsAndLastValueWins, ParsesEnumValues | Option sai |
+| `formatter_test.cpp` (8) | ThousandsSeparators (tới `UINT64_MAX`), TruncatesToCapacity (kể cả capacity 0), BytesPickUnit, BytesRoundingCarriesToNextUnit, HexDumpFullLine, HexDumpShortLineKeepsAsciiColumn, HexDumpCapsAtSixteenBytes, AppendsPiecesIntoOneLine | Buffer cố định, cắt an toàn, ghép nhiều mảnh |
+| `option_parser_test.cpp` (11) | DefaultsMatchPlan, ParsesEveryKey, **ReportsUnknownKey** (`colour`), **ReportsInvalidValueAndKeepsDefault**, RejectsOutOfRangeNumbers (`stack_depth=65`, `exitcode` vượt `int`), ReportsItemWithoutEquals, AppliesValidPairsDespiteErrors, IgnoresEmptyItemsAndLastValueWins, ParsesEnumValues, AcceptsBoolSpellings (`true/yes/false/no`, từ chối `TRUE`), AcceptsNegativeExitcode | Option sai, cách viết bool, exitcode âm |
 
 Không test nào dùng temp dir, không `GTEST_SKIP`. Ví dụ helper dùng chung:
 ```cpp
@@ -571,7 +601,7 @@ Không test nào dùng temp dir, không `GTEST_SKIP`. Ví dụ helper dùng chun
 #include <cstdint>
 #include <cstdlib>
 
-#include "raw_allocator.h"
+#include "core/raw_allocator.h"
 
 namespace mlt::test {
 
@@ -612,25 +642,28 @@ Code và test ở trên đã được viết đủ trong thư mục nháp, build
 
 **Chưa kiểm chứng:** build MSVC `/W4 /permissive-` và CTest trên Windows (máy hiện tại không có MSVC). ThreadSanitizer không chạy được trên máy này.
 
+**Đã cũ sau lần chốt 2026-11-28:** bản nháp vẫn dùng `StackHashFn`, formatter dạng hàm tự do và option dạng giữ chặt. Ba phần này phải viết lại, nên con số 49/49 ở trên không còn áp dụng cho chúng.
+
 ## Lệnh build và test
 ```bash
-git checkout develop && git pull origin develop
-git checkout -b feat/core-data-structures
+git checkout feat/core-data-structures
+git rebase develop                     # sau khi fix/source-layout đã merge
 
-cmake --build --preset debug -j 8      # build dir có sẵn từ Sprint 0, không cần configure lại
+cmake --preset msvc                    # chỉ khi build dir chưa configure; bạn tự chạy
+cmake --build --preset debug -j 8
 ctest --preset debug
 cmake --build --preset release -j 8
+ctest --preset release
 ```
 
 ## Việc của bạn
-- Tạo nhánh `feat/core-data-structures`.
+- Merge `fix/source-layout` trước, rồi rebase `feat/core-data-structures` lên `develop`.
 - Chạy build/test trên Windows, báo lại nếu có warning `/W4`.
 - Commit gợi ý: `feat: add core data structures for leak tracking`. Push và tạo MR vào `develop`.
 
 ## Definition of Done
 - [ ] Build Debug và Release không có warning với `/W4`.
-- [ ] `ctest --preset debug` chạy 51 test, tất cả PASS, không skip.
-- [ ] CI xanh cả 2 cấu hình.
+- [ ] `ctest --preset debug` chạy 52 test, tất cả PASS, không skip.
 - [ ] Có dòng tương ứng trong `CHANGELOG.md`.
 
 ## Rủi ro
@@ -640,4 +673,4 @@ cmake --build --preset release -j 8
 | `PtrTable::grow` chép toàn bộ bảng, không thread-safe | Đúng phạm vi Sprint 1. Sprint 2 bọc bằng shard + SRWLOCK, Sprint 4 xét reserve bằng `VirtualAlloc` |
 | Con trỏ trong `StackView` hết hạn khi `intern` grow mảng | Đã ghi trong header; Sprint 3 chỉ đọc depot khi báo cáo, đã giữ lock |
 | Dấu `:` trong `MLT_OPTIONS` đụng đường dẫn Windows nếu sau này thêm `out=D:\...` | Hiện không có option đường dẫn. Ghi vào backlog nếu thêm `out` |
-| Test `ConcurrentUpdatesAreExact` chậm trên CI | Đo được 83 ms (Debug + ASan) trên máy nháp |
+| Test `ConcurrentUpdatesAreExact` chạy chậm | Đo được 83 ms (Debug + ASan) trên máy nháp |

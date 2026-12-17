@@ -1,4 +1,12 @@
-add_library(mlt_core STATIC version.cpp)
-target_include_directories(mlt_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+add_library(mlt_core STATIC
+  aggregator.cpp
+  formatter.cpp
+  option_parser.cpp
+  ptr_table.cpp
+  raw_allocator.cpp
+  stack_depot.cpp
+  stats.cpp
+  version.cpp)
+target_include_directories(mlt_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(mlt_core PRIVATE MLT_VERSION_STRING="${PROJECT_VERSION}")
-target_compile_options(mlt_core PRIVATE /W4 /permissive-)
+target_link_libraries(mlt_core PRIVATE mlt_compile_options)

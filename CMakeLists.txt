@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.25)
 project(mlt VERSION 0.1.0 LANGUAGES CXX)
 
 if(NOT MSVC)
@@ -12,6 +12,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Keep mlt.dll next to the test executables.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
+add_library(mlt_compile_options INTERFACE)
+target_compile_options(mlt_compile_options INTERFACE /W4 /permissive-)
 
 add_subdirectory(src/core)
 add_subdirectory(src/runtime)
