@@ -5,6 +5,10 @@ function(add_mlt_scenario name)
   set(target scenario_${name})
   add_executable(${target} ${scenario_SOURCES})
   target_link_libraries(${target} PRIVATE mlt::mlt mlt_compile_options)
+  # Release scenarios keep a PDB too, so reports resolve file(line) in both configs.
+  set_target_properties(${target} PROPERTIES
+    MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,Release,RelWithDebInfo>:ProgramDatabase>")
+  target_link_options(${target} PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
 
   set(fail_regex "SCENARIO FAIL")
   list(APPEND fail_regex ${scenario_FAIL_REGEX})
@@ -17,21 +21,38 @@ function(add_mlt_scenario name)
   endif()
 endfunction()
 
+# Full source path of a scenario file at a line, as the report's clickable location.
+set(location "\n[A-Za-z]:[^\n]*[\\/]tests[\\/]component[\\/]")
+string(ASCII 27 escape)
+
 add_mlt_scenario(no_leak SOURCES no_leak.cpp
-  PASS_REGEX "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====.*SCENARIO OK")
+  PASS_REGEX "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====\nSummary: .*SCENARIO OK")
 add_mlt_scenario(single_leak SOURCES single_leak.cpp
-  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====\n32 bytes in 1 blocks [(]32 B each[)]\n    scenario_single_leak.exe[+]0x.*SCENARIO OK")
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}single_leak.cpp[(]5[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n    single_leak.cpp[(]5[)] main\n.*SCENARIO OK")
 add_mlt_scenario(loop_leak SOURCES loop_leak.cpp
-  PASS_REGEX "==== mlt: 1 leak groups, 5 blocks, 80 bytes ====\n80 bytes in 5 blocks [(]16 B each[)]\n    scenario_loop_leak.exe[+]0x.*SCENARIO OK")
+  PASS_REGEX "==== mlt: 1 leak groups, 5 blocks, 80 bytes ====${location}loop_leak.cpp[(]5[)]: warning MLT001: 80 bytes in 5 blocks [(]16 B each[)]\n    loop_leak.cpp[(]5[)] main\n.*SCENARIO OK")
 add_mlt_scenario(realloc_leak SOURCES realloc_leak.cpp
-  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====\n48 bytes in 1 blocks [(]48 B each[)]\n    scenario_realloc_leak.exe[+]0x.*SCENARIO OK")
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====${location}realloc_leak.cpp[(]7[)]: warning MLT001: 48 bytes in 1 blocks [(]48 B each[)]\n    realloc_leak.cpp[(]7[)] main\n.*SCENARIO OK")
 add_mlt_scenario(calloc_leak SOURCES calloc_leak.cpp
-  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 100 bytes ====\n100 bytes in 1 blocks [(]100 B each[)]\n    scenario_calloc_leak.exe[+]0x.*SCENARIO OK")
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 100 bytes ====${location}calloc_leak.cpp[(]5[)]: warning MLT001: 100 bytes in 1 blocks [(]100 B each[)]\n    calloc_leak.cpp[(]5[)] main\n.*SCENARIO OK")
 add_mlt_scenario(stack_depth_zero SOURCES loop_leak.cpp ENVIRONMENT "MLT_OPTIONS=stack_depth=0"
-  PASS_REGEX "stack_depth=0,.*==== mlt: 1 leak groups, 5 blocks, 80 bytes ====\n80 bytes in 5 blocks [(]16 B each[)]\n    [(]no stack[)]\n.*SCENARIO OK")
+  PASS_REGEX "stack_depth=0,.*==== mlt: 1 leak groups, 5 blocks, 80 bytes ====\nmlt : warning MLT001: 80 bytes in 5 blocks [(]16 B each[)]\n    [(]unknown stack[)]\n.*SCENARIO OK")
 add_mlt_scenario(option_errors SOURCES no_leak.cpp ENVIRONMENT "MLT_OPTIONS=quiet=1 :colour=1:stack_depth"
   PASS_REGEX "invalid value '1 ' for 'quiet'\n.*unknown option 'colour'\n.*missing '=' in 'stack_depth'\n.*SCENARIO OK")
 add_mlt_scenario(force_link SOURCES force_link.cpp PASS_REGEX "SCENARIO OK")
+add_mlt_scenario(nested_leak SOURCES nested_leak.cpp
+  PASS_REGEX "${location}nested_leak.cpp[(]5[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    nested_leak.cpp[(]5[)] make_values <- nested_leak.cpp[(]8[)] main\n.*SCENARIO OK")
+add_mlt_scenario(max_groups SOURCES multi_leak.cpp ENVIRONMENT "MLT_OPTIONS=max_groups=2"
+  PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 112 bytes ====${location}multi_leak.cpp[(]5[)]: warning MLT001: 64 bytes[^\n]*\n    [^\n]*${location}multi_leak.cpp[(]6[)]: warning MLT001: 32 bytes[^\n]*\n    [^\n]*\n[.][.][.] 1 more leak groups [(]16 bytes[)] not shown; raise max_groups to list them\nSummary: .*SCENARIO OK")
+add_mlt_scenario(msbuild_report SOURCES single_leak.cpp ENVIRONMENT "MLT_OPTIONS=report=msbuild"
+  PASS_REGEX "^[A-Za-z]:[^\n]*single_leak.cpp[(]5[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n(crt: [^\n]*\n)?SCENARIO OK\n"
+  FAIL_REGEX "====" "Summary:" "single_leak.cpp[(]5[)] main")
+add_mlt_scenario(color_always SOURCES single_leak.cpp ENVIRONMENT "MLT_OPTIONS=color=1"
+  PASS_REGEX "${escape}[[]1m==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${escape}[[]0m${location}single_leak.cpp[(]5[)]: ${escape}[[]33mwarning MLT001${escape}[[]0m: 32 bytes")
+add_mlt_scenario(exit_report SOURCES exit_report.cpp
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}exit_report.cpp[(]13[)]: warning MLT001: 24 bytes in 1 blocks")
+add_mlt_scenario(exit_fallback SOURCES exit_fallback.cpp
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] process ended without running atexit; report has no symbols\n.*==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_exit_fallback.exe[+]0x")
 
 # Plugin host that loads mlt.dll at runtime; the wrapper also checks the exit code.
 add_library(unload_plugin SHARED unload_plugin.cpp)
