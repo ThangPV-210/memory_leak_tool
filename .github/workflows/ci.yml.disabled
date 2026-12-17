@@ -1,21 +1,81 @@
 name: ci
 on:
   push:
-    branches: [develop, main]
+    branches: [develop, main, "feat/**", "chore/**"]
   pull_request:
+    branches: [develop, main, "feat/**", "chore/**"]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Pinned: windows-latest ships VS 2026, but the msvc preset targets VS 2022.
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
-        config: [Debug, Release]
+        preset: [debug, release]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure
         run: cmake --preset msvc
       - name: Build
-        run: cmake --build build --config ${{ matrix.config }} -j 8
+        run: cmake --build --preset ${{ matrix.preset }} -j 8
       - name: Test
-        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --no-tests=error
+        run: ctest --preset ${{ matrix.preset }}
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-logs-${{ matrix.preset }}
+          path: build/Testing/Temporary/
+          if-no-files-found: ignore
+
+  asan:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      # The ASan runtime DLL lives next to cl.exe and must be on PATH to run the tests.
+      - name: Add MSVC bin dir to PATH
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $ver = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
+          Add-Content $env:GITHUB_PATH "$vs\VC\Tools\MSVC\$ver\bin\Hostx64\x64"
+      # /RTC1 is incompatible with /fsanitize=address, so drop it from the Debug flags.
+      - name: Configure
+        run: >-
+          cmake --preset msvc -B build-asan
+          "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHsc /fsanitize=address"
+          "-DCMAKE_CXX_FLAGS_DEBUG=/Ob0 /Od"
+          "-DCMAKE_EXE_LINKER_FLAGS_DEBUG=/debug /INCREMENTAL:NO"
+      - name: Build
+        run: cmake --build build-asan --config Debug --target mlt_unit_tests -j 8
+      - name: Test
+        run: ctest --test-dir build-asan -C Debug --output-on-failure --no-tests=error
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-logs-asan
+          path: build-asan/Testing/Temporary/
+          if-no-files-found: ignore
+
+  clang-format:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install clang-format
+        run: pip install clang-format==19.1.5
+      - name: Check formatting
+        run: |
+          $files = git ls-files '*.cpp' '*.h'
+          clang-format --version
+          clang-format --dry-run --Werror $files
