@@ -35,6 +35,8 @@ bool untrack_block(const void* ptr, core::AllocRecord* removed = nullptr);
 using BlockVisitor = void (*)(const void* ptr, const core::AllocRecord& record, void* context);
 // Holds each shard lock in shared mode while visiting that shard.
 void for_each_block(BlockVisitor visit, void* context);
+// True when no shard lock is held; only meaningful once every other thread is gone.
+bool registry_locks_free();
 
 core::StatsSnapshot stats_snapshot();
 

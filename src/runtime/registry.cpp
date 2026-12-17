@@ -111,6 +111,16 @@ void for_each_block(BlockVisitor visit, void* context) {
     }
 }
 
+bool registry_locks_free() {
+    for (std::size_t index = 0; index < shard_count; ++index) {
+        if (!TryAcquireSRWLockExclusive(&shards[index].lock)) {
+            return false;
+        }
+        ReleaseSRWLockExclusive(&shards[index].lock);
+    }
+    return true;
+}
+
 core::StatsSnapshot stats_snapshot() { return block_stats.snapshot(); }
 
 }  // namespace mlt::runtime
