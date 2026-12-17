@@ -2,7 +2,7 @@
 
 Thư viện C++ dò memory leak cho Windows/MSVC.
 
-> Trạng thái: đang phát triển (Sprint 2 — hook malloc họ CRT, báo cáo thô qua `mlt_report()`).
+> Trạng thái: đang phát triển (Sprint 3 — báo cáo có `file(line)` click được, tự in khi thoát).
 
 ## Yêu cầu
 
