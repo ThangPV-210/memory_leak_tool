@@ -2,7 +2,7 @@
 
 Thư viện C++ dò memory leak cho Windows/MSVC.
 
-> Trạng thái: đang phát triển (Sprint 1 — lõi mlt_core, chưa có hook).
+> Trạng thái: đang phát triển (Sprint 2 — hook malloc họ CRT, báo cáo thô qua `mlt_report()`).
 
 ## Yêu cầu
 
@@ -19,6 +19,12 @@ ctest --preset debug
 ```
 
 Lần build đầu cần internet để tải GoogleTest.
+
+## Giới hạn
+
+- `mlt.dll` tự pin khi nạp và không bao giờ gỡ hook, nên `FreeLibrary` không unload được nó.
+  Gỡ hook lúc unload có thể ghi vào IAT của module đã unload hoặc đụng thread đang ở trong hook.
+  Heap riêng của mlt sống tới khi process thoát.
 
 ## Lưu ý
 
