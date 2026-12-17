@@ -73,13 +73,14 @@ const RuntimeState& runtime_state() { return state; }
 
 }  // namespace mlt::runtime
 
-BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
+        // Pinned: unhooking could touch unloaded modules' IATs or race threads inside hooks.
+        HMODULE pinned = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                           reinterpret_cast<LPCWSTR>(&DllMain), &pinned);
         mlt::runtime::initialize(instance);
-    } else if (reason == DLL_PROCESS_DETACH && reserved == nullptr) {
-        // FreeLibrary unmaps our code, so the imports must point back at the CRT.
-        mlt::runtime::remove_iat_hooks();
     }
     return TRUE;
 }

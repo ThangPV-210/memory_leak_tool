@@ -46,15 +46,8 @@ struct Replacement {
     void* hook;
 };
 
-struct PatchedSlot {
-    void** slot;
-    void* original;
-    void* hook;
-};
-
 CrtFunctions real_crt[crt_count];
 Replacement replacements[crt_count][hooked_function_count];
-PatchedSlot patched_slots[max_patched_slots];
 std::size_t patched_slot_count = 0;
 HMODULE loaded_modules[max_module_count];
 
@@ -239,9 +232,8 @@ std::size_t patch_module(HMODULE module) {
             if (hook == nullptr || patched_slot_count == max_patched_slots) {
                 continue;
             }
-            const PatchedSlot patched{slot, *slot, hook};
             if (write_slot(slot, hook)) {
-                patched_slots[patched_slot_count++] = patched;
+                ++patched_slot_count;
                 ++patched_count;
             }
         }
@@ -288,16 +280,6 @@ std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
         }
     }
     return hooked_count;
-}
-
-void remove_iat_hooks() {
-    while (patched_slot_count > 0) {
-        const PatchedSlot& patched = patched_slots[--patched_slot_count];
-        // Leave a slot alone if someone else has re-hooked it since.
-        if (*patched.slot == patched.hook) {
-            write_slot(patched.slot, patched.original);
-        }
-    }
 }
 
 }  // namespace mlt::runtime

@@ -32,3 +32,13 @@ add_mlt_scenario(stack_depth_zero SOURCES loop_leak.cpp ENVIRONMENT "MLT_OPTIONS
 add_mlt_scenario(option_errors SOURCES no_leak.cpp ENVIRONMENT "MLT_OPTIONS=quiet=1 :colour=1:stack_depth"
   PASS_REGEX "invalid value '1 ' for 'quiet'\n.*unknown option 'colour'\n.*missing '=' in 'stack_depth'\n.*SCENARIO OK")
 add_mlt_scenario(force_link SOURCES force_link.cpp PASS_REGEX "SCENARIO OK")
+
+# Plugin host that loads mlt.dll at runtime; the wrapper also checks the exit code.
+add_library(unload_plugin SHARED unload_plugin.cpp)
+target_link_libraries(unload_plugin PRIVATE mlt_compile_options)
+add_executable(scenario_dynamic_unload dynamic_unload.cpp)
+target_link_libraries(scenario_dynamic_unload PRIVATE mlt_compile_options)
+add_dependencies(scenario_dynamic_unload mlt unload_plugin)
+add_test(NAME component.dynamic_unload
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_dynamic_unload>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
