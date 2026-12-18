@@ -9,9 +9,12 @@
 #include "core/formatter.h"
 #include "core/stack_depot.h"
 #include "runtime/capture.h"
+#include "runtime/hooks_iat.h"
 #include "runtime/registry.h"
 #include "runtime/runtime.h"
 #include "runtime/symbols.h"
+
+extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 namespace mlt::runtime {
 
@@ -389,6 +392,14 @@ void write_raw_report(const RuntimeState& state) {
     write_summary(output, aggregator);
 }
 
+// Only the mlt_lifetime object calls mlt_report_at_exit, so the exe imports it only if linked.
+bool exe_has_exit_hook() {
+    const FARPROC exit_hook =
+        GetProcAddress(reinterpret_cast<HMODULE>(&__ImageBase), "mlt_report_at_exit");
+    return exit_hook != nullptr &&
+           module_imports(GetModuleHandleW(nullptr), reinterpret_cast<const void*>(exit_hook));
+}
+
 }  // namespace
 
 void write_stderr(std::string_view text) {
@@ -448,7 +459,9 @@ void write_fallback_report() {
         write_stderr("[mlt] exit report skipped: a terminated thread holds an mlt lock\n");
         return;
     }
-    write_stderr("[mlt] process ended without running atexit; report has no symbols\n");
+    write_stderr(exe_has_exit_hook()
+                     ? "[mlt] process ended without running atexit; report has no symbols\n"
+                     : "[mlt] no exit hook in the exe; report has no symbols\n");
     write_raw_report(state);
 }
 

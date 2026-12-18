@@ -19,5 +19,7 @@
   `max_groups`, `report=msbuild`, `color` and `debugger_output` now apply
 - Report prints automatically at exit from an `init_seg(lib)` object linked into the exe;
   `_exit`/`ExitProcess` fall back to a `module+0xOFFSET` report in `DLL_PROCESS_DETACH`
+- An exe without that object (e.g. a host that loads mlt.dll with `LoadLibrary`) gets the same
+  fallback report at exit, headed `no exit hook in the exe`
 - Blocks without a stack are listed as `(unknown stack)`
 - Manual tier: `mlt_manual` scenarios and `examples/vscode` problem matcher

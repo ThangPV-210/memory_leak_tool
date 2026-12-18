@@ -50,11 +50,13 @@ add_mlt_scenario(msbuild_report SOURCES single_leak.cpp ENVIRONMENT "MLT_OPTIONS
 add_mlt_scenario(color_always SOURCES single_leak.cpp ENVIRONMENT "MLT_OPTIONS=color=1"
   PASS_REGEX "${escape}[[]1m==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${escape}[[]0m${location}single_leak.cpp[(]5[)]: ${escape}[[]33mwarning MLT001${escape}[[]0m: 32 bytes")
 add_mlt_scenario(exit_report SOURCES exit_report.cpp
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}exit_report.cpp[(]13[)]: warning MLT001: 24 bytes in 1 blocks")
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}exit_report.cpp[(]13[)]: warning MLT001: 24 bytes in 1 blocks"
+  FAIL_REGEX "report has no symbols")
 add_mlt_scenario(exit_fallback SOURCES exit_fallback.cpp
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] process ended without running atexit; report has no symbols\n.*==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_exit_fallback.exe[+]0x")
 
 # Plugin host that loads mlt.dll at runtime; the wrapper also checks the exit code.
+# Its exe has no exit hook, so mlt prints the raw report at process exit.
 add_library(unload_plugin SHARED unload_plugin.cpp)
 target_link_libraries(unload_plugin PRIVATE mlt_compile_options)
 add_executable(scenario_dynamic_unload dynamic_unload.cpp)
@@ -62,4 +64,5 @@ target_link_libraries(scenario_dynamic_unload PRIVATE mlt_compile_options)
 add_dependencies(scenario_dynamic_unload mlt unload_plugin)
 add_test(NAME component.dynamic_unload
   COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_dynamic_unload>
+          "-Dexit_message=no exit hook in the exe"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)

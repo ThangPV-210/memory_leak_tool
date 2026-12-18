@@ -205,27 +205,31 @@ bool write_slot(void** slot, void* value) {
     return true;
 }
 
-std::size_t patch_module(HMODULE module) {
-    auto* const base = reinterpret_cast<unsigned char*>(module);
+// Null when the module is not PE64 or imports nothing.
+const IMAGE_IMPORT_DESCRIPTOR* find_import_descriptors(const unsigned char* base) {
     const auto* dos_header = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     if (dos_header->e_magic != IMAGE_DOS_SIGNATURE) {
-        return 0;
+        return nullptr;
     }
     const auto* nt_headers =
         reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos_header->e_lfanew);
     if (nt_headers->Signature != IMAGE_NT_SIGNATURE ||
         nt_headers->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
-        return 0;
+        return nullptr;
     }
     const IMAGE_DATA_DIRECTORY& imports =
         nt_headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     if (imports.VirtualAddress == 0) {
-        return 0;
+        return nullptr;
     }
+    return reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + imports.VirtualAddress);
+}
+
+std::size_t patch_module(HMODULE module) {
+    auto* const base = reinterpret_cast<unsigned char*>(module);
     std::size_t patched_count = 0;
-    for (auto* descriptor =
-             reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + imports.VirtualAddress);
-         descriptor->Name != 0; ++descriptor) {
+    for (auto* descriptor = find_import_descriptors(base);
+         descriptor != nullptr && descriptor->Name != 0; ++descriptor) {
         for (auto* slot = reinterpret_cast<void**>(base + descriptor->FirstThunk); *slot != nullptr;
              ++slot) {
             void* const hook = find_hook(*slot);
@@ -280,6 +284,20 @@ std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
         }
     }
     return hooked_count;
+}
+
+bool module_imports(HMODULE module, const void* function) {
+    const auto* const base = reinterpret_cast<const unsigned char*>(module);
+    for (auto* descriptor = find_import_descriptors(base);
+         descriptor != nullptr && descriptor->Name != 0; ++descriptor) {
+        for (auto* slot = reinterpret_cast<void* const*>(base + descriptor->FirstThunk);
+             *slot != nullptr; ++slot) {
+            if (*slot == function) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 }  // namespace mlt::runtime
