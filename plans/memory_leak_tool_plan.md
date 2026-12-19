@@ -102,6 +102,7 @@ D:\Prj\demo\parser.cpp(42): warning MLT001: 32,000 bytes in 1,000 blocks (32 B e
 D:\Prj\demo\x.cpp(9): error MLT002: double free of 0x... (freed earlier at y.cpp(3))
 Summary: 35,120 bytes leaked; peak 2.4 MB; 182,003 allocations
 ```
+Dòng `data:` (hex dump đầu khối) không thuộc Sprint 3, dời sang sprint sau. Báo cáo của Sprint 3 chưa có dòng này.
 
 ---
 

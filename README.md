@@ -28,6 +28,8 @@ Lần build đầu cần internet để tải GoogleTest.
 - Exe không có object thoát của `mlt_lifetime` (nạp `mlt.dll` bằng `LoadLibrary`, chỉ DLL link mlt,
   link tay `mlt.lib`) vẫn có báo cáo lúc thoát, nhưng in trong `DLL_PROCESS_DETACH` nên không có
   symbol, chỉ `module+0xOFFSET`.
+- Báo cáo lúc thoát luôn in, kể cả khi đã gọi `mlt_report()`. `mlt_report()` chỉ là ảnh chụp giữa
+  chừng, nên gọi nó ở cuối `main` sẽ thấy hai báo cáo.
 
 ## Lưu ý
 
