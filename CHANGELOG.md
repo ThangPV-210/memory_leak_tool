@@ -21,5 +21,8 @@
   `_exit`/`ExitProcess` fall back to a `module+0xOFFSET` report in `DLL_PROCESS_DETACH`
 - An exe without that object (e.g. a host that loads mlt.dll with `LoadLibrary`) gets the same
   fallback report at exit, headed `no exit hook in the exe`
+- The exit report waits until hooked user DLLs have run their global destructors (hooked
+  `_execute_onexit_table`), so blocks those globals free are not reported; symbols are resolved
+  at the exe's exit point and printed from the cache
 - Blocks without a stack are listed as `(unknown stack)`
 - Manual tier: `mlt_manual` scenarios and `examples/vscode` problem matcher
