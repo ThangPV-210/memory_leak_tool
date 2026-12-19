@@ -28,12 +28,16 @@ int main() {
     using PluginFn = void (*)();
     const auto plugin_keep_block =
         reinterpret_cast<PluginFn>(GetProcAddress(plugin, "plugin_keep_block"));
-    check(plugin_keep_block != nullptr, "plugin export found");
-    if (plugin_keep_block != nullptr) {
-        plugin_keep_block();
+    const auto plugin_leak_block =
+        reinterpret_cast<PluginFn>(GetProcAddress(plugin, "plugin_leak_block"));
+    check(plugin_keep_block != nullptr && plugin_leak_block != nullptr, "plugin exports found");
+    if (plugin_keep_block == nullptr || plugin_leak_block == nullptr) {
+        return 1;
     }
+    plugin_keep_block();
+    plugin_leak_block();
 
-    // The only real leak; the exe was loaded before mlt.dll, so its malloc is hooked.
+    // Real leak in the exe; it was loaded before mlt.dll, so its malloc is hooked.
     kept_block = std::malloc(24);
 
     if (failure_count == 0) {

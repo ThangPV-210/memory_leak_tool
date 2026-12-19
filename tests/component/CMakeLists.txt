@@ -1,3 +1,10 @@
+# Release builds keep a PDB too, so reports resolve file(line) in both configs.
+function(keep_pdb target)
+  set_target_properties(${target} PROPERTIES
+    MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,Release,RelWithDebInfo>:ProgramDatabase>")
+  target_link_options(${target} PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+endfunction()
+
 # Builds a scenario exe linked to mlt and passes when its output matches PASS_REGEX.
 # Write [(] instead of \\( in regexes; \\( does not survive the trip into CTest.
 function(add_mlt_scenario name)
@@ -7,10 +14,7 @@ function(add_mlt_scenario name)
   add_executable(${target} ${scenario_SOURCES})
   # LIBRARIES come before mlt on the link line, so their DLLs initialize first.
   target_link_libraries(${target} PRIVATE ${scenario_LIBRARIES} mlt::mlt mlt_compile_options)
-  # Release scenarios keep a PDB too, so reports resolve file(line) in both configs.
-  set_target_properties(${target} PROPERTIES
-    MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,Release,RelWithDebInfo>:ProgramDatabase>")
-  target_link_options(${target} PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+  keep_pdb(${target})
 
   set(fail_regex "SCENARIO FAIL")
   list(APPEND fail_regex ${scenario_FAIL_REGEX})
@@ -69,12 +73,14 @@ add_test(NAME component.dynamic_unload
           "-Dexit_message=no exit hook in the exe"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
 
-# A plugin global frees its block in its destructor, after the exe's exit report point.
-# Both scenarios fail until reports wait for user DLL destructors.
+# A plugin global frees its 48 B block in its destructor, after the exe's exit report point.
+# The plugin initializes before mlt.dll, so the exit report waits for its destructors.
+# Only the real leaks remain: 40 B kept by the plugin and 24 B in the exe.
 add_library(global_plugin SHARED global_plugin.cpp)
 target_link_libraries(global_plugin PRIVATE mlt_compile_options)
+keep_pdb(global_plugin)
 add_mlt_scenario(dll_global_exit SOURCES dll_global_exit.cpp LIBRARIES global_plugin
-  PASS_REGEX "SCENARIO OK\n.*==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}dll_global_exit.cpp[(]8[)]: warning MLT001: 24 bytes in 1 blocks"
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[(]s[)] to finish their destructors\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.cpp[(]19[)] plugin_leak_block <- dll_global_exit.cpp[(]9[)] main${location}dll_global_exit.cpp[(]10[)]: warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]\n    dll_global_exit.cpp[(]10[)] main\nSummary: "
   FAIL_REGEX "48 bytes" "report has no symbols")
 add_executable(scenario_dll_global_fallback dll_global_fallback.cpp)
 target_link_libraries(scenario_dll_global_fallback PRIVATE mlt_compile_options)
@@ -83,5 +89,17 @@ add_test(NAME component.dll_global_fallback
   COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_dll_global_fallback>
           "-Dexit_message=no exit hook in the exe"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+# A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
 set_tests_properties(component.dll_global_fallback PROPERTIES
-  FAIL_REGULAR_EXPRESSION "48 bytes;==== mlt: 0 leak groups")
+  PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====\n40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.dll[+]0x[0-9a-f]+ <- scenario_dll_global_fallback.exe[+]0x[^\n]*\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_global_fallback.exe[+]0x"
+  FAIL_REGULAR_EXPRESSION "CMake Error;48 bytes")
+
+# This DLL imports _execute_onexit_table but never runs it, so the exit report must not wait for it.
+add_library(custom_entry_plugin SHARED custom_entry_plugin.cpp)
+# Without the CRT startup nothing pulls in the CRT import libraries, so name them.
+target_link_libraries(custom_entry_plugin PRIVATE mlt_compile_options
+  $<IF:$<CONFIG:Debug>,ucrtd.lib,ucrt.lib> $<IF:$<CONFIG:Debug>,vcruntimed.lib,vcruntime.lib>)
+target_link_options(custom_entry_plugin PRIVATE /ENTRY:custom_entry)
+add_mlt_scenario(dll_custom_entry SOURCES dll_custom_entry.cpp LIBRARIES custom_entry_plugin
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}dll_custom_entry.cpp[(]13[)]: warning MLT001: 24 bytes in 1 blocks"
+  FAIL_REGEX "exit report waits" "report has no symbols")
