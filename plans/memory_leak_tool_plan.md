@@ -176,6 +176,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 - **Việc cần làm:**
   - Hook `HeapAlloc`, `HeapReAlloc`, `HeapFree`; bỏ qua heap riêng của mlt.
   - `hooks_loader.cpp`: `LoadLibrary{A,W,ExA,ExW}` và `GetProcAddress`.
+  - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật, và cách thử lock hiện tại có thể làm mất báo cáo (TB-A).
   - Phát hiện module `/MT` và in cảnh báo.
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
 - **Test tầng 2:** heap_alloc_leak, dll_dynamic_leak, dll_mt_warning, getprocaddress_malloc.

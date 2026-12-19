@@ -31,11 +31,16 @@ Lần build đầu cần internet để tải GoogleTest.
 - Báo cáo lúc thoát luôn in, kể cả khi đã gọi `mlt_report()`. `mlt_report()` chỉ là ảnh chụp giữa
   chừng, nên gọi nó ở cuối `main` sẽ thấy hai báo cáo.
 - Báo cáo lúc thoát chờ destructor global của các DLL người dùng đã được hook chạy xong rồi mới in,
-  nên khối mà global của DLL free trong destructor không bị báo leak. Khi `mlt.dll` detach trước
-  các DLL đó, dòng `[mlt] exit report waits for N DLL(s) ...` báo rằng báo cáo sẽ ra muộn hơn.
-  Khối cấp mới trong lúc destructor của DLL chạy chỉ có `module+0xOFFSET`.
+  nên khối mà global của DLL free trong destructor không bị báo leak. Dòng
+  `[mlt] exit report waits for N DLL(s) ...` thường in khi có DLL người dùng, báo rằng báo cáo sẽ
+  ra muộn hơn. Khối cấp mới trong lúc destructor của DLL chạy chỉ có `module+0xOFFSET`.
 - Chỉ chờ DLL dùng phần khởi động DLL của CRT (có import `_initterm`). DLL có phần đó nhưng đặt
   entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
+- Chương trình có DLL người dùng mà còn thread cấp phát lúc process thoát có thể nhận
+  `[mlt] exit report skipped: ...` thay cho báo cáo, hoặc không có báo cáo nào. Hãy join mọi
+  thread trước khi thoát.
+- DLL nạp sau `mlt.dll` chưa được hook. Khối do exe cấp rồi giao cho DLL đó free trong destructor
+  vẫn bị báo leak giả.
 
 ## Lưu ý
 

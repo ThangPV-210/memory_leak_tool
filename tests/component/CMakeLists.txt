@@ -12,7 +12,7 @@ function(add_mlt_scenario name)
     "SOURCES;LIBRARIES;FAIL_REGEX;ENVIRONMENT")
   set(target scenario_${name})
   add_executable(${target} ${scenario_SOURCES})
-  # LIBRARIES come before mlt on the link line, so their DLLs initialize first.
+  # Init order follows the exe's import order (first reference), not the link line order.
   target_link_libraries(${target} PRIVATE ${scenario_LIBRARIES} mlt::mlt mlt_compile_options)
   keep_pdb(${target})
 
@@ -74,7 +74,7 @@ add_test(NAME component.dynamic_unload
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
 
 # A plugin global frees its 48 B block in its destructor, after the exe's exit report point.
-# The plugin initializes before mlt.dll, so the exit report waits for its destructors.
+# The exe imports the plugin before mlt.dll, so the exit report waits for its destructors.
 # Only the real leaks remain: 40 B kept by the plugin and 24 B in the exe.
 add_library(global_plugin SHARED global_plugin.cpp)
 target_link_libraries(global_plugin PRIVATE mlt_compile_options)
