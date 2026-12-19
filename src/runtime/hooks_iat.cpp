@@ -2,6 +2,8 @@
 
 #include <psapi.h>
 
+#include <corecrt_startup.h>
+
 #include <cstdint>
 #include <iterator>
 #include <utility>
@@ -9,6 +11,7 @@
 #include "core/ptr_table.h"
 #include "runtime/capture.h"
 #include "runtime/registry.h"
+#include "runtime/report.h"
 
 namespace mlt::runtime {
 
@@ -21,11 +24,14 @@ using FreeFn = void(__cdecl*)(void*);
 using AlignedMallocFn = void*(__cdecl*)(std::size_t, std::size_t);
 using MsizeFn = std::size_t(__cdecl*)(void*);
 using FreeDbgFn = void(__cdecl*)(void*, int);
+using ExecuteOnexitFn = int(__cdecl*)(_onexit_table_t*);
+using InittermFn = void(__cdecl*)(_PVFV*, _PVFV*);
 
 // One hook set per CRT, so every block goes back to the heap it came from.
 constexpr const wchar_t* crt_module_names[] = {L"ucrtbase.dll", L"ucrtbased.dll"};
 constexpr std::size_t crt_count = std::size(crt_module_names);
-constexpr std::size_t hooked_function_count = 8;
+constexpr std::size_t hooked_function_count = 9;
+constexpr std::size_t onexit_hook_index = 8;
 constexpr std::size_t max_patched_slots = 1024;
 constexpr DWORD max_module_count = 1024;
 constexpr DWORD max_path_length = 1024;
@@ -39,6 +45,9 @@ struct CrtFunctions {
     FreeFn aligned_free;
     MsizeFn msize;
     FreeDbgFn free_dbg;
+    ExecuteOnexitFn execute_onexit_table;
+    // Never hooked; only tells which modules use the CRT's DLL startup.
+    InittermFn initterm;
 };
 
 struct Replacement {
@@ -50,6 +59,53 @@ CrtFunctions real_crt[crt_count];
 Replacement replacements[crt_count][hooked_function_count];
 std::size_t patched_slot_count = 0;
 HMODULE loaded_modules[max_module_count];
+
+// User DLLs whose CRT has not run their global destructors yet.
+SRWLOCK pending_lock = SRWLOCK_INIT;
+HMODULE pending_modules[max_module_count];
+std::size_t pending_count = 0;
+
+void add_pending(HMODULE module) {
+    AcquireSRWLockExclusive(&pending_lock);
+    if (pending_count < max_module_count) {
+        pending_modules[pending_count++] = module;
+    }
+    ReleaseSRWLockExclusive(&pending_lock);
+}
+
+// Returns false when the module was not pending.
+bool remove_pending(HMODULE module, std::size_t& left_count) {
+    AcquireSRWLockExclusive(&pending_lock);
+    bool removed = false;
+    for (std::size_t index = 0; index < pending_count && !removed; ++index) {
+        if (pending_modules[index] == module) {
+            pending_modules[index] = pending_modules[--pending_count];
+            removed = true;
+        }
+    }
+    left_count = pending_count;
+    ReleaseSRWLockExclusive(&pending_lock);
+    return removed;
+}
+
+HMODULE module_at(const void* address) {
+    HMODULE module = nullptr;
+    const DWORD flags =
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    if (!GetModuleHandleExW(flags, static_cast<LPCWSTR>(address), &module)) {
+        return nullptr;
+    }
+    return module;
+}
+
+// The table lives in the image of the DLL whose atexit entries just ran.
+void finish_pending(const _onexit_table_t* table) {
+    const HMODULE module = module_at(table);
+    std::size_t left_count = 0;
+    if (module != nullptr && remove_pending(module, left_count) && left_count == 0) {
+        on_dll_destructors_done();
+    }
+}
 
 void record_alloc(void* ptr, std::size_t size) {
     if (ptr == nullptr) {
@@ -130,6 +186,14 @@ void __cdecl hooked_free_dbg(void* ptr, int block_type) {
     real_crt[crt].free_dbg(ptr, block_type);
 }
 
+// A DLL's CRT calls this on detach; returning means its global destructors have run.
+template <std::size_t crt>
+int __cdecl hooked_execute_onexit_table(_onexit_table_t* table) {
+    const int result = real_crt[crt].execute_onexit_table(table);
+    finish_pending(table);
+    return result;
+}
+
 // Pass-through while blocks keep the CRT's own layout.
 template <std::size_t crt>
 std::size_t __cdecl hooked_msize(void* ptr) {
@@ -177,6 +241,10 @@ void resolve_crt() {
     replacement[5] = make_replacement(real.aligned_free, &hooked_aligned_free<crt>);
     replacement[6] = make_replacement(real.msize, &hooked_msize<crt>);
     replacement[7] = make_replacement(real.free_dbg, &hooked_free_dbg<crt>);
+    real.execute_onexit_table = find_export<ExecuteOnexitFn>(module, "_execute_onexit_table");
+    replacement[onexit_hook_index] =
+        make_replacement(real.execute_onexit_table, &hooked_execute_onexit_table<crt>);
+    real.initterm = find_export<InittermFn>(module, "_initterm");
 }
 
 template <std::size_t... crt>
@@ -225,7 +293,28 @@ const IMAGE_IMPORT_DESCRIPTOR* find_import_descriptors(const unsigned char* base
     return reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + imports.VirtualAddress);
 }
 
-std::size_t patch_module(HMODULE module) {
+// _initterm comes from the CRT's DLL startup, whose detach runs the atexit table.
+bool runs_crt_dll_startup(HMODULE module) {
+    for (const CrtFunctions& real : real_crt) {
+        if (real.initterm != nullptr &&
+            module_imports(module, reinterpret_cast<const void*>(real.initterm))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_onexit_hook(const void* hook) {
+    for (const auto& crt_replacements : replacements) {
+        if (crt_replacements[onexit_hook_index].hook == hook) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Returns the patched heap slots; the onexit slot is reported apart, so banners keep their count.
+std::size_t patch_module(HMODULE module, bool& patched_onexit) {
     auto* const base = reinterpret_cast<unsigned char*>(module);
     std::size_t patched_count = 0;
     for (auto* descriptor = find_import_descriptors(base);
@@ -238,7 +327,11 @@ std::size_t patch_module(HMODULE module) {
             }
             if (write_slot(slot, hook)) {
                 ++patched_slot_count;
-                ++patched_count;
+                if (is_onexit_hook(hook)) {
+                    patched_onexit = true;
+                } else {
+                    ++patched_count;
+                }
             }
         }
     }
@@ -272,18 +365,45 @@ std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
     }
     const auto listed_count = static_cast<DWORD>(needed_bytes / sizeof(HMODULE));
     const DWORD module_count = listed_count < max_module_count ? listed_count : max_module_count;
+    const HMODULE exe_module = GetModuleHandleW(nullptr);
     std::size_t hooked_count = 0;
     for (DWORD index = 0; index < module_count; ++index) {
         const HMODULE module = loaded_modules[index];
-        if (module == self_module ||
-            (!hook_system_modules && is_system_module(module, windows_dir, windows_dir_length))) {
+        if (module == self_module) {
             continue;
         }
-        if (patch_module(module) != 0) {
+        const bool is_system = is_system_module(module, windows_dir, windows_dir_length);
+        if (!hook_system_modules && is_system) {
+            continue;
+        }
+        bool patched_onexit = false;
+        if (patch_module(module, patched_onexit) != 0) {
             ++hooked_count;
+        }
+        // The exe runs its atexit table inside exit(), not through this import.
+        if (patched_onexit && module != exe_module && !is_system && runs_crt_dll_startup(module)) {
+            add_pending(module);
         }
     }
     return hooked_count;
+}
+
+std::size_t pending_dll_count() {
+    HMODULE listed[max_module_count];
+    AcquireSRWLockShared(&pending_lock);
+    const std::size_t listed_count = pending_count;
+    for (std::size_t index = 0; index < listed_count; ++index) {
+        listed[index] = pending_modules[index];
+    }
+    ReleaseSRWLockShared(&pending_lock);
+    // A DLL unloaded without calling the hook must not hold the exit report back.
+    std::size_t left_count = listed_count;
+    for (std::size_t index = 0; index < listed_count; ++index) {
+        if (module_at(listed[index]) != listed[index]) {
+            remove_pending(listed[index], left_count);
+        }
+    }
+    return left_count;
 }
 
 bool module_imports(HMODULE module, const void* function) {

@@ -29,6 +29,10 @@ constexpr const char* style_warning = "\x1b[33m";
 constexpr const char* style_reset = "\x1b[0m";
 
 std::atomic<bool> exit_report_done{false};
+// The exe reached its exit point and cached the symbols, but user DLL destructors were pending.
+std::atomic<bool> exit_point_passed{false};
+// mlt.dll detached while user DLL destructors were pending.
+std::atomic<bool> detach_passed{false};
 
 struct ReportOutput {
     bool use_color;
@@ -411,14 +415,16 @@ void write_stderr(std::string_view text) {
     WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
 }
 
-void write_report() {
+namespace {
+
+void write_symbolized_report(bool cache_only) {
     const RuntimeState& state = runtime_state();
     if (!state.is_active) {
         write_stderr("[mlt] inactive, nothing tracked\n");
         return;
     }
     // Held for the whole report, so concurrent reports never interleave their lines.
-    SymbolSession symbols;
+    SymbolSession symbols(cache_only);
     const ConsoleColor color(state.options.color);
     const ReportOutput output{color.enabled(), state.options.debugger_output};
     const bool is_text = state.options.report == core::ReportFormat::text;
@@ -442,27 +448,108 @@ void write_report() {
     }
 }
 
-void write_exit_report() {
-    if (exit_report_done.exchange(true) || !runtime_state().is_active) {
+// Resolves every live stack outside the loader lock, so the deferred report needs no DbgHelp.
+void cache_live_symbols() {
+    SymbolSession symbols;
+    core::Aggregator aggregator(heap_allocator());
+    if (!collect_blocks(aggregator)) {
         return;
     }
-    write_report();
+    const void* frames[core::max_stack_depth];
+    for (std::size_t index = 0; index < aggregator.group_count(); ++index) {
+        const std::uint32_t depth =
+            copy_stack(aggregator.group(index).stack_id, frames, core::max_stack_depth);
+        for (std::uint32_t frame = 0; frame < depth; ++frame) {
+            symbols.resolve(frames[frame]);
+        }
+    }
 }
 
-void write_fallback_report() {
-    const RuntimeState& state = runtime_state();
-    if (exit_report_done.exchange(true) || !state.is_active) {
-        return;
+// ExitProcess has already killed the other threads; a lock one of them held stays held.
+bool exit_locks_free(bool needs_symbols) {
+    if (registry_locks_free() && depot_lock_free() && (!needs_symbols || symbol_lock_free())) {
+        return true;
     }
-    // ExitProcess has already killed the other threads; a lock one of them held stays held.
-    if (!registry_locks_free() || !depot_lock_free()) {
-        write_stderr("[mlt] exit report skipped: a terminated thread holds an mlt lock\n");
-        return;
-    }
+    write_stderr("[mlt] exit report skipped: a terminated thread holds an mlt lock\n");
+    return false;
+}
+
+void write_fallback_reason() {
     write_stderr(exe_has_exit_hook()
                      ? "[mlt] process ended without running atexit; report has no symbols\n"
                      : "[mlt] no exit hook in the exe; report has no symbols\n");
-    write_raw_report(state);
+}
+
+// Prints the deferred report once no user DLL destructor is pending; safe under the loader lock.
+void finish_exit_report() {
+    if (pending_dll_count() != 0 || exit_report_done.exchange(true)) {
+        return;
+    }
+    const bool has_symbols = exit_point_passed;
+    if (!exit_locks_free(has_symbols)) {
+        return;
+    }
+    if (has_symbols) {
+        write_symbolized_report(true);
+        return;
+    }
+    // A detach that started waiting has printed the reason already.
+    if (!detach_passed) {
+        write_fallback_reason();
+    }
+    write_raw_report(runtime_state());
+}
+
+void write_pending_warning(std::size_t pending_count) {
+    char line[line_capacity];
+    core::Formatter warning(line, text_capacity);
+    warning.put("[mlt] exit report waits for ");
+    warning.put_decimal(pending_count);
+    warning.put(" DLL(s) to finish their destructors\n");
+    write_stderr({line, warning.length()});
+}
+
+}  // namespace
+
+void write_report() { write_symbolized_report(false); }
+
+void write_exit_report() {
+    if (exit_report_done || !runtime_state().is_active) {
+        return;
+    }
+    if (pending_dll_count() != 0) {
+        // DLL destructors may still free blocks, so print after the last one.
+        cache_live_symbols();
+        exit_point_passed = true;
+        if (pending_dll_count() != 0) {
+            return;
+        }
+    }
+    if (!exit_report_done.exchange(true)) {
+        write_report();
+    }
+}
+
+void write_fallback_report() {
+    if (exit_report_done || !runtime_state().is_active) {
+        return;
+    }
+    const std::size_t pending_count = pending_dll_count();
+    if (pending_count == 0) {
+        finish_exit_report();
+        return;
+    }
+    if (!exit_point_passed) {
+        write_fallback_reason();
+    }
+    write_pending_warning(pending_count);
+    detach_passed = true;
+}
+
+void on_dll_destructors_done() {
+    if (exit_point_passed || detach_passed) {
+        finish_exit_report();
+    }
 }
 
 }  // namespace mlt::runtime

@@ -200,7 +200,7 @@ void resolve_symbol(std::uintptr_t address, ResolvedFrame& frame) {
     }
 }
 
-ResolvedFrame resolve_uncached(std::uintptr_t address) {
+ResolvedFrame resolve_uncached(std::uintptr_t address, bool use_dbghelp) {
     ResolvedFrame frame{"", "", "", 0, address, false};
     HMODULE module = nullptr;
     wchar_t path[max_path_length];
@@ -225,7 +225,7 @@ ResolvedFrame resolve_uncached(std::uintptr_t address) {
     // Library modules skip DbgHelp, so system PDBs are never loaded or downloaded.
     frame.is_library =
         module == self_module || is_windows_path(path, path_length) || is_crt_module(module_name);
-    if (!frame.is_library && symbol_process != nullptr) {
+    if (use_dbghelp && !frame.is_library && symbol_process != nullptr) {
         resolve_symbol(address, frame);
     }
     return frame;
@@ -272,8 +272,11 @@ void cache_frame(std::uintptr_t address, const ResolvedFrame& frame) {
 
 }  // namespace
 
-SymbolSession::SymbolSession() {
+SymbolSession::SymbolSession(bool cache_only) : cache_only_(cache_only) {
     AcquireSRWLockExclusive(&symbol_lock);
+    if (cache_only_) {
+        return;
+    }
     if (!init_attempted) {
         init_symbols();
     } else if (symbol_process != nullptr) {
@@ -292,9 +295,19 @@ ResolvedFrame SymbolSession::resolve(const void* frame) {
             return cached->frame;
         }
     }
-    const ResolvedFrame resolved = resolve_uncached(address);
-    cache_frame(address, resolved);
+    const ResolvedFrame resolved = resolve_uncached(address, !cache_only_);
+    if (!cache_only_) {
+        cache_frame(address, resolved);
+    }
     return resolved;
+}
+
+bool symbol_lock_free() {
+    if (!TryAcquireSRWLockExclusive(&symbol_lock)) {
+        return false;
+    }
+    ReleaseSRWLockExclusive(&symbol_lock);
+    return true;
 }
 
 }  // namespace mlt::runtime
