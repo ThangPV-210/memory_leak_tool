@@ -1,10 +1,12 @@
 # Builds a scenario exe linked to mlt and passes when its output matches PASS_REGEX.
 # Write [(] instead of \\( in regexes; \\( does not survive the trip into CTest.
 function(add_mlt_scenario name)
-  cmake_parse_arguments(PARSE_ARGV 1 scenario "" "PASS_REGEX" "SOURCES;FAIL_REGEX;ENVIRONMENT")
+  cmake_parse_arguments(PARSE_ARGV 1 scenario "" "PASS_REGEX"
+    "SOURCES;LIBRARIES;FAIL_REGEX;ENVIRONMENT")
   set(target scenario_${name})
   add_executable(${target} ${scenario_SOURCES})
-  target_link_libraries(${target} PRIVATE mlt::mlt mlt_compile_options)
+  # LIBRARIES come before mlt on the link line, so their DLLs initialize first.
+  target_link_libraries(${target} PRIVATE ${scenario_LIBRARIES} mlt::mlt mlt_compile_options)
   # Release scenarios keep a PDB too, so reports resolve file(line) in both configs.
   set_target_properties(${target} PROPERTIES
     MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,Release,RelWithDebInfo>:ProgramDatabase>")
@@ -66,3 +68,20 @@ add_test(NAME component.dynamic_unload
   COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_dynamic_unload>
           "-Dexit_message=no exit hook in the exe"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+
+# A plugin global frees its block in its destructor, after the exe's exit report point.
+# Both scenarios fail until reports wait for user DLL destructors.
+add_library(global_plugin SHARED global_plugin.cpp)
+target_link_libraries(global_plugin PRIVATE mlt_compile_options)
+add_mlt_scenario(dll_global_exit SOURCES dll_global_exit.cpp LIBRARIES global_plugin
+  PASS_REGEX "SCENARIO OK\n.*==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}dll_global_exit.cpp[(]8[)]: warning MLT001: 24 bytes in 1 blocks"
+  FAIL_REGEX "48 bytes" "report has no symbols")
+add_executable(scenario_dll_global_fallback dll_global_fallback.cpp)
+target_link_libraries(scenario_dll_global_fallback PRIVATE mlt_compile_options)
+add_dependencies(scenario_dll_global_fallback mlt global_plugin)
+add_test(NAME component.dll_global_fallback
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_dll_global_fallback>
+          "-Dexit_message=no exit hook in the exe"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.dll_global_fallback PROPERTIES
+  FAIL_REGULAR_EXPRESSION "48 bytes;==== mlt: 0 leak groups")
