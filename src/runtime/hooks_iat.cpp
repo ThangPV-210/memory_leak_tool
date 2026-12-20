@@ -139,7 +139,7 @@ void* __cdecl hooked_calloc(std::size_t count, std::size_t size) {
 
 template <std::size_t crt>
 void* __cdecl hooked_realloc(void* ptr, std::size_t size) {
-    ReentryGuard guard;
+    const ReentryGuard guard;
     if (!guard.entered()) {
         return real_crt[crt].realloc(ptr, size);
     }
