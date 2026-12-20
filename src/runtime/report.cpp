@@ -511,9 +511,14 @@ void write_pending_warning(std::size_t pending_count) {
 
 }  // namespace
 
-void write_report() { write_symbolized_report(false); }
+// Every entry point holds a guard, so blocks DbgHelp allocates during a report are not tracked.
+void write_report() {
+    const ReentryGuard guard;
+    write_symbolized_report(false);
+}
 
 void write_exit_report() {
+    const ReentryGuard guard;
     if (exit_report_done || !runtime_state().is_active) {
         return;
     }
@@ -531,6 +536,7 @@ void write_exit_report() {
 }
 
 void write_fallback_report() {
+    const ReentryGuard guard;
     if (exit_report_done || !runtime_state().is_active) {
         return;
     }
@@ -547,6 +553,7 @@ void write_fallback_report() {
 }
 
 void on_dll_destructors_done() {
+    const ReentryGuard guard;
     if (exit_point_passed || detach_passed) {
         finish_exit_report();
     }
