@@ -103,3 +103,8 @@ target_link_options(custom_entry_plugin PRIVATE /ENTRY:custom_entry)
 add_mlt_scenario(dll_custom_entry SOURCES dll_custom_entry.cpp LIBRARIES custom_entry_plugin
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}dll_custom_entry.cpp[(]13[)]: warning MLT001: 24 bytes in 1 blocks"
   FAIL_REGEX "exit report waits" "report has no symbols")
+
+# With new mode 1 the CRT runs the new handler inside its malloc; a malloc there must not be tracked.
+add_mlt_scenario(nested_crt_call SOURCES nested_crt_call.cpp
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}nested_crt_call.cpp[(]23[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n    nested_crt_call.cpp[(]23[)] main\n.*SCENARIO OK"
+  FAIL_REGEX "48 bytes")
