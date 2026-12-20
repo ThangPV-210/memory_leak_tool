@@ -41,6 +41,9 @@ Lần build đầu cần internet để tải GoogleTest.
   thread trước khi thoát.
 - DLL nạp sau `mlt.dll` chưa được hook. Khối do exe cấp rồi giao cho DLL đó free trong destructor
   vẫn bị báo leak giả.
+- Code mà CRT gọi ngược từ bên trong `malloc`/`free` thật không được track: new handler khi
+  `_set_new_mode(1)`, hook của debug CRT (`_CrtSetAllocHook`, `_CrtSetReportHook`). Khối cấp trong
+  đó không bị báo leak. Khối đã track mà free trong đó vẫn còn bản ghi, nên có thể bị báo leak giả.
 
 ## Lưu ý
 
