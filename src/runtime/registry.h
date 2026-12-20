@@ -28,6 +28,9 @@ private:
     bool entered_;
 };
 
+// Clears the thread's guard before a call that never returns to the hook holding it.
+void release_reentry_guard();
+
 bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id);
 // Returns false for an untracked address and leaves the stats untouched.
 bool untrack_block(const void* ptr, core::AllocRecord* removed = nullptr);
