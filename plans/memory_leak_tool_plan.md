@@ -179,6 +179,11 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật, và cách thử lock hiện tại có thể làm mất báo cáo (TB-A).
   - Phát hiện module `/MT` và in cảnh báo.
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
+  - README: sửa câu về `exit` gọi từ module không được hook. Khi đó destructor global của exe cũng chạy dưới guard nên cũng bị leak giả (probe `nh_exit_unhooked`: thêm 64 B), không chỉ global của DLL.
+  - Thêm `[[noreturn]]` cho `hooked_exit`.
+  - Cân nhắc tạm tắt guard quanh lời gọi thật trong `hooked_execute_onexit_table`, để phủ phần destructor của DLL khi `_exit`, `quick_exit`, `ExitProcess` được gọi từ trong callback. Việc này thêm API cho guard, nên khi bắt tay làm phải trình chủ quyết trước.
+  - Test phía `_free_dbg`, ví dụ `delete` trong alloc hook của debug CRT. Hiện bỏ guard ở `hooked_free_dbg` thì không test nào đỏ.
+  - Slot `exit` cũng tính vào giới hạn 1024 slot (`max_patched_slots`, M2), mỗi module thêm tối đa 1 slot: gộp vào đợt sửa M2.
 - **Test tầng 2:** heap_alloc_leak, dll_dynamic_leak, dll_mt_warning, getprocaddress_malloc.
 - **Đọc lại:** G.4, G.6, G.7, G.8.
 
