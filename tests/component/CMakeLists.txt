@@ -9,7 +9,7 @@ endfunction()
 # Write [(] instead of \\( in regexes; \\( does not survive the trip into CTest.
 function(add_mlt_scenario name)
   cmake_parse_arguments(PARSE_ARGV 1 scenario "" "PASS_REGEX"
-    "SOURCES;LIBRARIES;FAIL_REGEX;ENVIRONMENT")
+    "SOURCES;LIBRARIES;FAIL_REGEX;ENVIRONMENT;CONFIGURATIONS")
   set(target scenario_${name})
   add_executable(${target} ${scenario_SOURCES})
   # Init order follows the exe's import order (first reference), not the link line order.
@@ -18,7 +18,11 @@ function(add_mlt_scenario name)
 
   set(fail_regex "SCENARIO FAIL")
   list(APPEND fail_regex ${scenario_FAIL_REGEX})
-  add_test(NAME component.${name} COMMAND ${target})
+  if(scenario_CONFIGURATIONS)
+    add_test(NAME component.${name} COMMAND ${target} CONFIGURATIONS ${scenario_CONFIGURATIONS})
+  else()
+    add_test(NAME component.${name} COMMAND ${target})
+  endif()
   set_tests_properties(component.${name} PROPERTIES
     PASS_REGULAR_EXPRESSION "${scenario_PASS_REGEX}"
     FAIL_REGULAR_EXPRESSION "${fail_regex}")
@@ -108,3 +112,12 @@ add_mlt_scenario(dll_custom_entry SOURCES dll_custom_entry.cpp LIBRARIES custom_
 add_mlt_scenario(nested_crt_call SOURCES nested_crt_call.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}nested_crt_call.cpp[(]23[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n    nested_crt_call.cpp[(]23[)] main\n.*SCENARIO OK"
   FAIL_REGEX "48 bytes")
+
+# Only the debug CRT calls back inside free; a free there is not untracked, so the block stays listed.
+add_mlt_scenario(nested_crt_free SOURCES nested_crt_free.cpp CONFIGURATIONS Debug
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====${location}nested_crt_free.cpp[(]26[)]: warning MLT001: 48 bytes in 1 blocks [(]48 B each[)]\n    nested_crt_free.cpp[(]26[)] main\n.*SCENARIO OK")
+
+# The new handler calls exit() inside malloc; exe (64 B) and plugin (48 B) globals still free theirs.
+add_mlt_scenario(new_handler_exit SOURCES new_handler_exit.cpp LIBRARIES global_plugin
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[(]s[)] to finish their destructors\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.cpp[(]19[)] plugin_leak_block <- new_handler_exit.cpp[(]28[)] main${location}new_handler_exit.cpp[(]30[)]: warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]\n    new_handler_exit.cpp[(]30[)] main\nSummary: "
+  FAIL_REGEX "48 bytes" "64 bytes in" "report has no symbols")
