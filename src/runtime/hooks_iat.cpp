@@ -26,12 +26,14 @@ using MsizeFn = std::size_t(__cdecl*)(void*);
 using FreeDbgFn = void(__cdecl*)(void*, int);
 using ExecuteOnexitFn = int(__cdecl*)(_onexit_table_t*);
 using InittermFn = void(__cdecl*)(_PVFV*, _PVFV*);
+using ExitFn = void(__cdecl*)(int);
 
 // One hook set per CRT, so every block goes back to the heap it came from.
 constexpr const wchar_t* crt_module_names[] = {L"ucrtbase.dll", L"ucrtbased.dll"};
 constexpr std::size_t crt_count = std::size(crt_module_names);
-constexpr std::size_t hooked_function_count = 9;
+constexpr std::size_t hooked_function_count = 10;
 constexpr std::size_t onexit_hook_index = 8;
+constexpr std::size_t exit_hook_index = 9;
 constexpr std::size_t max_patched_slots = 1024;
 constexpr DWORD max_module_count = 1024;
 constexpr DWORD max_path_length = 1024;
@@ -46,6 +48,7 @@ struct CrtFunctions {
     MsizeFn msize;
     FreeDbgFn free_dbg;
     ExecuteOnexitFn execute_onexit_table;
+    ExitFn exit;
     // Never hooked; only tells which modules use the CRT's DLL startup.
     InittermFn initterm;
 };
@@ -194,6 +197,14 @@ int __cdecl hooked_execute_onexit_table(_onexit_table_t* table) {
     return result;
 }
 
+// Called inside a hook (e.g. by a new handler), exit never returns to drop its guard.
+// Global destructors run inside exit, so their frees must be tracked.
+template <std::size_t crt>
+void __cdecl hooked_exit(int status) {
+    release_reentry_guard();
+    real_crt[crt].exit(status);
+}
+
 // Pass-through while blocks keep the CRT's own layout.
 template <std::size_t crt>
 std::size_t __cdecl hooked_msize(void* ptr) {
@@ -244,6 +255,8 @@ void resolve_crt() {
     real.execute_onexit_table = find_export<ExecuteOnexitFn>(module, "_execute_onexit_table");
     replacement[onexit_hook_index] =
         make_replacement(real.execute_onexit_table, &hooked_execute_onexit_table<crt>);
+    real.exit = find_export<ExitFn>(module, "exit");
+    replacement[exit_hook_index] = make_replacement(real.exit, &hooked_exit<crt>);
     real.initterm = find_export<InittermFn>(module, "_initterm");
 }
 
@@ -304,16 +317,16 @@ bool runs_crt_dll_startup(HMODULE module) {
     return false;
 }
 
-bool is_onexit_hook(const void* hook) {
+bool is_hook_at(const void* hook, std::size_t hook_index) {
     for (const auto& crt_replacements : replacements) {
-        if (crt_replacements[onexit_hook_index].hook == hook) {
+        if (crt_replacements[hook_index].hook == hook) {
             return true;
         }
     }
     return false;
 }
 
-// Returns the patched heap slots; the onexit slot is reported apart, so banners keep their count.
+// Returns the patched heap slots; onexit and exit slots are left out, so banners keep their count.
 std::size_t patch_module(HMODULE module, bool& patched_onexit) {
     auto* const base = reinterpret_cast<unsigned char*>(module);
     std::size_t patched_count = 0;
@@ -327,9 +340,9 @@ std::size_t patch_module(HMODULE module, bool& patched_onexit) {
             }
             if (write_slot(slot, hook)) {
                 ++patched_slot_count;
-                if (is_onexit_hook(hook)) {
+                if (is_hook_at(hook, onexit_hook_index)) {
                     patched_onexit = true;
-                } else {
+                } else if (!is_hook_at(hook, exit_hook_index)) {
                     ++patched_count;
                 }
             }
