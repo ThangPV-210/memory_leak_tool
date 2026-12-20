@@ -107,38 +107,33 @@ void finish_pending(const _onexit_table_t* table) {
     }
 }
 
-void record_alloc(void* ptr, std::size_t size) {
-    if (ptr == nullptr) {
-        return;
-    }
-    ReentryGuard guard;
-    if (guard.entered()) {
+// Hooks hold the guard across the real call too, so a hook nested inside it only passes through.
+void record_alloc(const ReentryGuard& guard, void* ptr, std::size_t size) {
+    if (guard.entered() && ptr != nullptr) {
         track_block(ptr, size, capture_stack());
     }
 }
 
-void record_free(void* ptr) {
-    if (ptr == nullptr) {
-        return;
-    }
-    ReentryGuard guard;
-    if (guard.entered()) {
+void record_free(const ReentryGuard& guard, void* ptr) {
+    if (guard.entered() && ptr != nullptr) {
         untrack_block(ptr);
     }
 }
 
 template <std::size_t crt>
 void* __cdecl hooked_malloc(std::size_t size) {
+    const ReentryGuard guard;
     void* ptr = real_crt[crt].malloc(size);
-    record_alloc(ptr, size);
+    record_alloc(guard, ptr, size);
     return ptr;
 }
 
 template <std::size_t crt>
 void* __cdecl hooked_calloc(std::size_t count, std::size_t size) {
+    const ReentryGuard guard;
     void* ptr = real_crt[crt].calloc(count, size);
     // A successful calloc means count * size did not overflow.
-    record_alloc(ptr, count * size);
+    record_alloc(guard, ptr, count * size);
     return ptr;
 }
 
@@ -163,30 +158,35 @@ void* __cdecl hooked_realloc(void* ptr, std::size_t size) {
 
 template <std::size_t crt>
 void __cdecl hooked_free(void* ptr) {
-    record_free(ptr);
+    const ReentryGuard guard;
+    record_free(guard, ptr);
     real_crt[crt].free(ptr);
 }
 
 template <std::size_t crt>
 void* __cdecl hooked_aligned_malloc(std::size_t size, std::size_t alignment) {
+    const ReentryGuard guard;
     void* ptr = real_crt[crt].aligned_malloc(size, alignment);
-    record_alloc(ptr, size);
+    record_alloc(guard, ptr, size);
     return ptr;
 }
 
 template <std::size_t crt>
 void __cdecl hooked_aligned_free(void* ptr) {
-    record_free(ptr);
+    const ReentryGuard guard;
+    record_free(guard, ptr);
     real_crt[crt].aligned_free(ptr);
 }
 
 template <std::size_t crt>
 void __cdecl hooked_free_dbg(void* ptr, int block_type) {
-    record_free(ptr);
+    const ReentryGuard guard;
+    record_free(guard, ptr);
     real_crt[crt].free_dbg(ptr, block_type);
 }
 
 // A DLL's CRT calls this on detach; returning means its global destructors have run.
+// No guard around the real call: the destructors are user code whose frees must be tracked.
 template <std::size_t crt>
 int __cdecl hooked_execute_onexit_table(_onexit_table_t* table) {
     const int result = real_crt[crt].execute_onexit_table(table);
