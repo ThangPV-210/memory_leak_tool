@@ -24,5 +24,8 @@
 - The exit report waits until hooked user DLLs have run their global destructors (hooked
   `_execute_onexit_table`), so blocks those globals free are not reported; symbols are resolved
   at the exe's exit point and printed from the cache
+- Hooks hold the reentry guard across the real CRT call and reports hold it throughout, so a hook
+  nested inside the CRT only passes through; `exit` is hooked to drop the guard, so global
+  destructors stay tracked when a CRT callback such as a new handler calls `exit`
 - Blocks without a stack are listed as `(unknown stack)`
 - Manual tier: `mlt_manual` scenarios and `examples/vscode` problem matcher

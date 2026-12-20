@@ -144,7 +144,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 - **Mục tiêu:** `mlt.dll` bắt được leak qua `malloc`/`new` và in báo cáo thô.
 - **Việc cần làm:**
   - `dll_main.cpp`: khởi tạo tối thiểu (POD, `HeapCreate`), không làm việc nặng dưới loader lock.
-  - `hooks_iat.cpp`: patch IAT cho `malloc`, `calloc`, `realloc`, `free`, `_aligned_malloc`, `_aligned_free`, `_msize`, và `_execute_onexit_table` (để biết lúc DLL người dùng chạy xong destructor, thêm ở Sprint 3); bỏ qua module hệ thống và `mlt.dll`.
+  - `hooks_iat.cpp`: patch IAT cho `malloc`, `calloc`, `realloc`, `free`, `_aligned_malloc`, `_aligned_free`, `_msize`, `_execute_onexit_table` (để biết lúc DLL người dùng chạy xong destructor, thêm ở Sprint 3), và `exit` (trả cờ chống tái nhập khi callback của CRT gọi `exit` từ bên trong hook; không hook `_exit`/`quick_exit`); bỏ qua module hệ thống và `mlt.dll`.
   - `registry.cpp`: PtrTable chia shard + SRWLOCK, cờ chống tái nhập `thread_local`.
   - `capture.cpp`: `CaptureStackBackTrace` + StackDepot.
   - Báo cáo thô `module+0xOFFSET`, kích hoạt bởi `mlt_report()`.
