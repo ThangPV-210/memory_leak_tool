@@ -2,7 +2,7 @@
 
 Thư viện C++ dò memory leak cho Windows/MSVC.
 
-> Trạng thái: đang phát triển (Sprint 2 — hook malloc họ CRT, báo cáo thô qua `mlt_report()`).
+> Trạng thái: đang phát triển (Sprint 3 — báo cáo có `file(line)` click được, tự in khi thoát).
 
 ## Yêu cầu
 
@@ -25,6 +25,22 @@ Lần build đầu cần internet để tải GoogleTest.
 - `mlt.dll` tự pin khi nạp và không bao giờ gỡ hook, nên `FreeLibrary` không unload được nó.
   Gỡ hook lúc unload có thể ghi vào IAT của module đã unload hoặc đụng thread đang ở trong hook.
   Heap riêng của mlt sống tới khi process thoát.
+- Exe không có object thoát của `mlt_lifetime` (nạp `mlt.dll` bằng `LoadLibrary`, chỉ DLL link mlt,
+  link tay `mlt.lib`) vẫn có báo cáo lúc thoát, nhưng in trong `DLL_PROCESS_DETACH` nên không có
+  symbol, chỉ `module+0xOFFSET`.
+- Báo cáo lúc thoát luôn in, kể cả khi đã gọi `mlt_report()`. `mlt_report()` chỉ là ảnh chụp giữa
+  chừng, nên gọi nó ở cuối `main` sẽ thấy hai báo cáo.
+- Báo cáo lúc thoát chờ destructor global của các DLL người dùng đã được hook chạy xong rồi mới in,
+  nên khối mà global của DLL free trong destructor không bị báo leak. Dòng
+  `[mlt] exit report waits for N DLL(s) ...` thường in khi có DLL người dùng, báo rằng báo cáo sẽ
+  ra muộn hơn. Khối cấp mới trong lúc destructor của DLL chạy chỉ có `module+0xOFFSET`.
+- Chỉ chờ DLL dùng phần khởi động DLL của CRT (có import `_initterm`). DLL có phần đó nhưng đặt
+  entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
+- Chương trình có DLL người dùng mà còn thread cấp phát lúc process thoát có thể nhận
+  `[mlt] exit report skipped: ...` thay cho báo cáo, hoặc không có báo cáo nào. Hãy join mọi
+  thread trước khi thoát.
+- DLL nạp sau `mlt.dll` chưa được hook. Khối do exe cấp rồi giao cho DLL đó free trong destructor
+  vẫn bị báo leak giả.
 
 ## Lưu ý
 

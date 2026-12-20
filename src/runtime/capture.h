@@ -14,5 +14,7 @@ std::uint32_t capture_stack();
 std::uint32_t stack_count();
 // Copies at most capacity frames of an interned stack and returns how many were copied.
 std::uint32_t copy_stack(std::uint32_t stack_id, const void** frames, std::uint32_t capacity);
+// True when the depot lock is free; only meaningful once every other thread is gone.
+bool depot_lock_free();
 
 }  // namespace mlt::runtime

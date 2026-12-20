@@ -59,7 +59,7 @@
 | Hook `LoadLibrary*` + `GetProcAddress` | Patch được DLL nạp sau; trả hàm hook khi code lấy địa chỉ động | Thêm bề mặt lỗi khi có loader lock. Phải test kỹ |
 | Bỏ qua module hệ thống và `mlt.dll` | Giảm nhiễu, tránh đệ quy | Bỏ sót leak do API hệ thống cấp cho người dùng. Có tùy chọn `hook_system_modules` để bật lại |
 | Chụp stack lúc cấp phát, resolve lúc báo cáo | Hot path không cấp phát, không lock (F.7) | Nếu DLL đã bị unload trước lúc báo cáo thì mất symbol. Cách xử lý: lưu module base + offset |
-| Báo cáo kích hoạt từ EXE (`init_seg(lib)` được ép link) | Resolve symbol **ngoài** loader lock (E.5, G.6) | Thoát bằng `ExitProcess`/`_exit` thì không chạy. Fallback rút gọn ở `DLL_PROCESS_DETACH` |
+| Báo cáo kích hoạt từ EXE (`init_seg(lib)` được ép link); resolve symbol ở atexit của exe, in sau khi destructor global của DLL người dùng chạy xong (hook `_execute_onexit_table`) | Resolve symbol **ngoài** loader lock (E.5, G.6); khối do global của DLL người dùng free trong destructor không bị báo leak giả | Thoát bằng `ExitProcess`/`_exit` thì không chạy. Fallback rút gọn ở `DLL_PROCESS_DETACH`. Báo cáo có thể in từ `DllMain` của DLL người dùng (chỉ đọc cache symbol, không gọi DbgHelp) |
 
 ## Cấu trúc repo
 ```
@@ -102,6 +102,7 @@ D:\Prj\demo\parser.cpp(42): warning MLT001: 32,000 bytes in 1,000 blocks (32 B e
 D:\Prj\demo\x.cpp(9): error MLT002: double free of 0x... (freed earlier at y.cpp(3))
 Summary: 35,120 bytes leaked; peak 2.4 MB; 182,003 allocations
 ```
+Dòng `data:` (hex dump đầu khối) không thuộc Sprint 3, dời sang sprint sau. Báo cáo của Sprint 3 chưa có dòng này.
 
 ---
 
@@ -143,7 +144,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 - **Mục tiêu:** `mlt.dll` bắt được leak qua `malloc`/`new` và in báo cáo thô.
 - **Việc cần làm:**
   - `dll_main.cpp`: khởi tạo tối thiểu (POD, `HeapCreate`), không làm việc nặng dưới loader lock.
-  - `hooks_iat.cpp`: patch IAT cho `malloc`, `calloc`, `realloc`, `free`, `_aligned_malloc`, `_aligned_free`, `_msize`; bỏ qua module hệ thống và `mlt.dll`.
+  - `hooks_iat.cpp`: patch IAT cho `malloc`, `calloc`, `realloc`, `free`, `_aligned_malloc`, `_aligned_free`, `_msize`, và `_execute_onexit_table` (để biết lúc DLL người dùng chạy xong destructor, thêm ở Sprint 3); bỏ qua module hệ thống và `mlt.dll`.
   - `registry.cpp`: PtrTable chia shard + SRWLOCK, cờ chống tái nhập `thread_local`.
   - `capture.cpp`: `CaptureStackBackTrace` + StackDepot.
   - Báo cáo thô `module+0xOFFSET`, kích hoạt bởi `mlt_report()`.
@@ -175,6 +176,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 - **Việc cần làm:**
   - Hook `HeapAlloc`, `HeapReAlloc`, `HeapFree`; bỏ qua heap riêng của mlt.
   - `hooks_loader.cpp`: `LoadLibrary{A,W,ExA,ExW}` và `GetProcAddress`.
+  - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật, và cách thử lock hiện tại có thể làm mất báo cáo (TB-A).
   - Phát hiện module `/MT` và in cảnh báo.
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
 - **Test tầng 2:** heap_alloc_leak, dll_dynamic_leak, dll_mt_warning, getprocaddress_malloc.

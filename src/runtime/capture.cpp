@@ -93,4 +93,12 @@ std::uint32_t copy_stack(std::uint32_t stack_id, const void** frames, std::uint3
     return count;
 }
 
+bool depot_lock_free() {
+    if (!TryAcquireSRWLockExclusive(&depot_lock)) {
+        return false;
+    }
+    ReleaseSRWLockExclusive(&depot_lock);
+    return true;
+}
+
 }  // namespace mlt::runtime

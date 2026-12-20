@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "mlt: build",
+      "type": "shell",
+      "command": "cmake --build --preset debug -j 8",
+      "options": { "cwd": "${workspaceFolder}/../.." },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "mlt: click_report",
+      "type": "process",
+      "command": "${workspaceFolder}/../../build/bin/Debug/mlt_manual.exe",
+      "args": ["click_report"],
+      "dependsOn": "mlt: build",
+      "options": { "env": { "NO_COLOR": "1" } },
+      "problemMatcher": {
+        "owner": "mlt",
+        "source": "mlt",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(.*)\\((\\d+)\\):\\s+(warning|error)\\s+(MLT\\d+):\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "severity": 3,
+          "code": 4,
+          "message": 5
+        }
+      }
+    }
+  ]
+}

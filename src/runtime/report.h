@@ -6,7 +6,13 @@ namespace mlt::runtime {
 
 // Writes straight to the stderr handle; safe under the loader lock.
 void write_stderr(std::string_view text);
-// Prints live blocks grouped by stack, frames as module+0xOFFSET.
-void write_raw_report();
+// Prints live blocks grouped by stack with source lines; never call under the loader lock.
+void write_report();
+// Runs once from the exe's lifetime object; defers printing while user DLL destructors are pending.
+void write_exit_report();
+// DLL_PROCESS_DETACH fallback when the exit report never ran: module+0xOFFSET frames, no DbgHelp.
+void write_fallback_report();
+// Called under the loader lock once the last pending user DLL has run its destructors.
+void on_dll_destructors_done();
 
 }  // namespace mlt::runtime

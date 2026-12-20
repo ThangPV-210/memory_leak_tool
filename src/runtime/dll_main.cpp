@@ -73,7 +73,7 @@ const RuntimeState& runtime_state() { return state; }
 
 }  // namespace mlt::runtime
 
-BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
         // Pinned: unhooking could touch unloaded modules' IATs or race threads inside hooks.
@@ -81,6 +81,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                            reinterpret_cast<LPCWSTR>(&DllMain), &pinned);
         mlt::runtime::initialize(instance);
+    } else if (reason == DLL_PROCESS_DETACH && reserved != nullptr) {
+        // Pinned, so detach means process exit; prints when the exit report never ran.
+        mlt::runtime::write_fallback_report();
     }
     return TRUE;
 }

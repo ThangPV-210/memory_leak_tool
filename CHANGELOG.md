@@ -12,3 +12,17 @@
 - Sharded block registry on a private heap; allocation stacks interned in StackDepot
 - `mlt_report()` prints a raw report with `module+0xOFFSET` frames
 - `MLT_OPTIONS` read at load; errors quote the value; `stack_depth=0` tracks blocks without stacks
+- Symbolized report: DbgHelp resolves `file(line) function` behind its own lock with a cache;
+  mlt, CRT, STL and Windows frames are dropped; the first user frame becomes a clickable
+  `path(line): warning MLT001:` line
+- Report goes to stderr and `OutputDebugStringA`; colors only on a console, `NO_COLOR` honored;
+  `max_groups`, `report=msbuild`, `color` and `debugger_output` now apply
+- Report prints automatically at exit from an `init_seg(lib)` object linked into the exe;
+  `_exit`/`ExitProcess` fall back to a `module+0xOFFSET` report in `DLL_PROCESS_DETACH`
+- An exe without that object (e.g. a host that loads mlt.dll with `LoadLibrary`) gets the same
+  fallback report at exit, headed `no exit hook in the exe`
+- The exit report waits until hooked user DLLs have run their global destructors (hooked
+  `_execute_onexit_table`), so blocks those globals free are not reported; symbols are resolved
+  at the exe's exit point and printed from the cache
+- Blocks without a stack are listed as `(unknown stack)`
+- Manual tier: `mlt_manual` scenarios and `examples/vscode` problem matcher
