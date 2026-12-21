@@ -27,5 +27,7 @@
 - Hooks hold the reentry guard across the real CRT call and reports hold it throughout, so a hook
   nested inside the CRT only passes through; `exit` is hooked to drop the guard, so global
   destructors stay tracked when a CRT callback such as a new handler calls `exit`
+- A module that cannot be fully hooked (slot limit, or an IAT write fails, e.g. under ACG) is
+  skipped whole and named in `[mlt] could not hook <path>`
 - Blocks without a stack are listed as `(unknown stack)`
 - Manual tier: `mlt_manual` scenarios and `examples/vscode` problem matcher

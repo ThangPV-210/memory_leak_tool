@@ -44,9 +44,13 @@ Lần build đầu cần internet để tải GoogleTest.
 - Code mà CRT gọi ngược từ bên trong `malloc`/`free` thật không được track: new handler khi
   `_set_new_mode(1)`, hook của debug CRT (`_CrtSetAllocHook`, `_CrtSetReportHook`). Khối cấp trong
   đó không bị báo leak. Khối đã track mà free trong đó vẫn còn bản ghi, nên có thể bị báo leak giả.
-  Callback đó gọi `exit` thì vẫn ổn, vì `exit` cũng được hook. Nhưng nếu nó thoát bằng `_exit`,
-  `quick_exit`, `ExitProcess`, hoặc gọi `exit` từ module không được hook, thì khối free trong
-  destructor global của DLL lúc thoát có thể bị báo leak giả.
+  Callback đó gọi `exit` thì vẫn ổn, vì `exit` cũng được hook. Nếu nó gọi `exit` từ module không
+  được hook, thì khối free trong destructor global của cả exe lẫn DLL lúc thoát có thể bị báo leak
+  giả. Nếu nó thoát bằng `_exit`, `quick_exit` hoặc `ExitProcess`, thì khối free trong destructor
+  global của DLL có thể bị báo leak giả.
+- Module không hook trọn được (vượt giới hạn 1024 slot, hoặc ghi IAT lỗi, ví dụ trang IAT có quyền
+  execute khi process bật ACG) bị bỏ cả module và in `[mlt] could not hook <path>`. Leak của module
+  đó không được báo, còn khối đã track mà nó free có thể bị báo leak giả.
 
 ## Lưu ý
 

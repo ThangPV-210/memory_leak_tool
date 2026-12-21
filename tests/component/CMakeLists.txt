@@ -77,6 +77,19 @@ add_test(NAME component.dynamic_unload
           "-Dexit_message=no exit hook in the exe"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
 
+# Under ACG the plugin's executable IAT page cannot be patched, so mlt skips it and says so.
+add_executable(scenario_acg_skip acg_skip.cpp)
+target_link_libraries(scenario_acg_skip PRIVATE mlt_compile_options)
+add_dependencies(scenario_acg_skip mlt unload_plugin)
+add_test(NAME component.acg_skip
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_acg_skip>
+          "-Dexit_message=no exit hook in the exe"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+# A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
+set_tests_properties(component.acg_skip PROPERTIES
+  PASS_REGULAR_EXPRESSION "\n[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n"
+  FAIL_REGULAR_EXPRESSION "CMake Error")
+
 # A plugin global frees its 48 B block in its destructor, after the exe's exit report point.
 # The exe imports the plugin before mlt.dll, so the exit report waits for its destructors.
 # Only the real leaks remain: 40 B kept by the plugin and 24 B in the exe.

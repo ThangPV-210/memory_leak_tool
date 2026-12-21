@@ -5,7 +5,10 @@
 #include <corecrt_startup.h>
 
 #include <cstdint>
+#include <initializer_list>
 #include <iterator>
+#include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include "core/ptr_table.h"
@@ -31,9 +34,8 @@ using ExitFn = void(__cdecl*)(int);
 // One hook set per CRT, so every block goes back to the heap it came from.
 constexpr const wchar_t* crt_module_names[] = {L"ucrtbase.dll", L"ucrtbased.dll"};
 constexpr std::size_t crt_count = std::size(crt_module_names);
-constexpr std::size_t hooked_function_count = 10;
-constexpr std::size_t onexit_hook_index = 8;
-constexpr std::size_t exit_hook_index = 9;
+constexpr std::size_t hooks_per_crt = 10;
+constexpr std::size_t max_replacements = crt_count * hooks_per_crt;
 constexpr std::size_t max_patched_slots = 1024;
 constexpr DWORD max_module_count = 1024;
 constexpr DWORD max_path_length = 1024;
@@ -53,13 +55,21 @@ struct CrtFunctions {
     InittermFn initterm;
 };
 
+// Allocate hooks are patched after the rest, so a tracked block never leaves through a raw free.
+enum class HookKind { release, allocate, query, onexit, exit };
+
 struct Replacement {
     void* original;
     void* hook;
+    HookKind kind;
 };
 
 CrtFunctions real_crt[crt_count];
-Replacement replacements[crt_count][hooked_function_count];
+
+// Everything below is only touched under patch_lock.
+SRWLOCK patch_lock = SRWLOCK_INIT;
+Replacement replacements[max_replacements];
+std::size_t replacement_count = 0;
 std::size_t patched_slot_count = 0;
 HMODULE loaded_modules[max_module_count];
 
@@ -200,7 +210,7 @@ int __cdecl hooked_execute_onexit_table(_onexit_table_t* table) {
 // Called inside a hook (e.g. by a new handler), exit never returns to drop its guard.
 // Global destructors run inside exit, so their frees must be tracked.
 template <std::size_t crt>
-void __cdecl hooked_exit(int status) {
+[[noreturn]] void __cdecl hooked_exit(int status) {
     release_reentry_guard();
     real_crt[crt].exit(status);
 }
@@ -217,8 +227,18 @@ Function find_export(HMODULE module, const char* name) {
 }
 
 template <class Function>
-Replacement make_replacement(Function original, Function hook) {
-    return {reinterpret_cast<void*>(original), reinterpret_cast<void*>(hook)};
+Replacement make_replacement(Function original, Function hook, HookKind kind) {
+    return {reinterpret_cast<void*>(original), reinterpret_cast<void*>(hook), kind};
+}
+
+// Skips exports the module lacks, such as _free_dbg in the release CRT.
+template <std::size_t count>
+void add_replacements(const Replacement (&entries)[count]) {
+    for (const Replacement& entry : entries) {
+        if (entry.original != nullptr && replacement_count < max_replacements) {
+            replacements[replacement_count++] = entry;
+        }
+    }
 }
 
 template <std::size_t crt>
@@ -243,42 +263,56 @@ void resolve_crt() {
     }
     // Debug CRT only; the debug operator delete frees through it.
     real.free_dbg = find_export<FreeDbgFn>(module, "_free_dbg");
-    Replacement* const replacement = replacements[crt];
-    replacement[0] = make_replacement(real.malloc, &hooked_malloc<crt>);
-    replacement[1] = make_replacement(real.calloc, &hooked_calloc<crt>);
-    replacement[2] = make_replacement(real.realloc, &hooked_realloc<crt>);
-    replacement[3] = make_replacement(real.free, &hooked_free<crt>);
-    replacement[4] = make_replacement(real.aligned_malloc, &hooked_aligned_malloc<crt>);
-    replacement[5] = make_replacement(real.aligned_free, &hooked_aligned_free<crt>);
-    replacement[6] = make_replacement(real.msize, &hooked_msize<crt>);
-    replacement[7] = make_replacement(real.free_dbg, &hooked_free_dbg<crt>);
     real.execute_onexit_table = find_export<ExecuteOnexitFn>(module, "_execute_onexit_table");
-    replacement[onexit_hook_index] =
-        make_replacement(real.execute_onexit_table, &hooked_execute_onexit_table<crt>);
     real.exit = find_export<ExitFn>(module, "exit");
-    replacement[exit_hook_index] = make_replacement(real.exit, &hooked_exit<crt>);
     real.initterm = find_export<InittermFn>(module, "_initterm");
+    // Realloc untracks the old block first, so it is patched with the frees.
+    const Replacement crt_replacements[] = {
+        make_replacement(real.malloc, &hooked_malloc<crt>, HookKind::allocate),
+        make_replacement(real.calloc, &hooked_calloc<crt>, HookKind::allocate),
+        make_replacement(real.realloc, &hooked_realloc<crt>, HookKind::release),
+        make_replacement(real.free, &hooked_free<crt>, HookKind::release),
+        make_replacement(real.aligned_malloc, &hooked_aligned_malloc<crt>, HookKind::allocate),
+        make_replacement(real.aligned_free, &hooked_aligned_free<crt>, HookKind::release),
+        make_replacement(real.msize, &hooked_msize<crt>, HookKind::query),
+        make_replacement(real.free_dbg, &hooked_free_dbg<crt>, HookKind::release),
+        make_replacement(real.execute_onexit_table, &hooked_execute_onexit_table<crt>,
+                         HookKind::onexit),
+        make_replacement(real.exit, &hooked_exit<crt>, HookKind::exit),
+    };
+    static_assert(std::extent_v<decltype(crt_replacements)> == hooks_per_crt);
+    add_replacements(crt_replacements);
 }
 
 template <std::size_t... crt>
 void resolve_crts(std::index_sequence<crt...>) {
+    replacement_count = 0;
     (resolve_crt<crt>(), ...);
 }
 
-void* find_hook(void* current) {
-    for (const auto& crt_replacements : replacements) {
-        for (const Replacement& replacement : crt_replacements) {
-            if (replacement.original != nullptr && replacement.original == current) {
-                return replacement.hook;
-            }
+// Looks a slot value up by one field: the original export or our hook.
+const Replacement* find_replacement(void* Replacement::* field, const void* value) {
+    for (std::size_t index = 0; index < replacement_count; ++index) {
+        if (replacements[index].*field == value) {
+            return &replacements[index];
         }
     }
     return nullptr;
 }
 
+constexpr DWORD execute_protections =
+    PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+
 bool write_slot(void** slot, void* value) {
+    MEMORY_BASIC_INFORMATION page{};
+    if (VirtualQuery(slot, &page, sizeof(page)) == 0) {
+        return false;
+    }
+    // Keep execute, since other threads may run code sharing the page.
+    const DWORD writable_protect =
+        (page.Protect & execute_protections) != 0 ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
     DWORD old_protect = 0;
-    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old_protect)) {
+    if (!VirtualProtect(slot, sizeof(void*), writable_protect, &old_protect)) {
         return false;
     }
     *slot = value;
@@ -306,6 +340,22 @@ const IMAGE_IMPORT_DESCRIPTOR* find_import_descriptors(const unsigned char* base
     return reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + imports.VirtualAddress);
 }
 
+// Stops at the first slot the visitor rejects; returns false then.
+template <class Visitor>
+bool for_each_import_slot(HMODULE module, Visitor visit) {
+    auto* const base = reinterpret_cast<unsigned char*>(module);
+    for (auto* descriptor = find_import_descriptors(base);
+         descriptor != nullptr && descriptor->Name != 0; ++descriptor) {
+        for (auto* slot = reinterpret_cast<void**>(base + descriptor->FirstThunk); *slot != nullptr;
+             ++slot) {
+            if (!visit(slot)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // _initterm comes from the CRT's DLL startup, whose detach runs the atexit table.
 bool runs_crt_dll_startup(HMODULE module) {
     for (const CrtFunctions& real : real_crt) {
@@ -317,38 +367,95 @@ bool runs_crt_dll_startup(HMODULE module) {
     return false;
 }
 
-bool is_hook_at(const void* hook, std::size_t hook_index) {
-    for (const auto& crt_replacements : replacements) {
-        if (crt_replacements[hook_index].hook == hook) {
+bool is_allocate_hook(const Replacement& replacement) {
+    return replacement.kind == HookKind::allocate;
+}
+
+// Returns false when a write fails.
+bool patch_slots(HMODULE module, bool allocate_hooks) {
+    return for_each_import_slot(module, [allocate_hooks](void** slot) {
+        const Replacement* replacement = find_replacement(&Replacement::original, *slot);
+        if (replacement == nullptr || is_allocate_hook(*replacement) != allocate_hooks) {
             return true;
         }
+        return write_slot(slot, replacement->hook);
+    });
+}
+
+// Undoes a partial patch in reverse order: allocate hooks first.
+void unpatch_module(HMODULE module) {
+    for (const bool allocate_hooks : {true, false}) {
+        for_each_import_slot(module, [allocate_hooks](void** slot) {
+            const Replacement* replacement = find_replacement(&Replacement::hook, *slot);
+            if (replacement != nullptr && is_allocate_hook(*replacement) == allocate_hooks) {
+                write_slot(slot, replacement->original);
+            }
+            return true;
+        });
     }
-    return false;
+}
+
+// Runs under the loader lock, so the line is built on the stack.
+void warn_not_hooked(HMODULE module) {
+    constexpr std::string_view prefix = "[mlt] could not hook ";
+    constexpr std::string_view unknown_module = "<unknown module>";
+    // UTF-8 takes at most 3 bytes per UTF-16 unit.
+    constexpr std::size_t utf8_capacity = max_path_length * 3;
+    wchar_t path[max_path_length];
+    DWORD path_length = GetModuleFileNameW(module, path, max_path_length);
+    // A truncated path fills the buffer, ending in a null.
+    if (path_length >= max_path_length) {
+        path_length = max_path_length - 1;
+    }
+    char line[prefix.size() + utf8_capacity + 1];
+    std::size_t length = prefix.copy(line, prefix.size());
+    const int utf8_length =
+        path_length == 0
+            ? 0
+            : WideCharToMultiByte(CP_UTF8, 0, path, static_cast<int>(path_length), line + length,
+                                  static_cast<int>(utf8_capacity), nullptr, nullptr);
+    if (utf8_length > 0) {
+        length += static_cast<std::size_t>(utf8_length);
+    } else {
+        length += unknown_module.copy(line + length, unknown_module.size());
+    }
+    line[length++] = '\n';
+    write_stderr({line, length});
 }
 
 // Returns the patched heap slots; onexit and exit slots are left out, so banners keep their count.
 std::size_t patch_module(HMODULE module, bool& patched_onexit) {
-    auto* const base = reinterpret_cast<unsigned char*>(module);
-    std::size_t patched_count = 0;
-    for (auto* descriptor = find_import_descriptors(base);
-         descriptor != nullptr && descriptor->Name != 0; ++descriptor) {
-        for (auto* slot = reinterpret_cast<void**>(base + descriptor->FirstThunk); *slot != nullptr;
-             ++slot) {
-            void* const hook = find_hook(*slot);
-            if (hook == nullptr || patched_slot_count == max_patched_slots) {
-                continue;
-            }
-            if (write_slot(slot, hook)) {
-                ++patched_slot_count;
-                if (is_hook_at(hook, onexit_hook_index)) {
-                    patched_onexit = true;
-                } else if (!is_hook_at(hook, exit_hook_index)) {
-                    ++patched_count;
-                }
+    std::size_t slot_count = 0;
+    std::size_t heap_slot_count = 0;
+    bool imports_onexit = false;
+    for_each_import_slot(module, [&](void** slot) {
+        const Replacement* replacement = find_replacement(&Replacement::original, *slot);
+        if (replacement != nullptr) {
+            ++slot_count;
+            if (replacement->kind == HookKind::onexit) {
+                imports_onexit = true;
+            } else if (replacement->kind != HookKind::exit) {
+                ++heap_slot_count;
             }
         }
+        return true;
+    });
+    // All or none: a module with malloc hooked but free not would report false leaks.
+    if (slot_count == 0) {
+        return 0;
     }
-    return patched_count;
+    if (slot_count > max_patched_slots - patched_slot_count) {
+        warn_not_hooked(module);
+        return 0;
+    }
+    if (!patch_slots(module, false) || !patch_slots(module, true)) {
+        unpatch_module(module);
+        warn_not_hooked(module);
+        return 0;
+    }
+    patched_slot_count += slot_count;
+    patched_onexit = imports_onexit;
+    return heap_slot_count;
 }
 
 bool is_system_module(HMODULE module, const wchar_t* windows_dir, UINT windows_dir_length) {
@@ -362,9 +469,7 @@ bool is_system_module(HMODULE module, const wchar_t* windows_dir, UINT windows_d
                                 static_cast<int>(windows_dir_length), TRUE) == CSTR_EQUAL;
 }
 
-}  // namespace
-
-std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
+std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) {
     resolve_crts(std::make_index_sequence<crt_count>{});
     wchar_t windows_dir[MAX_PATH];
     const UINT windows_dir_length = GetSystemWindowsDirectoryW(windows_dir, MAX_PATH);
@@ -401,6 +506,15 @@ std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
     return hooked_count;
 }
 
+}  // namespace
+
+std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
+    AcquireSRWLockExclusive(&patch_lock);
+    const std::size_t hooked_count = patch_loaded_modules(self_module, hook_system_modules);
+    ReleaseSRWLockExclusive(&patch_lock);
+    return hooked_count;
+}
+
 std::size_t pending_dll_count() {
     HMODULE listed[max_module_count];
     AcquireSRWLockShared(&pending_lock);
@@ -420,17 +534,7 @@ std::size_t pending_dll_count() {
 }
 
 bool module_imports(HMODULE module, const void* function) {
-    const auto* const base = reinterpret_cast<const unsigned char*>(module);
-    for (auto* descriptor = find_import_descriptors(base);
-         descriptor != nullptr && descriptor->Name != 0; ++descriptor) {
-        for (auto* slot = reinterpret_cast<void* const*>(base + descriptor->FirstThunk);
-             *slot != nullptr; ++slot) {
-            if (*slot == function) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return !for_each_import_slot(module, [function](void** slot) { return *slot != function; });
 }
 
 }  // namespace mlt::runtime
