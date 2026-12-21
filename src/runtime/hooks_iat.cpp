@@ -200,7 +200,7 @@ int __cdecl hooked_execute_onexit_table(_onexit_table_t* table) {
 // Called inside a hook (e.g. by a new handler), exit never returns to drop its guard.
 // Global destructors run inside exit, so their frees must be tracked.
 template <std::size_t crt>
-void __cdecl hooked_exit(int status) {
+[[noreturn]] void __cdecl hooked_exit(int status) {
     release_reentry_guard();
     real_crt[crt].exit(status);
 }
