@@ -1,0 +1,339 @@
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <iterator>
+#include <vector>
+
+#include "runtime/iat_patch.h"
+
+using mlt::runtime::crt_hook_kind;
+using mlt::runtime::CrtHook;
+using mlt::runtime::patch_image;
+using mlt::runtime::PatchResult;
+using mlt::runtime::PatchStatus;
+using mlt::runtime::Replacement;
+using mlt::runtime::SlotWriter;
+using mlt::runtime::writable_protection;
+
+namespace {
+
+constexpr CrtHook all_crt_hooks[] = {
+    CrtHook::malloc, CrtHook::calloc,         CrtHook::realloc,
+    CrtHook::free,   CrtHook::aligned_malloc, CrtHook::aligned_free,
+    CrtHook::msize,  CrtHook::free_dbg,       CrtHook::execute_onexit_table,
+    CrtHook::exit,
+};
+constexpr std::size_t crt_hook_count = std::size(all_crt_hooks);
+constexpr std::size_t unlimited_slots = 1024;
+
+// Distinct addresses standing in for CRT exports and their hooks.
+char fake_exports[crt_hook_count];
+char fake_hooks[crt_hook_count];
+char unrelated_export;
+
+void* export_of(CrtHook crt_hook) { return &fake_exports[static_cast<std::size_t>(crt_hook)]; }
+void* hook_of(CrtHook crt_hook) { return &fake_hooks[static_cast<std::size_t>(crt_hook)]; }
+
+bool is_hook(const void* value) {
+    return value >= &fake_hooks[0] && value < &fake_hooks[crt_hook_count];
+}
+
+bool is_export(const void* value) {
+    return value >= &fake_exports[0] && value < &fake_exports[crt_hook_count];
+}
+
+// Maps a written hook or export back to its CRT function.
+CrtHook crt_hook_at(const void* value) {
+    const char* base = is_hook(value) ? fake_hooks : fake_exports;
+    return static_cast<CrtHook>(static_cast<const char*>(value) - base);
+}
+
+// Expected pass, stated here rather than taken from crt_hook_kind.
+bool is_allocator(CrtHook crt_hook) {
+    return crt_hook == CrtHook::malloc || crt_hook == CrtHook::calloc ||
+           crt_hook == CrtHook::aligned_malloc;
+}
+
+std::vector<Replacement> crt_replacements() {
+    std::vector<Replacement> replacements;
+    for (const CrtHook crt_hook : all_crt_hooks) {
+        replacements.push_back({export_of(crt_hook), hook_of(crt_hook), crt_hook_kind(crt_hook)});
+    }
+    return replacements;
+}
+
+std::vector<void*> exports_of(std::initializer_list<CrtHook> crt_hooks) {
+    std::vector<void*> exports;
+    for (const CrtHook crt_hook : crt_hooks) {
+        exports.push_back(export_of(crt_hook));
+    }
+    return exports;
+}
+
+// PE64 image in a buffer: headers, one import descriptor and one IAT per imported DLL.
+class FakeImage {
+public:
+    explicit FakeImage(const std::vector<std::vector<void*>>& dll_imports) {
+        const std::size_t descriptors_offset =
+            align(sizeof(IMAGE_DOS_HEADER) + sizeof(IMAGE_NT_HEADERS64));
+        const std::size_t name_offset =
+            align(descriptors_offset + (dll_imports.size() + 1) * sizeof(IMAGE_IMPORT_DESCRIPTOR));
+        std::size_t iat_offset = align(name_offset + sizeof(dll_name));
+        for (const std::vector<void*>& imports : dll_imports) {
+            iat_offsets_.push_back(iat_offset);
+            iat_offset += (imports.size() + 1) * sizeof(void*);
+        }
+        storage_.assign(iat_offset / sizeof(std::uint64_t), 0);
+
+        auto* dos_header = at<IMAGE_DOS_HEADER>(0);
+        dos_header->e_magic = IMAGE_DOS_SIGNATURE;
+        dos_header->e_lfanew = static_cast<LONG>(sizeof(IMAGE_DOS_HEADER));
+        auto* nt_headers = at<IMAGE_NT_HEADERS64>(sizeof(IMAGE_DOS_HEADER));
+        nt_headers->Signature = IMAGE_NT_SIGNATURE;
+        nt_headers->OptionalHeader.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+        nt_headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress =
+            static_cast<DWORD>(descriptors_offset);
+        std::memcpy(base() + name_offset, dll_name, sizeof(dll_name));
+
+        for (std::size_t dll = 0; dll < dll_imports.size(); ++dll) {
+            auto* descriptor = at<IMAGE_IMPORT_DESCRIPTOR>(descriptors_offset +
+                                                           dll * sizeof(IMAGE_IMPORT_DESCRIPTOR));
+            descriptor->Name = static_cast<DWORD>(name_offset);
+            descriptor->FirstThunk = static_cast<DWORD>(iat_offsets_[dll]);
+            for (std::size_t index = 0; index < dll_imports[dll].size(); ++index) {
+                *slot(dll, index) = dll_imports[dll][index];
+            }
+        }
+    }
+
+    unsigned char* base() { return reinterpret_cast<unsigned char*>(storage_.data()); }
+
+    void** slot(std::size_t dll, std::size_t index) {
+        return at<void*>(iat_offsets_[dll] + index * sizeof(void*));
+    }
+
+private:
+    static constexpr char dll_name[] = "fake.dll";
+
+    static std::size_t align(std::size_t offset) {
+        return (offset + sizeof(std::uint64_t) - 1) & ~(sizeof(std::uint64_t) - 1);
+    }
+
+    template <class Header>
+    Header* at(std::size_t offset) {
+        return reinterpret_cast<Header*>(base() + offset);
+    }
+
+    std::vector<std::uint64_t> storage_;
+    std::vector<std::size_t> iat_offsets_;
+};
+
+// Writes like the runtime, records each write, and fails the write numbered fail_at.
+class RecordingWriter {
+public:
+    explicit RecordingWriter(std::size_t fail_at = 0) : fail_at_(fail_at) {}
+
+    SlotWriter slot_writer() { return {&RecordingWriter::write, this}; }
+
+    // Values of the successful writes, in order.
+    const std::vector<void*>& written_values() const { return written_values_; }
+
+private:
+    static bool write(void** slot, void* value, void* context) {
+        auto& writer = *static_cast<RecordingWriter*>(context);
+        if (++writer.attempt_count_ == writer.fail_at_) {
+            return false;
+        }
+        *slot = value;
+        writer.written_values_.push_back(value);
+        return true;
+    }
+
+    std::size_t fail_at_;
+    std::size_t attempt_count_ = 0;
+    std::vector<void*> written_values_;
+};
+
+PatchResult patch(FakeImage& image, RecordingWriter& writer,
+                  std::size_t slot_budget = unlimited_slots) {
+    const std::vector<Replacement> replacements = crt_replacements();
+    return patch_image(image.base(), replacements.data(), replacements.size(), slot_budget,
+                       writer.slot_writer());
+}
+
+// True when every write in the group comes before every write outside it.
+bool group_comes_first(const std::vector<void*>& written_values, bool (*in_group)(CrtHook)) {
+    bool left_group = false;
+    for (const void* value : written_values) {
+        const bool in_target_group = in_group(crt_hook_at(value));
+        if (in_target_group && left_group) {
+            return false;
+        }
+        left_group = left_group || !in_target_group;
+    }
+    return true;
+}
+
+bool is_not_allocator(CrtHook crt_hook) { return !is_allocator(crt_hook); }
+
+// Allocators sit first in the IAT, so slot order alone would write them first.
+std::vector<std::vector<void*>> two_dll_imports() {
+    std::vector<void*> crt_imports =
+        exports_of({CrtHook::malloc, CrtHook::calloc, CrtHook::aligned_malloc, CrtHook::realloc,
+                    CrtHook::free, CrtHook::aligned_free, CrtHook::free_dbg, CrtHook::msize,
+                    CrtHook::execute_onexit_table, CrtHook::exit});
+    crt_imports.insert(crt_imports.begin() + 2, &unrelated_export);
+    return {crt_imports, {&unrelated_export, export_of(CrtHook::malloc), export_of(CrtHook::free)}};
+}
+
+constexpr std::size_t two_dll_crt_slot_count = crt_hook_count + 2;
+
+std::size_t count_slots_holding(FakeImage& image, const std::vector<std::vector<void*>>& imports,
+                                bool (*matches)(const void*)) {
+    std::size_t count = 0;
+    for (std::size_t dll = 0; dll < imports.size(); ++dll) {
+        for (std::size_t index = 0; index < imports[dll].size(); ++index) {
+            count += matches(*image.slot(dll, index)) ? 1 : 0;
+        }
+    }
+    return count;
+}
+
+void expect_unchanged(FakeImage& image, const std::vector<std::vector<void*>>& imports) {
+    for (std::size_t dll = 0; dll < imports.size(); ++dll) {
+        for (std::size_t index = 0; index < imports[dll].size(); ++index) {
+            EXPECT_EQ(*image.slot(dll, index), imports[dll][index])
+                << "dll " << dll << " slot " << index;
+        }
+    }
+}
+
+}  // namespace
+
+TEST(IatPatch, PatchesEveryCrtSlotAndLeavesOtherImports) {
+    const std::vector<std::vector<void*>> imports = two_dll_imports();
+    FakeImage image(imports);
+    RecordingWriter writer;
+    const PatchResult result = patch(image, writer);
+    EXPECT_EQ(result.status, PatchStatus::patched);
+    EXPECT_EQ(result.slot_count, two_dll_crt_slot_count);
+    // Onexit and exit are left out of the heap count.
+    EXPECT_EQ(result.heap_slot_count, two_dll_crt_slot_count - 2);
+    EXPECT_TRUE(result.imports_onexit);
+    for (std::size_t dll = 0; dll < imports.size(); ++dll) {
+        for (std::size_t index = 0; index < imports[dll].size(); ++index) {
+            const void* original = imports[dll][index];
+            const void* expected = is_export(original) ? hook_of(crt_hook_at(original)) : original;
+            EXPECT_EQ(*image.slot(dll, index), expected) << "dll " << dll << " slot " << index;
+        }
+    }
+    EXPECT_EQ(writer.written_values().size(), two_dll_crt_slot_count);
+}
+
+TEST(IatPatch, WritesEveryOtherHookBeforeAnyAllocator) {
+    FakeImage image(two_dll_imports());
+    RecordingWriter writer;
+    ASSERT_EQ(patch(image, writer).status, PatchStatus::patched);
+    EXPECT_TRUE(group_comes_first(writer.written_values(), &is_not_allocator));
+}
+
+TEST(IatPatch, PatchesReallocWithTheFrees) {
+    FakeImage image({exports_of({CrtHook::malloc, CrtHook::realloc})});
+    RecordingWriter writer;
+    ASSERT_EQ(patch(image, writer).status, PatchStatus::patched);
+    const std::vector<void*> expected_writes = {hook_of(CrtHook::realloc),
+                                                hook_of(CrtHook::malloc)};
+    EXPECT_EQ(writer.written_values(), expected_writes);
+}
+
+TEST(IatPatch, FailedWriteRestoresEverySlot) {
+    const std::vector<std::vector<void*>> imports = two_dll_imports();
+    for (std::size_t fail_at = 1; fail_at <= two_dll_crt_slot_count; ++fail_at) {
+        SCOPED_TRACE(fail_at);
+        FakeImage image(imports);
+        RecordingWriter writer(fail_at);
+        const PatchResult result = patch(image, writer);
+        EXPECT_EQ(result.status, PatchStatus::write_failed);
+        expect_unchanged(image, imports);
+        EXPECT_EQ(count_slots_holding(image, imports, &is_hook), 0u);
+    }
+}
+
+TEST(IatPatch, RollbackRestoresAllocatorsFirst) {
+    FakeImage image(two_dll_imports());
+    // The last write is an allocator, so every other slot is already hooked.
+    RecordingWriter writer(two_dll_crt_slot_count);
+    ASSERT_EQ(patch(image, writer).status, PatchStatus::write_failed);
+    std::vector<void*> restored_values;
+    for (void* value : writer.written_values()) {
+        if (is_export(value)) {
+            restored_values.push_back(value);
+        }
+    }
+    EXPECT_EQ(restored_values.size(), two_dll_crt_slot_count - 1);
+    EXPECT_TRUE(group_comes_first(restored_values, &is_allocator));
+}
+
+TEST(IatPatch, SkipsImageOverSlotBudget) {
+    const std::vector<std::vector<void*>> imports = two_dll_imports();
+    FakeImage image(imports);
+    RecordingWriter writer;
+    const PatchResult result = patch(image, writer, two_dll_crt_slot_count - 1);
+    EXPECT_EQ(result.status, PatchStatus::over_limit);
+    EXPECT_TRUE(writer.written_values().empty());
+    expect_unchanged(image, imports);
+}
+
+TEST(IatPatch, PatchesImageFillingSlotBudget) {
+    FakeImage image(two_dll_imports());
+    RecordingWriter writer;
+    EXPECT_EQ(patch(image, writer, two_dll_crt_slot_count).status, PatchStatus::patched);
+}
+
+TEST(IatPatch, LeavesImageWithoutCrtImports) {
+    const std::vector<std::vector<void*>> imports = {{&unrelated_export}};
+    FakeImage image(imports);
+    RecordingWriter writer;
+    const PatchResult result = patch(image, writer);
+    EXPECT_EQ(result.status, PatchStatus::nothing_to_patch);
+    EXPECT_EQ(result.slot_count, 0u);
+    EXPECT_TRUE(writer.written_values().empty());
+    expect_unchanged(image, imports);
+}
+
+TEST(IatPatch, LeavesBufferWithoutPeHeaders) {
+    alignas(IMAGE_DOS_HEADER) unsigned char not_an_image[sizeof(IMAGE_DOS_HEADER)] = {};
+    const std::vector<Replacement> replacements = crt_replacements();
+    RecordingWriter writer;
+    const PatchResult result = patch_image(not_an_image, replacements.data(), replacements.size(),
+                                           unlimited_slots, writer.slot_writer());
+    EXPECT_EQ(result.status, PatchStatus::nothing_to_patch);
+    EXPECT_TRUE(writer.written_values().empty());
+}
+
+TEST(IatPatch, ExitOnlyImageHasNoHeapSlots) {
+    FakeImage image({exports_of({CrtHook::exit})});
+    RecordingWriter writer;
+    const PatchResult result = patch(image, writer);
+    EXPECT_EQ(result.status, PatchStatus::patched);
+    EXPECT_EQ(result.slot_count, 1u);
+    EXPECT_EQ(result.heap_slot_count, 0u);
+    EXPECT_FALSE(result.imports_onexit);
+}
+
+TEST(IatPatch, WritableProtectionKeepsExecute) {
+    EXPECT_EQ(writable_protection(PAGE_EXECUTE), static_cast<DWORD>(PAGE_EXECUTE_READWRITE));
+    EXPECT_EQ(writable_protection(PAGE_EXECUTE_READ), static_cast<DWORD>(PAGE_EXECUTE_READWRITE));
+    EXPECT_EQ(writable_protection(PAGE_EXECUTE_WRITECOPY),
+              static_cast<DWORD>(PAGE_EXECUTE_READWRITE));
+    EXPECT_EQ(writable_protection(PAGE_EXECUTE_READ | PAGE_GUARD),
+              static_cast<DWORD>(PAGE_EXECUTE_READWRITE));
+}
+
+TEST(IatPatch, WritableProtectionWithoutExecute) {
+    EXPECT_EQ(writable_protection(PAGE_READONLY), static_cast<DWORD>(PAGE_READWRITE));
+    EXPECT_EQ(writable_protection(PAGE_WRITECOPY), static_cast<DWORD>(PAGE_READWRITE));
+}
