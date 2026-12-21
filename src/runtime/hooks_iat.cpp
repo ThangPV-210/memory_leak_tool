@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <iterator>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -394,6 +395,34 @@ void unpatch_module(HMODULE module) {
     }
 }
 
+// Runs under the loader lock, so the line is built on the stack.
+void warn_not_hooked(HMODULE module) {
+    constexpr std::string_view prefix = "[mlt] could not hook ";
+    constexpr std::string_view unknown_module = "<unknown module>";
+    // UTF-8 takes at most 3 bytes per UTF-16 unit.
+    constexpr std::size_t utf8_capacity = max_path_length * 3;
+    wchar_t path[max_path_length];
+    DWORD path_length = GetModuleFileNameW(module, path, max_path_length);
+    // A truncated path fills the buffer, ending in a null.
+    if (path_length >= max_path_length) {
+        path_length = max_path_length - 1;
+    }
+    char line[prefix.size() + utf8_capacity + 1];
+    std::size_t length = prefix.copy(line, prefix.size());
+    const int utf8_length =
+        path_length == 0
+            ? 0
+            : WideCharToMultiByte(CP_UTF8, 0, path, static_cast<int>(path_length), line + length,
+                                  static_cast<int>(utf8_capacity), nullptr, nullptr);
+    if (utf8_length > 0) {
+        length += static_cast<std::size_t>(utf8_length);
+    } else {
+        length += unknown_module.copy(line + length, unknown_module.size());
+    }
+    line[length++] = '\n';
+    write_stderr({line, length});
+}
+
 // Returns the patched heap slots; onexit and exit slots are left out, so banners keep their count.
 std::size_t patch_module(HMODULE module, bool& patched_onexit) {
     std::size_t slot_count = 0;
@@ -412,11 +441,16 @@ std::size_t patch_module(HMODULE module, bool& patched_onexit) {
         return true;
     });
     // All or none: a module with malloc hooked but free not would report false leaks.
-    if (slot_count == 0 || slot_count > max_patched_slots - patched_slot_count) {
+    if (slot_count == 0) {
+        return 0;
+    }
+    if (slot_count > max_patched_slots - patched_slot_count) {
+        warn_not_hooked(module);
         return 0;
     }
     if (!patch_slots(module, false) || !patch_slots(module, true)) {
         unpatch_module(module);
+        warn_not_hooked(module);
         return 0;
     }
     patched_slot_count += slot_count;
