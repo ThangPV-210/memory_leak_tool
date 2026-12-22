@@ -13,5 +13,7 @@ std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules);
 std::size_t pending_dll_count();
 // True when an import slot of the module holds the function's address.
 bool module_imports(HMODULE module, const void* function);
+// True once the process has had a user DLL without hooks, even if it is unloaded by now.
+bool has_seen_unhooked_dll();
 
 }  // namespace mlt::runtime
