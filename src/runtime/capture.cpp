@@ -6,6 +6,7 @@
 
 #include "core/stack_depot.h"
 #include "runtime/registry.h"
+#include "runtime/shutdown_lock.h"
 
 namespace mlt::runtime {
 
@@ -63,7 +64,9 @@ std::uint32_t capture_stack() {
     if (depth == 0) {
         return core::invalid_stack_id;
     }
-    AcquireSRWLockExclusive(&depot_lock);
+    if (!acquire_lock(depot_lock)) {
+        return core::invalid_stack_id;
+    }
     const std::uint32_t stack_id = depot->intern(frames + first, depth);
     ReleaseSRWLockExclusive(&depot_lock);
     return stack_id;
@@ -93,12 +96,6 @@ std::uint32_t copy_stack(std::uint32_t stack_id, const void** frames, std::uint3
     return count;
 }
 
-bool depot_lock_free() {
-    if (!TryAcquireSRWLockExclusive(&depot_lock)) {
-        return false;
-    }
-    ReleaseSRWLockExclusive(&depot_lock);
-    return true;
-}
+bool reclaim_depot_lock() { return reclaim_lock(depot_lock); }
 
 }  // namespace mlt::runtime

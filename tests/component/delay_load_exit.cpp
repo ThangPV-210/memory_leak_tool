@@ -1,0 +1,54 @@
+#include <windows.h>
+
+#include <cstdlib>
+
+#include "lock_holder.h"
+#include "scenario.h"
+
+namespace {
+
+constexpr DWORD resume_delay_ms = 500;
+
+HMODULE plugin = nullptr;
+HANDLE unload_started = nullptr;
+
+void call_plugin(const char* name) { reinterpret_cast<void (*)()>(GetProcAddress(plugin, name))(); }
+
+DWORD WINAPI resume_worker(void*) {
+    WaitForSingleObject(unload_started, INFINITE);
+    Sleep(resume_delay_ms);
+    ResumeThread(mlt::test::worker);
+    return 0;
+}
+
+// Built before the mlt lifetime object, so destroyed past the exit point with the threads alive.
+struct LateUnload {
+    ~LateUnload() {
+        if (plugin == nullptr) {
+            return;
+        }
+        mlt::test::check(mlt::test::suspend_lock_holder(), "worker caught holding the mlt lock");
+        SetEvent(unload_started);
+        FreeLibrary(plugin);
+        mlt::test::park_lock_workers();
+    }
+};
+
+#pragma warning(disable : 4074)
+#pragma init_seg(compiler)
+LateUnload late_unload;
+
+}  // namespace
+
+int main() {
+    plugin = LoadLibraryW(L"global_plugin.dll");
+    // Loads mlt.dll only now, so the exit report waits for a DLL that FreeLibrary can unload.
+    mlt_version();
+    call_plugin("plugin_keep_block");
+    call_plugin("plugin_leak_block");
+    mlt::test::keep(std::malloc(24));
+    unload_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CreateThread(nullptr, 0, &resume_worker, nullptr, 0, nullptr);
+    mlt::test::start_lock_workers();
+    return mlt::test::finish();
+}

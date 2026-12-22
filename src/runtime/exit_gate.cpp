@@ -1,0 +1,76 @@
+#include "runtime/exit_gate.h"
+
+#include <winternl.h>
+
+namespace mlt::runtime {
+
+HookSlot hook_slots[hook_slot_count];
+std::atomic<DWORD> exiting_thread_id{0};
+
+namespace {
+
+constexpr ULONGLONG drain_timeout_ms = 1000;
+// Outlasts the drain, then frees the threads in case the exiting thread waits for one of them.
+constexpr ULONGLONG hold_timeout_ms = 2000;
+
+std::atomic<ULONGLONG> hold_deadline{0};
+
+int active_call_count() {
+    int count = 0;
+    for (const HookSlot& slot : hook_slots) {
+        count += slot.active_calls;
+    }
+    return count;
+}
+
+// The PEB member is undocumented, so a failed read counts as not holding the lock.
+bool holds_loader_lock() {
+    constexpr std::size_t loader_lock_offset = 0x110;
+    const auto* const peb =
+        reinterpret_cast<const unsigned char*>(NtCurrentTeb()->ProcessEnvironmentBlock);
+    const HANDLE process = GetCurrentProcess();
+    const RTL_CRITICAL_SECTION* loader_lock = nullptr;
+    RTL_CRITICAL_SECTION lock_state{};
+    if (!ReadProcessMemory(process, peb + loader_lock_offset, &loader_lock, sizeof(loader_lock),
+                           nullptr) ||
+        loader_lock == nullptr ||
+        !ReadProcessMemory(process, loader_lock, &lock_state, sizeof(lock_state), nullptr)) {
+        return false;
+    }
+    return HandleToULong(lock_state.OwningThread) == GetCurrentThreadId();
+}
+
+}  // namespace
+
+void hold_at_gate(HookSlot& slot) {
+    if (exiting_thread_id == GetCurrentThreadId()) {
+        return;
+    }
+    // ExitProcess needs the loader lock, so holding its owner would hold the exit too.
+    if (holds_loader_lock()) {
+        return;
+    }
+    --slot.active_calls;
+    const ULONGLONG now = GetTickCount64();
+    const ULONGLONG deadline = hold_deadline;
+    if (now < deadline) {
+        Sleep(static_cast<DWORD>(deadline - now));
+    }
+    ++slot.active_calls;
+}
+
+bool close_exit_gate(bool caller_in_hook) {
+    const ULONGLONG start = GetTickCount64();
+    hold_deadline = start + hold_timeout_ms;
+    exiting_thread_id = GetCurrentThreadId();
+    const int own_calls = caller_in_hook ? 1 : 0;
+    while (active_call_count() != own_calls) {
+        if (GetTickCount64() - start >= drain_timeout_ms) {
+            return false;
+        }
+        Sleep(1);
+    }
+    return true;
+}
+
+}  // namespace mlt::runtime

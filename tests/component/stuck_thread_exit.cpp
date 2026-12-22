@@ -1,0 +1,44 @@
+#include <windows.h>
+
+#include <new.h>
+
+#include <cstdint>
+#include <cstdlib>
+
+#include "scenario.h"
+
+extern "C" __declspec(dllimport) void plugin_keep_block();
+extern "C" __declspec(dllimport) void plugin_leak_block();
+
+namespace {
+
+HANDLE handler_entered = nullptr;
+
+// With new mode 1 the CRT runs this inside its malloc, so the worker never leaves the hook.
+int block_forever(std::size_t) {
+    SetEvent(handler_entered);
+    Sleep(INFINITE);
+    return 0;
+}
+
+DWORD WINAPI enter_new_handler(void*) {
+    mlt::test::keep(std::malloc(SIZE_MAX / 2));
+    return 0;
+}
+
+}  // namespace
+
+// Any argument leaves out the leaks.
+int main(int argc, char**) {
+    if (argc == 1) {
+        plugin_keep_block();
+        plugin_leak_block();
+        mlt::test::keep(std::malloc(24));
+    }
+    handler_entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    _set_new_mode(1);
+    _set_new_handler(&block_forever);
+    CreateThread(nullptr, 0, &enter_new_handler, nullptr, 0, nullptr);
+    WaitForSingleObject(handler_entered, INFINITE);
+    return mlt::test::finish();
+}

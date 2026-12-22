@@ -1,6 +1,7 @@
+# Runs the scenario with the optional scenario_argument.
 # Passes only when the scenario exits with 0 and its last line is SCENARIO OK.
 # With exit_message set, SCENARIO OK must be followed by an mlt exit report starting with it.
-execute_process(COMMAND "${scenario}" RESULT_VARIABLE exit_code
+execute_process(COMMAND "${scenario}" ${scenario_argument} RESULT_VARIABLE exit_code
   OUTPUT_VARIABLE output ERROR_VARIABLE output)
 message("${output}")
 if(NOT exit_code STREQUAL "0")

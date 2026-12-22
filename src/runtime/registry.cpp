@@ -6,6 +6,7 @@
 #include <new>
 
 #include "core/hash.h"
+#include "runtime/shutdown_lock.h"
 
 namespace mlt::runtime {
 
@@ -19,7 +20,12 @@ struct Shard {
     core::PtrTable table{heap_allocator()};
 };
 
+using ShutdownInProgressFn = BOOLEAN(NTAPI*)();
+
 HANDLE private_heap = nullptr;
+ShutdownInProgressFn shutdown_in_progress = nullptr;
+// Set at shutdown once a killed thread is found to hold an mlt lock.
+std::atomic<bool> lock_orphaned{false};
 Shard* shards = nullptr;
 core::Stats block_stats;
 std::atomic<std::uint64_t> last_seq{0};
@@ -42,6 +48,8 @@ bool init_registry() {
     if (private_heap == nullptr) {
         return false;
     }
+    shutdown_in_progress = reinterpret_cast<ShutdownInProgressFn>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDllShutdownInProgress"));
     void* storage = HeapAlloc(private_heap, 0, sizeof(Shard) * shard_count);
     if (storage == nullptr) {
         return false;
@@ -51,6 +59,24 @@ bool init_registry() {
     for (std::size_t index = 0; index < shard_count; ++index) {
         new (&shards[index]) Shard();
     }
+    return true;
+}
+
+bool process_is_exiting() { return shutdown_in_progress != nullptr && shutdown_in_progress(); }
+
+bool acquire_lock(SRWLOCK& lock) {
+    if (lock_orphaned) {
+        return false;
+    }
+    if (TryAcquireSRWLockExclusive(&lock)) {
+        return true;
+    }
+    // Waiting here at shutdown would make ntdll end the process on the spot.
+    if (process_is_exiting()) {
+        lock_orphaned = true;
+        return false;
+    }
+    AcquireSRWLockExclusive(&lock);
     return true;
 }
 
@@ -64,13 +90,19 @@ ReentryGuard::~ReentryGuard() {
     }
 }
 
-void release_reentry_guard() { inside_mlt = false; }
+bool release_reentry_guard() {
+    const bool was_inside = inside_mlt;
+    inside_mlt = false;
+    return was_inside;
+}
 
 bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id) {
     const core::AllocRecord record{size, last_seq.fetch_add(1, std::memory_order_relaxed) + 1,
                                    stack_id};
     Shard& shard = shard_of(ptr);
-    AcquireSRWLockExclusive(&shard.lock);
+    if (!acquire_lock(shard.lock)) {
+        return false;
+    }
     // A stale entry means the old block was freed behind our back.
     const core::AllocRecord* stale = shard.table.find(ptr);
     const bool replaced = stale != nullptr;
@@ -89,7 +121,9 @@ bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id) {
 bool untrack_block(const void* ptr, core::AllocRecord* removed) {
     core::AllocRecord record{};
     Shard& shard = shard_of(ptr);
-    AcquireSRWLockExclusive(&shard.lock);
+    if (!acquire_lock(shard.lock)) {
+        return false;
+    }
     const bool erased = shard.table.erase(ptr, &record);
     ReleaseSRWLockExclusive(&shard.lock);
     if (!erased) {
@@ -113,12 +147,11 @@ void for_each_block(BlockVisitor visit, void* context) {
     }
 }
 
-bool registry_locks_free() {
+bool reclaim_registry_locks() {
     for (std::size_t index = 0; index < shard_count; ++index) {
-        if (!TryAcquireSRWLockExclusive(&shards[index].lock)) {
+        if (!reclaim_lock(shards[index].lock)) {
             return false;
         }
-        ReleaseSRWLockExclusive(&shards[index].lock);
     }
     return true;
 }
