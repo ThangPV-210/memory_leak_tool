@@ -371,8 +371,11 @@ void write_summary(const ReportOutput& output, const core::Aggregator& aggregato
     put_style(summary, output, style_bold);
     summary.put("Summary: ");
     summary.put_thousands(aggregator.total_bytes());
-    summary.put(" bytes leaked; peak ");
+    summary.put(" bytes leaked; peak about ");
     summary.put_bytes(stats.peak_bytes);
+    summary.put(" (within ");
+    summary.put_bytes(core::LiveBytes::peak_error_limit);
+    summary.put(")");
     summary.put("; ");
     summary.put_thousands(stats.total_allocs);
     summary.put(" allocations");
