@@ -1,0 +1,32 @@
+#pragma once
+
+#include <cstddef>
+#include <string_view>
+
+#include "core/raw_allocator.h"
+
+namespace mlt::runtime {
+
+constexpr std::size_t initial_snapshot_capacity = 16 * 1024;
+constexpr std::size_t max_snapshot_size = 1024 * 1024;
+
+// Report lines kept for a later print, never freed; whole lines past the limit are dropped.
+class ReportSnapshot {
+public:
+    explicit ReportSnapshot(core::RawAllocator allocator) : allocator_(allocator) {}
+
+    // A line must fit in the initial capacity.
+    void append(std::string_view line);
+
+    std::string_view text() const { return {text_, length_}; }
+    bool truncated() const { return truncated_; }
+
+private:
+    core::RawAllocator allocator_;
+    char* text_ = nullptr;
+    std::size_t length_ = 0;
+    std::size_t capacity_ = 0;
+    bool truncated_ = false;
+};
+
+}  // namespace mlt::runtime

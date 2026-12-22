@@ -4,7 +4,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <cstring>
 
 #include "core/aggregator.h"
 #include "core/formatter.h"
@@ -13,6 +12,7 @@
 #include "runtime/exit_gate.h"
 #include "runtime/hooks_iat.h"
 #include "runtime/registry.h"
+#include "runtime/report_snapshot.h"
 #include "runtime/runtime.h"
 #include "runtime/symbols.h"
 
@@ -26,9 +26,6 @@ constexpr std::size_t line_capacity = 4096;
 // Formatters stop one byte early, leaving room for the newline.
 constexpr std::size_t text_capacity = line_capacity - 1;
 
-constexpr std::size_t initial_snapshot_capacity = 16 * 1024;
-constexpr std::size_t max_snapshot_size = 1024 * 1024;
-
 constexpr const char* style_bold = "\x1b[1m";
 constexpr const char* style_warning = "\x1b[33m";
 constexpr const char* style_reset = "\x1b[0m";
@@ -39,23 +36,8 @@ std::atomic<bool> exit_point_passed{false};
 // mlt.dll detached while user DLL destructors were pending.
 std::atomic<bool> detach_passed{false};
 
-// Report lines kept on the private heap; whole lines past the limit are dropped.
-class ReportSnapshot {
-public:
-    void append(std::string_view line);
-
-    std::string_view text() const { return {text_, length_}; }
-    bool truncated() const { return truncated_; }
-
-private:
-    char* text_ = nullptr;
-    std::size_t length_ = 0;
-    std::size_t capacity_ = 0;
-    bool truncated_ = false;
-};
-
 // Taken at the exit point, in case a killed thread leaves an mlt lock held. Never freed.
-ReportSnapshot exit_snapshot;
+ReportSnapshot exit_snapshot{heap_allocator()};
 
 struct ReportOutput {
     bool use_color;
@@ -111,32 +93,6 @@ ConsoleColor::~ConsoleColor() {
     if (restore_mode_) {
         SetConsoleMode(handle_, original_mode_);
     }
-}
-
-void ReportSnapshot::append(std::string_view line) {
-    if (truncated_ || length_ + line.size() > max_snapshot_size) {
-        truncated_ = true;
-        return;
-    }
-    if (length_ + line.size() > capacity_) {
-        // The first capacity already holds the longest line, so doubling always makes room.
-        const std::size_t new_capacity = capacity_ == 0 ? initial_snapshot_capacity : capacity_ * 2;
-        const core::RawAllocator allocator = heap_allocator();
-        auto* const new_text =
-            static_cast<char*>(allocator.allocate(new_capacity, allocator.context));
-        if (new_text == nullptr) {
-            truncated_ = true;
-            return;
-        }
-        if (text_ != nullptr) {
-            std::memcpy(new_text, text_, length_);
-            allocator.deallocate(text_, allocator.context);
-        }
-        text_ = new_text;
-        capacity_ = new_capacity;
-    }
-    std::memcpy(text_ + length_, line.data(), line.size());
-    length_ += line.size();
 }
 
 void put_style(core::Formatter& out, const ReportOutput& output, const char* style) {
