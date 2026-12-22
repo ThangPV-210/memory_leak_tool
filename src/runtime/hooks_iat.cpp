@@ -193,6 +193,7 @@ void __cdecl hooked_free_dbg(void* ptr, int block_type) {
 // No guard around the real call: the destructors are user code whose frees must be tracked.
 template <std::size_t crt>
 int __cdecl hooked_execute_onexit_table(_onexit_table_t* table) {
+    on_dll_destructors_starting();
     const int result = real_crt[crt].execute_onexit_table(table);
     finish_pending(table);
     return result;

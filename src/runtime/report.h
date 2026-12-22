@@ -12,6 +12,8 @@ void write_report();
 void write_exit_report();
 // DLL_PROCESS_DETACH fallback when the exit report never ran: module+0xOFFSET frames, no DbgHelp.
 void write_fallback_report();
+// Called under the loader lock before each hooked DLL runs its destructors.
+void on_dll_destructors_starting();
 // Called under the loader lock once the last pending user DLL has run its destructors.
 void on_dll_destructors_done();
 

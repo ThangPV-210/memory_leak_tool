@@ -32,7 +32,7 @@ private:
     bool cache_only_;
 };
 
-// False when a terminated thread left the DbgHelp lock held.
-bool symbol_lock_free();
+// See reclaim_lock; false when a killed thread left the DbgHelp lock held.
+bool reclaim_symbol_lock();
 
 }  // namespace mlt::runtime

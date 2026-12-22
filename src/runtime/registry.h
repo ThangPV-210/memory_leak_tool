@@ -1,5 +1,7 @@
 #pragma once
 
+#include <windows.h>
+
 #include <cstddef>
 #include <cstdint>
 
@@ -13,6 +15,11 @@ namespace mlt::runtime {
 bool init_registry();
 // Allocates from the private heap, never from the CRT.
 core::RawAllocator heap_allocator();
+
+// True once ExitProcess has killed every other thread and started detaching DLLs.
+bool process_is_exiting();
+// Returns false at process shutdown when a killed thread still holds the lock.
+bool acquire_lock(SRWLOCK& lock);
 
 // Marks the thread as inside mlt; a nested guard reports entered() == false.
 class ReentryGuard {
@@ -38,8 +45,8 @@ bool untrack_block(const void* ptr, core::AllocRecord* removed = nullptr);
 using BlockVisitor = void (*)(const void* ptr, const core::AllocRecord& record, void* context);
 // Holds each shard lock in shared mode while visiting that shard.
 void for_each_block(BlockVisitor visit, void* context);
-// True when no shard lock is held; only meaningful once every other thread is gone.
-bool registry_locks_free();
+// See reclaim_lock; false when any shard lock is held.
+bool reclaim_registry_locks();
 
 core::StatsSnapshot stats_snapshot();
 

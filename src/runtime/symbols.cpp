@@ -12,6 +12,7 @@
 #include "core/hash.h"
 #include "core/raw_allocator.h"
 #include "runtime/registry.h"
+#include "runtime/shutdown_lock.h"
 
 namespace mlt::runtime {
 
@@ -302,12 +303,6 @@ ResolvedFrame SymbolSession::resolve(const void* frame) {
     return resolved;
 }
 
-bool symbol_lock_free() {
-    if (!TryAcquireSRWLockExclusive(&symbol_lock)) {
-        return false;
-    }
-    ReleaseSRWLockExclusive(&symbol_lock);
-    return true;
-}
+bool reclaim_symbol_lock() { return reclaim_lock(symbol_lock); }
 
 }  // namespace mlt::runtime

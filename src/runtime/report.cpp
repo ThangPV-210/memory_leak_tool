@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 
 #include "core/aggregator.h"
 #include "core/formatter.h"
@@ -24,6 +25,9 @@ constexpr std::size_t line_capacity = 4096;
 // Formatters stop one byte early, leaving room for the newline.
 constexpr std::size_t text_capacity = line_capacity - 1;
 
+constexpr std::size_t initial_snapshot_capacity = 16 * 1024;
+constexpr std::size_t max_snapshot_size = 1024 * 1024;
+
 constexpr const char* style_bold = "\x1b[1m";
 constexpr const char* style_warning = "\x1b[33m";
 constexpr const char* style_reset = "\x1b[0m";
@@ -34,9 +38,29 @@ std::atomic<bool> exit_point_passed{false};
 // mlt.dll detached while user DLL destructors were pending.
 std::atomic<bool> detach_passed{false};
 
+// Report lines kept on the private heap; whole lines past the limit are dropped.
+class ReportSnapshot {
+public:
+    void append(std::string_view line);
+
+    std::string_view text() const { return {text_, length_}; }
+    bool truncated() const { return truncated_; }
+
+private:
+    char* text_ = nullptr;
+    std::size_t length_ = 0;
+    std::size_t capacity_ = 0;
+    bool truncated_ = false;
+};
+
+// Taken at the exit point, in case a killed thread leaves an mlt lock held. Never freed.
+ReportSnapshot exit_snapshot;
+
 struct ReportOutput {
     bool use_color;
     bool to_debugger;
+    // Collects the lines instead of printing them.
+    ReportSnapshot* snapshot = nullptr;
 };
 
 // Enables VT colors on a console stderr for one report, then restores the console mode.
@@ -88,6 +112,32 @@ ConsoleColor::~ConsoleColor() {
     }
 }
 
+void ReportSnapshot::append(std::string_view line) {
+    if (truncated_ || length_ + line.size() > max_snapshot_size) {
+        truncated_ = true;
+        return;
+    }
+    if (length_ + line.size() > capacity_) {
+        // The first capacity already holds the longest line, so doubling always makes room.
+        const std::size_t new_capacity = capacity_ == 0 ? initial_snapshot_capacity : capacity_ * 2;
+        const core::RawAllocator allocator = heap_allocator();
+        auto* const new_text =
+            static_cast<char*>(allocator.allocate(new_capacity, allocator.context));
+        if (new_text == nullptr) {
+            truncated_ = true;
+            return;
+        }
+        if (text_ != nullptr) {
+            std::memcpy(new_text, text_, length_);
+            allocator.deallocate(text_, allocator.context);
+        }
+        text_ = new_text;
+        capacity_ = new_capacity;
+    }
+    std::memcpy(text_ + length_, line.data(), line.size());
+    length_ += line.size();
+}
+
 void put_style(core::Formatter& out, const ReportOutput& output, const char* style) {
     if (output.use_color) {
         out.put(style);
@@ -119,6 +169,10 @@ void emit_line(const ReportOutput& output, char* line, const core::Formatter& ou
     const std::size_t length = out.length();
     line[length] = '\n';
     line[length + 1] = '\0';
+    if (output.snapshot != nullptr) {
+        output.snapshot->append({line, length + 1});
+        return;
+    }
     write_stderr({line, length + 1});
     if (output.to_debugger) {
         send_to_debugger(output, line, length + 1);
@@ -417,7 +471,7 @@ void write_stderr(std::string_view text) {
 
 namespace {
 
-void write_symbolized_report(bool cache_only) {
+void write_symbolized_report(bool cache_only, ReportSnapshot* snapshot = nullptr) {
     const RuntimeState& state = runtime_state();
     if (!state.is_active) {
         write_stderr("[mlt] inactive, nothing tracked\n");
@@ -426,7 +480,7 @@ void write_symbolized_report(bool cache_only) {
     // Held for the whole report, so concurrent reports never interleave their lines.
     SymbolSession symbols(cache_only);
     const ConsoleColor color(state.options.color);
-    const ReportOutput output{color.enabled(), state.options.debugger_output};
+    const ReportOutput output{color.enabled(), state.options.debugger_output, snapshot};
     const bool is_text = state.options.report == core::ReportFormat::text;
     if (is_text) {
         write_banner(output, state);
@@ -466,12 +520,35 @@ void cache_live_symbols() {
 }
 
 // ExitProcess has already killed the other threads; a lock one of them held stays held.
-bool exit_locks_free(bool needs_symbols) {
-    if (registry_locks_free() && depot_lock_free() && (!needs_symbols || symbol_lock_free())) {
-        return true;
+bool reclaim_exit_locks(bool needs_symbols) {
+    return reclaim_registry_locks() && reclaim_depot_lock() &&
+           (!needs_symbols || reclaim_symbol_lock());
+}
+
+// Takes no mlt lock and allocates nothing, so orphaned locks cannot stop it.
+void write_exit_snapshot() {
+    std::string_view text = exit_snapshot.text();
+    if (text.empty()) {
+        write_stderr("[mlt] exit report skipped: a terminated thread holds an mlt lock\n");
+        return;
     }
-    write_stderr("[mlt] exit report skipped: a terminated thread holds an mlt lock\n");
-    return false;
+    write_stderr(
+        "[mlt] a terminated thread holds an mlt lock; printing a snapshot from before DLL "
+        "destructors ran, so blocks they free are listed too\n");
+    const RuntimeState& state = runtime_state();
+    const ConsoleColor color(state.options.color);
+    const ReportOutput output{color.enabled(), state.options.debugger_output};
+    while (!text.empty()) {
+        const std::size_t length = text.find('\n');
+        char line[line_capacity];
+        core::Formatter out(line, text_capacity);
+        out.put(text.substr(0, length));
+        emit_line(output, line, out);
+        text.remove_prefix(length + 1);
+    }
+    if (exit_snapshot.truncated()) {
+        write_stderr("[mlt] snapshot cut at its size limit; lower max_groups to fit it\n");
+    }
 }
 
 void write_fallback_reason() {
@@ -480,13 +557,14 @@ void write_fallback_reason() {
                      : "[mlt] no exit hook in the exe; report has no symbols\n");
 }
 
-// Prints the deferred report once no user DLL destructor is pending; safe under the loader lock.
+// Prints the deferred report or its snapshot; safe under the loader lock.
 void finish_exit_report() {
-    if (pending_dll_count() != 0 || exit_report_done.exchange(true)) {
+    if (exit_report_done.exchange(true)) {
         return;
     }
     const bool has_symbols = exit_point_passed;
-    if (!exit_locks_free(has_symbols)) {
+    if (!reclaim_exit_locks(has_symbols)) {
+        write_exit_snapshot();
         return;
     }
     if (has_symbols) {
@@ -525,6 +603,7 @@ void write_exit_report() {
     if (pending_dll_count() != 0) {
         // DLL destructors may still free blocks, so print after the last one.
         cache_live_symbols();
+        write_symbolized_report(true, &exit_snapshot);
         exit_point_passed = true;
         if (pending_dll_count() != 0) {
             return;
@@ -541,7 +620,8 @@ void write_fallback_report() {
         return;
     }
     const std::size_t pending_count = pending_dll_count();
-    if (pending_count == 0) {
+    // With an orphaned lock, waiting for the destructors cannot improve the report.
+    if (pending_count == 0 || !reclaim_exit_locks(exit_point_passed)) {
         finish_exit_report();
         return;
     }
@@ -552,9 +632,20 @@ void write_fallback_report() {
     detach_passed = true;
 }
 
+void on_dll_destructors_starting() {
+    const ReentryGuard guard;
+    if (!process_is_exiting() || reclaim_exit_locks(exit_point_passed)) {
+        return;
+    }
+    // Print before the destructors: they are user code that may end the process.
+    if (exit_point_passed || detach_passed) {
+        finish_exit_report();
+    }
+}
+
 void on_dll_destructors_done() {
     const ReentryGuard guard;
-    if (exit_point_passed || detach_passed) {
+    if ((exit_point_passed || detach_passed) && pending_dll_count() == 0) {
         finish_exit_report();
     }
 }
