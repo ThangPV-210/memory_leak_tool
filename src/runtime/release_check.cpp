@@ -99,15 +99,21 @@ bool is_live_aligned_block(const void* ptr, const CrtHeap& heap) {
         reinterpret_cast<const std::uintptr_t*>(address & ~std::uintptr_t{7});
     // The debug CRT puts a guard gap in between.
     const bool is_debug_crt = heap.is_valid_pointer != nullptr;
-    const std::uintptr_t base = is_debug_crt ? header[-2] : header[-1];
     if (is_debug_crt && header[-1] != debug_align_gap) {
         return false;
     }
-    if (base >= address || !is_live_plain_block(reinterpret_cast<const void*>(base), heap)) {
+    void* const base = reinterpret_cast<void*>(is_debug_crt ? header[-2] : header[-1]);
+    if (!is_live_plain_block(base, heap)) {
         return false;
     }
-    return is_debug_crt ||
-           address - base <= HeapSize(GetProcessHeap(), 0, reinterpret_cast<const void*>(base));
+    const std::size_t base_size = heap.size_of(base);
+    // Wraps to a huge distance when the block lies above ptr.
+    if (address - reinterpret_cast<std::uintptr_t>(base) > base_size) {
+        return false;
+    }
+    // An old header may name a new malloc block; a record of another size is itself stale.
+    core::AllocRecord record{};
+    return !find_block(base, record) || core::is_aligned(record.kind) || record.size != base_size;
 }
 
 // True for a block the CRT can free, such as one from a module that is not hooked.
@@ -119,6 +125,12 @@ bool is_live_block(const void* ptr, bool aligned, const CrtHeap& heap) {
     }
 }
 
+// Old heap headers inside an aligned block can make it look plain, so its own header decides.
+bool fits_alignment(const void* ptr, bool aligned, const CrtHeap& heap) {
+    const bool has_aligned_header = is_live_block(ptr, true, heap);
+    return aligned ? has_aligned_header : !has_aligned_header && is_live_block(ptr, false, heap);
+}
+
 // RtlPcToFileHeader takes no loader lock, which a hook must not wait for.
 bool has_new_layer(const void* address) {
     void* base = nullptr;
@@ -127,7 +139,7 @@ bool has_new_layer(const void* address) {
            module_imports(static_cast<HMODULE>(base), new_layer_export);
 }
 
-// A tail call hides the module that called free, so only call [import slot] names it for sure.
+// A tail call hides the module that called malloc or free; only call [import slot] names it.
 bool is_direct_hook_call(const void* caller) {
     constexpr std::size_t call_size = 6;
     const auto* const code = static_cast<const unsigned char*>(caller);
@@ -151,11 +163,13 @@ bool is_direct_hook_call(const void* caller) {
 
 // Without the layer, a module's malloc or free may be its own operator new or delete.
 bool is_raw_side_certain(const core::AllocRecord& record, const void* caller) {
-    if (core::is_operator_new(record.kind)) {
-        return is_direct_hook_call(caller) && has_new_layer(caller);
+    const void* raw_caller = caller;
+    // The first frame of the allocation is the return address of its malloc call.
+    if (!core::is_operator_new(record.kind) && copy_stack(record.stack_id, &raw_caller, 1) != 1) {
+        return false;
     }
-    const void* allocator = nullptr;
-    return copy_stack(record.stack_id, &allocator, 1) == 1 && has_new_layer(allocator);
+    // Checks the module first: only inside an image are the bytes before the address readable.
+    return has_new_layer(raw_caller) && is_direct_hook_call(raw_caller);
 }
 
 bool is_mismatch(const core::AllocRecord& record, core::ReleaseForm form, const void* caller) {
@@ -217,14 +231,19 @@ void log_error(core::MemoryError error) {
     }
 }
 
+bool is_array_delete(core::ReleaseForm form) {
+    return form == core::ReleaseForm::delete_array ||
+           form == core::ReleaseForm::aligned_delete_array;
+}
+
 ReleaseAction action_for(bool aligned) {
     return aligned ? ReleaseAction::aligned_free : ReleaseAction::plain_free;
 }
 
 ReleaseCheck finish_tracked(void* block, const core::AllocRecord& record, core::ReleaseForm form,
-                            const void* caller, std::uint32_t stack_id) {
+                            const void* caller, std::uint32_t stack_id, bool mismatched) {
     remember_freed(block, record, stack_id);
-    if (is_mismatch(record, form, caller)) {
+    if (mismatched) {
         log_error({core::ErrorCode::mismatched_free, record.kind, form, block, record.size, caller,
                    stack_id, record.stack_id, core::invalid_stack_id, 1});
     }
@@ -249,19 +268,26 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     const std::uint32_t stack_id =
         core::is_operator_delete(form) ? capture_stack(caller) : core::invalid_stack_id;
     core::AllocRecord record{};
-    if (untrack_block(ptr, &record)) {
-        return finish_tracked(ptr, record, form, caller, stack_id);
-    }
     const bool aligned = core::is_aligned(form);
+    if (untrack_block(ptr, &record)) {
+        // A block that fits the call but not its record was freed behind our back and reused.
+        if (core::is_aligned(record.kind) != aligned && fits_alignment(ptr, aligned, heap)) {
+            return {action_for(aligned), ptr, false, {}};
+        }
+        return finish_tracked(ptr, record, form, caller, stack_id,
+                              is_mismatch(record, form, caller));
+    }
     if (!aligned && is_live_block(ptr, false, heap)) {
         return {ReleaseAction::plain_free, ptr, false, record};
     }
     // Before the aligned check: a cookie's unused bytes may hold the header of an old block.
     void* const cookie_block = find_cookie_block(ptr, form);
-    if (cookie_block != nullptr && untrack_block(cookie_block, &record)) {
-        return finish_tracked(cookie_block, record, form, caller, stack_id);
+    // delete[] on the array itself passes the start of the block, so here ptr is just wrong.
+    const bool is_inside_array = cookie_block != nullptr && is_array_delete(form);
+    if (cookie_block != nullptr && !is_inside_array && untrack_block(cookie_block, &record)) {
+        return finish_tracked(cookie_block, record, form, caller, stack_id, true);
     }
-    if (aligned && is_live_block(ptr, true, heap)) {
+    if (aligned && !is_inside_array && is_live_block(ptr, true, heap)) {
         return {ReleaseAction::aligned_free, ptr, false, record};
     }
     core::MemoryError error{core::ErrorCode::invalid_free,
