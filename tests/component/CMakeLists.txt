@@ -210,6 +210,14 @@ add_mlt_scenario(unload_during_report SOURCES unload_during_report.cpp LIBRARIES
 target_link_options(scenario_unload_during_report PRIVATE /DELAYLOAD:mlt.dll)
 add_dependencies(scenario_unload_during_report slow_unload_plugin)
 set_tests_properties(component.unload_during_report PROPERTIES TIMEOUT 30)
+# Calls made past the exit point wait at the gate, also from _msize and from mlt::new.
+add_mlt_scenario(gate_holds_calls SOURCES gate_holds_calls.cpp LIBRARIES global_plugin mlt::new
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL.*\nSummary: "
+  FAIL_REGEX "printing a snapshot")
+# The gate must not wait for the exiting thread's own hook, which an unhooked exit leaves open.
+add_mlt_scenario(unhooked_exit_in_hook SOURCES unhooked_exit_in_hook.cpp LIBRARIES global_plugin
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL.*\nSummary: "
+  FAIL_REGEX "printing a snapshot")
 # A thread stuck in the CRT times the gate out; only the debug CRT needs the snapshot at once.
 set(is_debug "$<CONFIG:Debug>")
 add_test(NAME component.stuck_thread_exit
@@ -324,6 +332,14 @@ add_mlt_scenario(untracked_free SOURCES untracked_free.cpp LIBRARIES mlt::new
 add_mlt_scenario(aligned_new SOURCES aligned_new.cpp LIBRARIES mlt::new
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 128 bytes ====${location}aligned_new.cpp[(]44[)]: warning MLT001: 128 bytes in 1 blocks [(]128 B each[)]\n    aligned_new.cpp[(]44[)] main\nSummary: [^\n]* 15 allocations\nSCENARIO OK"
   FAIL_REGEX "error MLT")
+# The frames of operator new itself must not cost the stack any user frame.
+foreach(stack_depth 16 64)
+  math(EXPR caller_count "${stack_depth} - 1")
+  string(REPEAT " <- new_stack_depth.cpp[(][0-9]+[)] allocate_at_depth" ${caller_count} callers)
+  add_mlt_scenario(new_stack_depth_${stack_depth} SOURCES new_stack_depth.cpp LIBRARIES mlt::new
+    ENVIRONMENT "MLT_OPTIONS=stack_depth=${stack_depth}"
+    PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n[^\n]*\n    new_stack_depth.cpp[(]9[)] allocate_at_depth${callers}\nSummary: .*SCENARIO OK")
+endforeach()
 add_mlt_scenario(new_layer_disabled SOURCES aligned_new.cpp LIBRARIES mlt::new
   ENVIRONMENT "MLT_OPTIONS=enabled=0" PASS_REGEX "^[[]mlt[]] inactive, nothing tracked\nSCENARIO OK")
 add_mlt_scenario(nothrow_huge SOURCES nothrow_huge.cpp LIBRARIES mlt::new
