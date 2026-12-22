@@ -20,8 +20,15 @@ ctest --preset debug
 
 Lần build đầu cần internet để tải GoogleTest.
 
+## Hiệu năng
+
+Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](docs/perf.md).
+
 ## Giới hạn
 
+- Số `peak about ...` ở dòng `Summary` là số gần đúng, sai tối đa 1 MB: mỗi thread gom thay đổi rồi
+  mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Chương trình một thread có
+  peak chính xác. Số khối và số byte leak luôn chính xác.
 - `mlt.dll` tự pin khi nạp và không bao giờ gỡ hook, nên `FreeLibrary` không unload được nó.
   Gỡ hook lúc unload có thể ghi vào IAT của module đã unload hoặc đụng thread đang ở trong hook.
   Heap riêng của mlt sống tới khi process thoát.

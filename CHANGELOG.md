@@ -31,3 +31,9 @@
   skipped whole and named in `[mlt] could not hook <path>`
 - Blocks without a stack are listed as `(unknown stack)`
 - Manual tier: `mlt_manual` scenarios and `examples/vscode` problem matcher
+- Known stacks are looked up without the depot lock, so threads no longer queue there
+- Stacks are walked with remembered frame sizes; stacks with alloca, a frame pointer or an exception
+  frame still go to `CaptureStackBackTrace`, and a DLL unload clears the remembered sizes
+- 256 registry shards, starting at 128 slots each; the summary's peak is now approximate, printed as
+  `peak about X (within 1.0 MB)`, while leaked blocks and bytes stay exact
+- `bench_alloc` (`MLT_BUILD_BENCH`) times malloc/free with and without mlt; see `docs/perf.md`
