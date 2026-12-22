@@ -1,0 +1,211 @@
+#include <gtest/gtest.h>
+
+#include <windows.h>
+
+#include <malloc.h>
+
+#include <algorithm>
+#include <cstdint>
+
+#include "runtime/stack_walk.h"
+
+using mlt::runtime::CodeRange;
+using mlt::runtime::init_stack_walk;
+using mlt::runtime::walk_stack;
+
+extern "C" int call_with_frame_pointer(std::size_t size, int (*callback)(void*), void* context);
+
+namespace {
+
+constexpr std::uint32_t frame_capacity = 64;
+constexpr DWORD test_exception = 0xE0000001;
+
+struct Comparison {
+    int compared_count = 0;
+    int mismatch_count = 0;
+    // Address right after the call in the function that called compare_walks.
+    const void* caller = nullptr;
+};
+
+// Twice, so the second walk runs on remembered frame sizes.
+__declspec(noinline) int compare_walks(void* context) {
+    auto& comparison = *static_cast<Comparison*>(context);
+    for (int round = 0; round < 2; ++round) {
+        const void* walked[frame_capacity];
+        void* expected[frame_capacity];
+        const std::uint32_t walked_count = walk_stack(CodeRange{}, walked, frame_capacity);
+        const std::uint32_t expected_count =
+            CaptureStackBackTrace(0, frame_capacity, expected, nullptr);
+        // Frame 0 is this function, at two different call sites.
+        const bool is_equal = walked_count == expected_count && walked_count > 1 &&
+                              std::equal(walked + 1, walked + walked_count, expected + 1);
+        ++comparison.compared_count;
+        comparison.mismatch_count += is_equal ? 0 : 1;
+        comparison.caller = expected[1];
+    }
+    return 0;
+}
+
+__declspec(noinline) int compare_with_alloca(std::size_t size, Comparison& comparison) {
+    volatile char* block = static_cast<volatile char*>(_alloca(size));
+    block[0] = 0;
+    return compare_walks(&comparison) + block[0];
+}
+
+bool has_frame_pointer(const void* address) {
+    DWORD64 image_base = 0;
+    const RUNTIME_FUNCTION* function =
+        RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(address), &image_base, nullptr);
+    return function != nullptr &&
+           (reinterpret_cast<const unsigned char*>(image_base + function->UnwindData)[3] & 0x0f) !=
+               0;
+}
+
+__declspec(noinline) void compare_in_filter(DWORD exception_code, Comparison& comparison) {
+    __try {
+        if (exception_code == EXCEPTION_ACCESS_VIOLATION) {
+            *static_cast<volatile int*>(nullptr) = 1;
+        } else {
+            RaiseException(exception_code, 0, 0, nullptr);
+        }
+    } __except (compare_walks(&comparison), EXCEPTION_EXECUTE_HANDLER) {
+        compare_walks(&comparison);
+    }
+}
+
+__declspec(noinline) void compare_in_finally(Comparison& comparison) {
+    __try {
+        __try {
+            RaiseException(test_exception, 0, 0, nullptr);
+        } __finally {
+            compare_walks(&comparison);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+// Moves the stack by a different amount each time before raising.
+__declspec(noinline) int raise_at_offset(std::size_t size, DWORD exception_code,
+                                         Comparison& comparison) {
+    volatile char* block = static_cast<volatile char*>(_alloca(size));
+    block[0] = 0;
+    compare_in_filter(exception_code, comparison);
+    compare_in_finally(comparison);
+    return block[0];
+}
+
+struct ComparingGuard {
+    ~ComparingGuard() { compare_walks(&comparison); }
+    Comparison& comparison;
+};
+
+__declspec(noinline) void compare_in_catch(int depth, Comparison& comparison) {
+    try {
+        const ComparingGuard guard{comparison};
+        if (depth == 0) {
+            throw depth;
+        }
+        compare_in_catch(depth - 1, comparison);
+        throw depth;
+    } catch (int) {
+        compare_walks(&comparison);
+    }
+}
+
+using CallBackFn = int (*)(int (*)(void*), void*);
+
+// Returns the address the plugin was called back from, or nullptr when it cannot load.
+const void* compare_in_plugin(const wchar_t* file_name, HMODULE& module, Comparison& comparison) {
+    module = LoadLibraryW(file_name);
+    if (module == nullptr) {
+        return nullptr;
+    }
+    const auto call_back = reinterpret_cast<CallBackFn>(GetProcAddress(module, "call_back"));
+    if (call_back == nullptr) {
+        return nullptr;
+    }
+    call_back(&compare_walks, &comparison);
+    return comparison.caller;
+}
+
+class StackWalk : public testing::Test {
+protected:
+    static void SetUpTestSuite() { init_stack_walk(); }
+
+    Comparison comparison_;
+};
+
+}  // namespace
+
+TEST_F(StackWalk, PlainStackMatches) {
+    compare_walks(&comparison_);
+    EXPECT_EQ(comparison_.compared_count, 2);
+    EXPECT_EQ(comparison_.mismatch_count, 0);
+}
+
+TEST_F(StackWalk, AllocaMatches) {
+    for (const std::size_t size : {16, 64, 1024, 48, 4000}) {
+        compare_with_alloca(size, comparison_);
+    }
+    EXPECT_TRUE(has_frame_pointer(comparison_.caller));
+    EXPECT_EQ(comparison_.compared_count, 10);
+    EXPECT_EQ(comparison_.mismatch_count, 0);
+}
+
+TEST_F(StackWalk, FramePointerMatches) {
+    for (const std::size_t size : {16, 64, 1024, 48, 4000}) {
+        call_with_frame_pointer(size, &compare_walks, &comparison_);
+    }
+    EXPECT_TRUE(has_frame_pointer(comparison_.caller));
+    EXPECT_EQ(comparison_.compared_count, 10);
+    EXPECT_EQ(comparison_.mismatch_count, 0);
+}
+
+TEST_F(StackWalk, SehExceptionMatches) {
+    for (const std::size_t size : {16, 512, 32, 2048, 80}) {
+        raise_at_offset(size, test_exception, comparison_);
+        raise_at_offset(size, EXCEPTION_ACCESS_VIOLATION, comparison_);
+    }
+    EXPECT_EQ(comparison_.compared_count, 60);
+    EXPECT_EQ(comparison_.mismatch_count, 0);
+}
+
+TEST_F(StackWalk, CppExceptionMatches) {
+    for (int depth = 0; depth < 4; ++depth) {
+        compare_in_catch(depth, comparison_);
+    }
+    EXPECT_EQ(comparison_.compared_count, 40);
+    EXPECT_EQ(comparison_.mismatch_count, 0);
+}
+
+TEST_F(StackWalk, OtherDllAtSameAddressMatches) {
+    HMODULE small_frame_dll = nullptr;
+    const void* first_caller =
+        compare_in_plugin(L"small_frame_plugin.dll", small_frame_dll, comparison_);
+    ASSERT_NE(first_caller, nullptr);
+    ASSERT_TRUE(FreeLibrary(small_frame_dll));
+    ASSERT_EQ(GetModuleHandleW(L"small_frame_plugin.dll"), nullptr);
+
+    HMODULE large_frame_dll = nullptr;
+    const void* second_caller =
+        compare_in_plugin(L"large_frame_plugin.dll", large_frame_dll, comparison_);
+    ASSERT_NE(second_caller, nullptr);
+    // Same return address, different frame size: a stale entry would show here.
+    EXPECT_EQ(second_caller, first_caller);
+    EXPECT_EQ(comparison_.compared_count, 4);
+    EXPECT_EQ(comparison_.mismatch_count, 0);
+    FreeLibrary(large_frame_dll);
+}
+
+TEST_F(StackWalk, SkipsLeadingFramesInRange) {
+    const void* walks[2][3] = {};
+    CodeRange skipped{};
+    // One call site, so both walks start at the same return address.
+    for (auto& frames : walks) {
+        ASSERT_EQ(walk_stack(skipped, frames, 3), 3u);
+        skipped.begin = reinterpret_cast<std::uintptr_t>(frames[0]);
+        skipped.end = skipped.begin + 1;
+    }
+    EXPECT_EQ(walks[1][0], walks[0][1]);
+    EXPECT_EQ(walks[1][1], walks[0][2]);
+}
