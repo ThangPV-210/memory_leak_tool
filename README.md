@@ -18,9 +18,14 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
   lại cho một khối `malloc` còn sống, mlt không phân biệt được và để CRT free khối đó, giống khi không có mlt.
 - **`MLT003` báo thiếu khi chương trình từng có DLL người dùng không được hook** (nạp sau `mlt.dll`, hoặc bị bỏ qua với
   `could not hook`), kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy, nên từ lúc đó mlt chỉ
-  còn báo khối aligned bị free bằng hàm thường và ngược lại; không báo `new`/`free`, `malloc`/`delete` và
-  `new`/`delete[]`, kể cả bản aligned. Double free và invalid free vẫn được báo. DLL trong thư mục Windows không
-  tính, nên nếu một DLL như vậy free khối của chương trình thì về lý thuyết vẫn có thể có `MLT003` giả; chưa gặp.
+  còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
+  destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
+  free và invalid free vẫn được báo. DLL người dùng đặt dưới `C:\Windows`, hoặc process có trên 1024 module, thì mlt
+  không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là báo giả.
+- **`MLT003` có thể là báo giả khi DLL của Windows free khối của chương trình.** Ca đã gặp: `std::ctype<char>` nhận
+  bảng cấp bằng `new[]` với `del=true`, `msvcp140.dll` tự `delete[]` bảng đó, rồi `free` một khối được cấp ở nơi mlt
+  không thấy (ví dụ `_strdup`) trùng địa chỉ cũ bị báo `from new[], freed with free`. Khối vẫn được free đúng. Cách
+  tránh: chạy với `MLT_OPTIONS=hook_system_modules=1`.
 - **Bản Debug có thể mất cả báo cáo lúc thoát** nếu lúc đó thread khác đang kết thúc hoặc đang ở trong `fopen`,
   `fclose`, `fprintf`. Hãy join mọi thread trước khi thoát.
 - **Có thể treo khi `FreeLibrary` và `mlt_report()` chạy cùng lúc ở hai thread lúc chương trình đang thoát.** Báo cáo
