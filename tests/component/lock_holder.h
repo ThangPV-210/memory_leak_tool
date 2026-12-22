@@ -21,11 +21,11 @@ constexpr std::size_t shard_count = std::size_t{1} << shard_bits;
 constexpr std::size_t candidate_count = shard_count * 32;
 // Four calls per level give a million call paths.
 constexpr int path_length = 10;
-constexpr DWORD blocked_timeout_ms = 300;
 constexpr ULONGLONG search_timeout_ms = 20000;
 
 // Done stays set while the probe is idle, so waiting for it twice is safe.
 struct Probe {
+    HANDLE thread = nullptr;
     HANDLE start = nullptr;
     HANDLE done = nullptr;
 };
@@ -35,6 +35,8 @@ inline HANDLE worker = nullptr;
 inline HANDLE worker_started = nullptr;
 inline Probe shard_probe;
 inline Probe depot_probe;
+inline void* depot_probe_block = nullptr;
+inline ULONGLONG search_deadline = 0;
 // Block i lies in registry shard i.
 inline void* shard_blocks[shard_count] = {};
 inline void* candidates[candidate_count] = {};
@@ -90,7 +92,8 @@ inline std::size_t shard_of(const void* block) {
 
 inline void fill_shard_blocks() {
     for (void*& block : candidates) {
-        block = std::malloc(16);
+        // Not hooked, so realloc skips the freed-block locks that only tracked blocks use.
+        block = _recalloc(nullptr, 1, 16);
     }
     std::size_t covered_count = 0;
     for (void* block : candidates) {
@@ -118,11 +121,11 @@ inline DWORD WINAPI probe_shard_locks(void*) {
     }
 }
 
-// Takes the depot lock, then the shard lock of the new block.
+// The main thread frees the block later, because free may spin on a freed-block lock.
 inline DWORD WINAPI probe_depot_lock(void*) {
     for (;;) {
         WaitForSingleObject(depot_probe.start, INFINITE);
-        std::free(malloc_from_new_stack());
+        depot_probe_block = malloc_from_new_stack();
         SetEvent(depot_probe.done);
     }
 }
@@ -132,14 +135,61 @@ inline void start_probe(const Probe& probe) {
     SetEvent(probe.start);
 }
 
-inline bool is_blocked(const Probe& probe) {
-    return WaitForSingleObject(probe.done, blocked_timeout_ms) != WAIT_OBJECT_0;
+inline bool is_done(const Probe& probe, DWORD timeout_ms = 0) {
+    return WaitForSingleObject(probe.done, timeout_ms) == WAIT_OBJECT_0;
 }
 
 // Needs a running worker, which releases any lock a probe waits for.
-inline void wait_for_probes() {
+inline void finish_probes() {
     WaitForSingleObject(shard_probe.done, INFINITE);
     WaitForSingleObject(depot_probe.done, INFINITE);
+    std::free(depot_probe_block);
+    depot_probe_block = nullptr;
+}
+
+inline bool is_inside(HMODULE module, DWORD64 address) {
+    void* base = nullptr;
+    return RtlPcToFileHeader(reinterpret_cast<void*>(address), &base) != nullptr && base == module;
+}
+
+// True only for a thread asleep in the ntdll lock wait that mlt.dll called, never for a slow one.
+inline bool waits_for_mlt_lock(HANDLE thread) {
+    constexpr DWORD64 syscall_stub_size = 32;
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    static const auto wait_stub =
+        reinterpret_cast<DWORD64>(GetProcAddress(ntdll, "NtWaitForAlertByThreadId"));
+    SuspendThread(thread);
+    CONTEXT context{};
+    context.ContextFlags = CONTEXT_FULL;
+    GetThreadContext(thread, &context);
+    const bool is_waiting = context.Rip - wait_stub < syscall_stub_size;
+    while (is_waiting && is_inside(ntdll, context.Rip)) {
+        DWORD64 image_base = 0;
+        RUNTIME_FUNCTION* const function =
+            RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
+        if (function == nullptr) {
+            // The stub is a leaf, so its return address is on top of the stack.
+            context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);
+            context.Rsp += sizeof(DWORD64);
+            continue;
+        }
+        void* handler_data = nullptr;
+        DWORD64 frame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function, &context,
+                         &handler_data, &frame, nullptr);
+    }
+    ResumeThread(thread);
+    return is_waiting && is_inside(GetModuleHandleW(L"mlt.dll"), context.Rip);
+}
+
+// The suspended worker is the only possible holder, so a probe that waits stays blocked.
+inline bool is_blocked(const Probe& probe) {
+    while (!is_done(probe, 1) && GetTickCount64() < search_deadline) {
+        if (waits_for_mlt_lock(probe.thread)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 inline bool worker_holds_wanted_lock() {
@@ -153,7 +203,7 @@ inline bool worker_holds_wanted_lock() {
     }
     // The depot probe may have stopped at a shard lock instead.
     start_probe(shard_probe);
-    return !is_blocked(shard_probe);
+    return !is_blocked(shard_probe) && is_done(shard_probe);
 }
 
 // Suspends the worker; a thread stopped in mlt.dll code holds no CRT or Windows lock.
@@ -178,18 +228,18 @@ inline bool suspend_lock_holder() {
     // The first round waits until the exit gate lets the probes through.
     start_probe(shard_probe);
     start_probe(depot_probe);
-    wait_for_probes();
+    finish_probes();
     search_started = true;
-    const ULONGLONG deadline = GetTickCount64() + search_timeout_ms;
+    search_deadline = GetTickCount64() + search_timeout_ms;
     bool caught = false;
-    while (!caught && GetTickCount64() < deadline) {
+    while (!caught && GetTickCount64() < search_deadline) {
         if (!suspend_inside(mlt)) {
             continue;
         }
         caught = worker_holds_wanted_lock();
         if (!caught) {
             ResumeThread(worker);
-            wait_for_probes();
+            finish_probes();
         }
     }
     check(covers_every_shard, "a probe block in every registry shard");
@@ -200,7 +250,7 @@ inline bool suspend_lock_holder() {
 inline void park_lock_workers() {
     MODULEINFO mlt{};
     K32GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(L"mlt.dll"), &mlt, sizeof(mlt));
-    wait_for_probes();
+    finish_probes();
     while (!suspend_inside(mlt)) {
     }
 }
@@ -208,7 +258,7 @@ inline void park_lock_workers() {
 inline void create_probe(Probe& probe, LPTHREAD_START_ROUTINE run) {
     probe.start = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     probe.done = CreateEventW(nullptr, TRUE, TRUE, nullptr);
-    CreateThread(nullptr, 0, run, nullptr, 0, nullptr);
+    probe.thread = CreateThread(nullptr, 0, run, nullptr, 0, nullptr);
 }
 
 // Call before the exit point; suspend_lock_holder then works after it.
