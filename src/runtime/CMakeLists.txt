@@ -7,6 +7,7 @@ add_library(mlt SHARED
   api.cpp
   capture.cpp
   dll_main.cpp
+  exit_gate.cpp
   hooks_iat.cpp
   registry.cpp
   report.cpp

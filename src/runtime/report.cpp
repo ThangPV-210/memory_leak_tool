@@ -10,6 +10,7 @@
 #include "core/formatter.h"
 #include "core/stack_depot.h"
 #include "runtime/capture.h"
+#include "runtime/exit_gate.h"
 #include "runtime/hooks_iat.h"
 #include "runtime/registry.h"
 #include "runtime/runtime.h"
@@ -526,15 +527,19 @@ bool reclaim_exit_locks(bool needs_symbols) {
 }
 
 // Takes no mlt lock and allocates nothing, so orphaned locks cannot stop it.
-void write_exit_snapshot() {
+void write_exit_snapshot(std::string_view reason) {
     std::string_view text = exit_snapshot.text();
-    if (text.empty()) {
-        write_stderr("[mlt] exit report skipped: a terminated thread holds an mlt lock\n");
-        return;
+    char notice[line_capacity];
+    core::Formatter notice_out(notice, text_capacity);
+    notice_out.put(text.empty() ? "[mlt] exit report skipped: " : "[mlt] ");
+    notice_out.put(reason);
+    if (!text.empty()) {
+        notice_out.put(
+            "; printing a snapshot from before DLL destructors ran, so blocks they or other "
+            "threads free are listed too");
     }
-    write_stderr(
-        "[mlt] a terminated thread holds an mlt lock; printing a snapshot from before DLL "
-        "destructors ran, so blocks they or other threads free are listed too\n");
+    notice_out.put('\n');
+    write_stderr({notice, notice_out.length()});
     const RuntimeState& state = runtime_state();
     const ConsoleColor color(state.options.color);
     const ReportOutput output{color.enabled(), state.options.debugger_output};
@@ -564,7 +569,7 @@ void finish_exit_report() {
     }
     const bool has_symbols = exit_point_passed;
     if (!reclaim_exit_locks(has_symbols)) {
-        write_exit_snapshot();
+        write_exit_snapshot("a terminated thread holds an mlt lock");
         return;
     }
     if (has_symbols) {
@@ -604,6 +609,14 @@ void write_exit_report() {
         // DLL destructors may still free blocks, so print after the last one.
         cache_live_symbols();
         write_symbolized_report(true, &exit_snapshot);
+        // The symbols are cached first, since loading them may outlast the gate.
+        if (!close_exit_gate(!guard.entered())) {
+            // The stuck thread may hold the CRT heap lock, which would end the process silently.
+            if (!exit_report_done.exchange(true)) {
+                write_exit_snapshot("a thread is still inside a CRT call after 1 second");
+            }
+            return;
+        }
         exit_point_passed = true;
         if (pending_dll_count() != 0) {
             return;

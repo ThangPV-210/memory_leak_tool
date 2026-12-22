@@ -90,7 +90,11 @@ ReentryGuard::~ReentryGuard() {
     }
 }
 
-void release_reentry_guard() { inside_mlt = false; }
+bool release_reentry_guard() {
+    const bool was_inside = inside_mlt;
+    inside_mlt = false;
+    return was_inside;
+}
 
 bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id) {
     const core::AllocRecord record{size, last_seq.fetch_add(1, std::memory_order_relaxed) + 1,

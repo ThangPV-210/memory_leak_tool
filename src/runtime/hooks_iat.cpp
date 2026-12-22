@@ -12,6 +12,7 @@
 
 #include "core/ptr_table.h"
 #include "runtime/capture.h"
+#include "runtime/exit_gate.h"
 #include "runtime/iat_patch.h"
 #include "runtime/registry.h"
 #include "runtime/report.h"
@@ -111,14 +112,32 @@ void finish_pending(const _onexit_table_t* table) {
     }
 }
 
+// Also passes through the exit gate, unless the hook is nested in another one.
+class HookGuard : public ReentryGuard {
+public:
+    HookGuard() {
+        if (entered()) {
+            slot_ = &enter_hook();
+        }
+    }
+    ~HookGuard() {
+        if (slot_ != nullptr) {
+            leave_hook(*slot_);
+        }
+    }
+
+private:
+    HookSlot* slot_ = nullptr;
+};
+
 // Hooks hold the guard across the real call too, so a hook nested inside it only passes through.
-void record_alloc(const ReentryGuard& guard, void* ptr, std::size_t size) {
+void record_alloc(const HookGuard& guard, void* ptr, std::size_t size) {
     if (guard.entered() && ptr != nullptr) {
         track_block(ptr, size, capture_stack());
     }
 }
 
-void record_free(const ReentryGuard& guard, void* ptr) {
+void record_free(const HookGuard& guard, void* ptr) {
     if (guard.entered() && ptr != nullptr) {
         untrack_block(ptr);
     }
@@ -126,7 +145,7 @@ void record_free(const ReentryGuard& guard, void* ptr) {
 
 template <std::size_t crt>
 void* __cdecl hooked_malloc(std::size_t size) {
-    const ReentryGuard guard;
+    const HookGuard guard;
     void* ptr = real_crt[crt].malloc(size);
     record_alloc(guard, ptr, size);
     return ptr;
@@ -134,7 +153,7 @@ void* __cdecl hooked_malloc(std::size_t size) {
 
 template <std::size_t crt>
 void* __cdecl hooked_calloc(std::size_t count, std::size_t size) {
-    const ReentryGuard guard;
+    const HookGuard guard;
     void* ptr = real_crt[crt].calloc(count, size);
     // A successful calloc means count * size did not overflow.
     record_alloc(guard, ptr, count * size);
@@ -143,7 +162,7 @@ void* __cdecl hooked_calloc(std::size_t count, std::size_t size) {
 
 template <std::size_t crt>
 void* __cdecl hooked_realloc(void* ptr, std::size_t size) {
-    const ReentryGuard guard;
+    const HookGuard guard;
     if (!guard.entered()) {
         return real_crt[crt].realloc(ptr, size);
     }
@@ -162,14 +181,14 @@ void* __cdecl hooked_realloc(void* ptr, std::size_t size) {
 
 template <std::size_t crt>
 void __cdecl hooked_free(void* ptr) {
-    const ReentryGuard guard;
+    const HookGuard guard;
     record_free(guard, ptr);
     real_crt[crt].free(ptr);
 }
 
 template <std::size_t crt>
 void* __cdecl hooked_aligned_malloc(std::size_t size, std::size_t alignment) {
-    const ReentryGuard guard;
+    const HookGuard guard;
     void* ptr = real_crt[crt].aligned_malloc(size, alignment);
     record_alloc(guard, ptr, size);
     return ptr;
@@ -177,14 +196,14 @@ void* __cdecl hooked_aligned_malloc(std::size_t size, std::size_t alignment) {
 
 template <std::size_t crt>
 void __cdecl hooked_aligned_free(void* ptr) {
-    const ReentryGuard guard;
+    const HookGuard guard;
     record_free(guard, ptr);
     real_crt[crt].aligned_free(ptr);
 }
 
 template <std::size_t crt>
 void __cdecl hooked_free_dbg(void* ptr, int block_type) {
-    const ReentryGuard guard;
+    const HookGuard guard;
     record_free(guard, ptr);
     real_crt[crt].free_dbg(ptr, block_type);
 }
@@ -203,13 +222,16 @@ int __cdecl hooked_execute_onexit_table(_onexit_table_t* table) {
 // Global destructors run inside exit, so their frees must be tracked.
 template <std::size_t crt>
 [[noreturn]] void __cdecl hooked_exit(int status) {
-    release_reentry_guard();
+    if (release_reentry_guard()) {
+        leave_hook(current_hook_slot());
+    }
     real_crt[crt].exit(status);
 }
 
 // Pass-through while blocks keep the CRT's own layout.
 template <std::size_t crt>
 std::size_t __cdecl hooked_msize(void* ptr) {
+    const HookGuard guard;
     return real_crt[crt].msize(ptr);
 }
 
