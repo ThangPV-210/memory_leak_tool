@@ -198,11 +198,18 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 - **Đọc lại:** G.4, G.6, G.7, G.8.
 
 ### Sprint 6: Tầng `mlt_new` và phát hiện lỗi. Nhánh `feat/new-layer-error-detection`
-- **Việc cần làm:**
-  - `src/new/mlt_new.cpp`: thay `operator new/delete` đủ mọi biến thể (thường, `[]`, nothrow, aligned, sized).
-  - Phát hiện: mismatch, double free, invalid free, overrun/underrun (guard `0xFD`), tô `0xCD`/`0xDD`.
+- **Phần 1:**
+  - `src/new/mlt_new.cpp`: thay `operator new/delete` đủ mọi biến thể (thường, `[]`, nothrow, aligned, sized), bật bằng target `mlt::new`.
+  - Phát hiện: double free (MLT002), mismatch (MLT003), invalid free (MLT004).
+  - Test tầng 2: mismatch, double_free, invalid_free, aligned_new, nothrow_huge, exception_leak, virtual_dtor_leak, shared_ptr_cycle, global_ctor_leak, và các ca biên của việc phát hiện lỗi.
+- **Phần 2 (hoãn, PR riêng):**
+  - Overrun/underrun (guard `0xFD`), tô `0xCD`/`0xDD`.
   - `quarantine_kb` để bắt UAF; `MLT_TRACK_NEW_LOCATION`; `abort_on_error`.
-- **Test tầng 2:** mismatch, double_free, overrun, underrun, uaf, aligned_new, nothrow_huge, exception_leak, virtual_dtor_leak, shared_ptr_cycle, global_ctor_leak.
+  - Test tầng 2: overrun, underrun, uaf.
+- **Việc tồn đọng từ review:**
+  - Hai thread free cùng một khối gần như cùng lúc vẫn crash trong CRT. Hướng thu hẹp: đánh dấu "đang free" trong freed table, thread thứ hai chờ ngắn cho dấu này tắt rồi mới gọi `HeapValidate`; tốn thêm một lần ghi mỗi lần free, chưa thử.
+  - Freed table không xóa mục khi địa chỉ được cấp lại, nên một invalid free có thể bị ghi nhãn double free.
+  - Mỗi lần free không rõ cặp, ví dụ DLL không link `mlt::new` cấp còn exe `delete`, mlt quét lại bảng import của module. Nên nhớ kết quả theo module; chưa đo.
 - **DoD thêm:** tool không crash ở mọi kịch bản lỗi; có bảng mã lỗi MLT001–MLT00x trong README.
 - **Đọc lại:** A.4–A.8, B.1–B.6, B.10.
 
