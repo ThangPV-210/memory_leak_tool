@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "core/block_kind.h"
 #include "core/raw_allocator.h"
 
 namespace mlt::core {
@@ -11,6 +12,7 @@ struct AllocRecord {
     std::size_t size;
     std::uint64_t seq;
     std::uint32_t stack_id;
+    BlockKind kind = BlockKind::malloc_block;
 };
 
 // Open-addressing map from block address to record; not thread-safe.
