@@ -232,6 +232,10 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 **Backlog sau v1.0** (đề xuất, chưa chốt): báo cáo JSON/HTML, quét reachability (C.6), snapshot/diff cho chương trình chạy lâu, hỗ trợ ARM64.
 - CI: job ASan cho `mlt_core`, chuyển từ Sprint 7 (chủ quyết 22/12, CI vẫn tắt tới sau v1.0).
 
+**Việc tồn đọng từ review**:
+- `stack_walk.cpp` còn ba nhánh chưa có test, bỏ đi thì test vẫn xanh: chặn `StackBase`, bỏ qua code sinh lúc chạy, và đi theo chained info (T-3).
+- `bench_alloc` luôn đo bên không có mlt trước; nên đảo thứ tự xen kẽ theo vòng (T-5).
+
 ## Rủi ro chính
 | Rủi ro | Cách xử lý |
 |---|---|
