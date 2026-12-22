@@ -1,0 +1,42 @@
+function(run)
+  execute_process(COMMAND ${ARGN} RESULT_VARIABLE exit_code OUTPUT_VARIABLE output
+    ERROR_VARIABLE output)
+  if(NOT exit_code STREQUAL "0")
+    list(JOIN ARGN " " command)
+    message(FATAL_ERROR "'${command}' exited with '${exit_code}'\n${output}")
+  endif()
+  set(run_output "${output}" PARENT_SCOPE)
+endfunction()
+
+# Matches the messages of cl, link, MSBuild and CMake, not a path that contains the word.
+function(has_warning output result)
+  if(output MATCHES ": ([Cc]ommand line +)?warning( [A-Z]+[0-9]+)? ?:|(^|\n) *CMake (Deprecation )?Warning")
+    set(${result} TRUE PARENT_SCOPE)
+  else()
+    set(${result} FALSE PARENT_SCOPE)
+  endif()
+endfunction()
+
+function(run_without_warnings)
+  run(${ARGN})
+  has_warning("${run_output}" warns)
+  if(warns)
+    list(JOIN ARGN " " command)
+    message(FATAL_ERROR "'${command}' warns:\n${run_output}")
+  endif()
+endfunction()
+
+function(check_basic_report basic_exe)
+  run("${basic_exe}")
+  if(NOT run_output MATCHES "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====\n[A-Za-z]:[^\n]*[\\/]examples[\\/]basic[\\/]main.cpp[(]6[)]: warning MLT001: 32 bytes in 1 blocks")
+    message(FATAL_ERROR "unexpected report:\n${run_output}")
+  endif()
+endfunction()
+
+# Release builds without debug info name no PDB at all.
+function(check_no_pdb_directory dll)
+  file(STRINGS "${dll}" pdb_path REGEX "[\\/]mlt[.]pdb")
+  if(pdb_path)
+    message(FATAL_ERROR "${dll} looks for its PDB at '${pdb_path}'")
+  endif()
+endfunction()

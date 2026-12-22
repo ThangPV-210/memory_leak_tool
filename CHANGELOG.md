@@ -86,5 +86,9 @@
 - `bench_alloc` (`MLT_BUILD_BENCH`) times malloc/free with and without mlt; see `docs/perf.md`
 - `cmake --install` and `find_package(mlt)`: Debug and Release share one prefix, `mlt.pdb` is the
   separate `symbols` component, and the package does not depend on the build tree
-- `FetchContent` support: mlt leaves the parent project's settings, tests and install rules alone
+- The package includes `LICENSE`; project configs other than Debug, such as Profile, use the Release
+  build of mlt
+- Configuring for anything but x64 stops with an error
+- `FetchContent` support: mlt leaves the parent project's settings, tests and install rules alone,
+  and `mlt.dll` names its PDB without the build directory
 - `examples/basic`, plus VS Code tasks that build and run it

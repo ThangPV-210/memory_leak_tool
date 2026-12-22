@@ -29,6 +29,8 @@ target_include_directories(mlt PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_compile_definitions(mlt PRIVATE MLT_BUILDING_DLL)
 target_link_libraries(mlt PRIVATE mlt_core mlt_iat_patch mlt_report_snapshot mlt_stack_walk
   mlt_compile_options)
+# Keeps the build machine's directory out of mlt.dll.
+target_link_options(mlt PRIVATE /PDBALTPATH:$<TARGET_PDB_FILE_NAME:mlt>)
 
 # Linked into every exe that uses mlt, so the report runs after the user's globals die.
 add_library(mlt_lifetime STATIC lifetime.cpp)
