@@ -8,6 +8,7 @@
 #include <cstddef>
 
 #include "core/stack_depot.h"
+#include "runtime/fill_tracker.h"
 
 namespace mlt::runtime {
 
@@ -15,7 +16,7 @@ namespace {
 
 // Room for the skipped frames when CaptureStackBackTrace does the walk.
 constexpr std::uint32_t skip_allowance = 8;
-constexpr unsigned cache_bits = 13;
+constexpr unsigned cache_bits = 16;
 constexpr std::size_t cache_capacity = std::size_t{1} << cache_bits;
 constexpr unsigned address_bits = 48;
 constexpr std::uint64_t address_mask = (std::uint64_t{1} << address_bits) - 1;
@@ -30,9 +31,13 @@ using RegisterDllNotificationFn = LONG(NTAPI*)(ULONG flags, DllNotificationFn ca
 
 // Address and size share one word, so readers never see half an entry.
 std::atomic<std::uint64_t> frame_cache[cache_capacity];
+FillTracker cache_fills;
 bool cache_enabled = false;
 
 void forget_frame_sizes() {
+    if (!cache_fills.take_needs_clear()) {
+        return;
+    }
     for (std::atomic<std::uint64_t>& slot : frame_cache) {
         slot.store(0, std::memory_order_relaxed);
     }
@@ -119,7 +124,9 @@ std::uint64_t frame_size_of(std::uintptr_t return_address, std::uintptr_t stack_
         has_fixed_size(image_base, function)
             ? unwind_size(image_base, function, return_address, stack_pointer)
             : variable_size;
+    cache_fills.begin_fill();
     slot.store((size << address_bits) | return_address, std::memory_order_relaxed);
+    cache_fills.end_fill();
     return size;
 }
 

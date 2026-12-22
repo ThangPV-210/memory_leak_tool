@@ -34,6 +34,8 @@
 - Known stacks are looked up without the depot lock, so threads no longer queue there
 - Stacks are walked with remembered frame sizes; stacks with alloca, a frame pointer or an exception
   frame still go to `CaptureStackBackTrace`, and a DLL load or unload clears the remembered sizes
+- Room for 65,536 remembered frame sizes (512 KB); a DLL load or unload skips the clear when none are
+  stored
 - 256 registry shards, starting at 128 slots each; the summary's peak is now approximate, printed as
   `peak about X (within 1.0 MB)`, while leaked blocks and bytes stay exact
 - `bench_alloc` (`MLT_BUILD_BENCH`) times malloc/free with and without mlt; see `docs/perf.md`
