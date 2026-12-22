@@ -31,3 +31,7 @@
   skipped whole and named in `[mlt] could not hook <path>`
 - Blocks without a stack are listed as `(unknown stack)`
 - Manual tier: `mlt_manual` scenarios and `examples/vscode` problem matcher
+- `cmake --install` and `find_package(mlt)`: Debug and Release share one prefix, `mlt.pdb` is the
+  separate `symbols` component, and the package does not depend on the build tree
+- `FetchContent` support: mlt leaves the parent project's settings, tests and install rules alone
+- `examples/basic`, plus VS Code tasks that build and run it
