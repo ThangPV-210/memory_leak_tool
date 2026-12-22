@@ -4,6 +4,9 @@ project(mlt VERSION 1.0.0 LANGUAGES CXX)
 if(NOT MSVC)
   message(FATAL_ERROR "mlt supports MSVC only")
 endif()
+if(NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+  message(FATAL_ERROR "mlt supports x64 only, not '${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}'")
+endif()
 
 option(MLT_BUILD_TESTS "Build mlt tests" OFF)
 option(MLT_BUILD_BENCH "Build mlt benchmarks" OFF)
@@ -18,7 +21,11 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 
 add_library(mlt_compile_options INTERFACE)
-target_compile_options(mlt_compile_options INTERFACE /W4 /permissive-)
+target_compile_options(mlt_compile_options INTERFACE /permissive-)
+# A parent's own /W3 would make cl warn about the override (D9025).
+if(PROJECT_IS_TOP_LEVEL)
+  target_compile_options(mlt_compile_options INTERFACE /W4)
+endif()
 
 add_subdirectory(src/core)
 add_subdirectory(src/runtime)

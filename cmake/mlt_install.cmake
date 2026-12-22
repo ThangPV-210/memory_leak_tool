@@ -13,9 +13,8 @@ set_target_properties(mlt_lifetime PROPERTIES INTERFACE_LINK_LIBRARIES "")
 # The package ships mlt.pdb for Release too.
 set_target_properties(mlt mlt_core mlt_iat_patch mlt_report_snapshot mlt_stack_walk PROPERTIES
   MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,Release,RelWithDebInfo>:ProgramDatabase>")
-# PDBALTPATH keeps the build machine's directory out of mlt.dll.
 target_link_options(mlt PRIVATE $<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF>
-  $<$<CONFIG:Release>:/OPT:ICF> /PDBALTPATH:$<TARGET_PDB_FILE_NAME:mlt>)
+  $<$<CONFIG:Release>:/OPT:ICF>)
 # Without debug info the user's linker looks for no compile PDB (LNK4099).
 set_target_properties(mlt_lifetime PROPERTIES MSVC_DEBUG_INFORMATION_FORMAT "")
 
@@ -28,6 +27,7 @@ install(FILES $<TARGET_PDB_FILE:mlt> DESTINATION ${CMAKE_INSTALL_BINDIR}/$<CONFI
   COMPONENT symbols OPTIONAL)
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
   COMPONENT mlt)
+install(FILES ${PROJECT_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR} COMPONENT mlt)
 install(EXPORT mltTargets NAMESPACE mlt:: DESTINATION ${package_dir} COMPONENT mlt)
 
 configure_package_config_file(${CMAKE_CURRENT_LIST_DIR}/mltConfig.cmake.in
