@@ -5,12 +5,11 @@ option(BASIC_FETCH_MLT "Build mlt from source with FetchContent instead of find_
 
 if(BASIC_FETCH_MLT)
   include(FetchContent)
-  FetchContent_Declare(mlt
-    GIT_REPOSITORY https://github.com/ThangPV-210/memory_leak_tool.git
-    GIT_TAG develop)
+  # Outside this repo, use GIT_REPOSITORY and GIT_TAG as shown in the main README.
+  FetchContent_Declare(mlt SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../..)
   FetchContent_MakeAvailable(mlt)
 else()
-  find_package(mlt 0.1 REQUIRED)
+  find_package(mlt 1.0 REQUIRED)
 endif()
 
 add_executable(basic main.cpp)

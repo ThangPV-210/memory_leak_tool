@@ -44,6 +44,19 @@ if(NOT pdb_name STREQUAL "mlt.pdb")
   message(FATAL_ERROR "mlt.dll looks for its PDB at '${pdb_name}'")
 endif()
 
+# 1.x releases stay compatible with each other, but not with other major versions.
+function(check_version requested expected)
+  string(REGEX MATCH "^[0-9]+" PACKAGE_FIND_VERSION_MAJOR ${requested})
+  set(PACKAGE_FIND_VERSION ${requested})
+  include("${prefix}/lib/cmake/mlt/mltConfigVersion.cmake")
+  if(NOT "${PACKAGE_VERSION_COMPATIBLE}" STREQUAL "${expected}")
+    message(FATAL_ERROR "find_package(mlt ${requested}): compatible is '${PACKAGE_VERSION_COMPATIBLE}'")
+  endif()
+endfunction()
+check_version(1.0 TRUE)
+check_version(0.1 FALSE)
+check_version(2.0 FALSE)
+
 run("${CMAKE_COMMAND}" -S "${source_dir}/examples/basic" -B "${work_dir}/build"
   -G "${generator}" -A x64 "-DCMAKE_PREFIX_PATH=${prefix}")
 run("${CMAKE_COMMAND}" --build "${work_dir}/build" --config ${config})

@@ -2,7 +2,7 @@
 
 Thư viện C++ dò memory leak cho Windows/MSVC.
 
-> Trạng thái: đang phát triển (Sprint 3 — báo cáo có `file(line)` click được, tự in khi thoát).
+Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CHANGELOG.md).
 
 ## Yêu cầu
 
@@ -47,7 +47,7 @@ hoặc dời thư mục build. `mlt.pdb` chỉ cần khi debug vào trong `mlt.d
 cmake_minimum_required(VERSION 3.25)
 project(app LANGUAGES CXX)
 
-find_package(mlt 0.1 REQUIRED)
+find_package(mlt 1.0 REQUIRED)
 
 add_executable(app main.cpp)
 target_link_libraries(app PRIVATE mlt::mlt)
@@ -90,7 +90,7 @@ C:\demo\main.cpp(4): warning MLT001: 32 bytes in 1 blocks (32 B each)
 Summary: 32 bytes leaked; peak about 32 B (within 1.0 MB); 1 allocations
 ```
 
-`find_package(mlt 0.1)` nhận mọi bản 0.1.x và từ chối 0.2 trở lên.
+`find_package(mlt 1.0)` nhận mọi bản 1.x và từ chối 2.0 trở lên.
 
 ### Cách 2: `FetchContent`
 
@@ -100,7 +100,7 @@ Không cần cài. Giữ nguyên `CMakeLists.txt` và `main.cpp` ở trên, ch�
 include(FetchContent)
 FetchContent_Declare(mlt
   GIT_REPOSITORY https://github.com/ThangPV-210/memory_leak_tool.git
-  GIT_TAG develop)
+  GIT_TAG v1.0.0)
 FetchContent_MakeAvailable(mlt)
 ```
 

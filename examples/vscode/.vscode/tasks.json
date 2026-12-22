@@ -37,8 +37,7 @@
         "-S", "${workspaceFolder}/../basic",
         "-B", "${workspaceFolder}/../basic/build",
         "-A", "x64",
-        "-DBASIC_FETCH_MLT=ON",
-        "-DFETCHCONTENT_SOURCE_DIR_MLT=${workspaceFolder}/../.."
+        "-DBASIC_FETCH_MLT=ON"
       ],
       "problemMatcher": []
     },

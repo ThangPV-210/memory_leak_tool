@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0] - 2026-12-22
 
 - Project skeleton: CMake, presets, CI, unit test
 - Source layout: module-prefixed includes, shared compile options

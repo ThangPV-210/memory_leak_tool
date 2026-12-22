@@ -33,6 +33,6 @@ install(EXPORT mltTargets NAMESPACE mlt:: DESTINATION ${package_dir} COMPONENT m
 configure_package_config_file(${CMAKE_CURRENT_LIST_DIR}/mltConfig.cmake.in
   ${PROJECT_BINARY_DIR}/mltConfig.cmake INSTALL_DESTINATION ${package_dir})
 write_basic_package_version_file(${PROJECT_BINARY_DIR}/mltConfigVersion.cmake
-  COMPATIBILITY SameMinorVersion)
+  COMPATIBILITY SameMajorVersion)
 install(FILES ${PROJECT_BINARY_DIR}/mltConfig.cmake ${PROJECT_BINARY_DIR}/mltConfigVersion.cmake
   DESTINATION ${package_dir} COMPONENT mlt)
