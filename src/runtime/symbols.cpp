@@ -273,9 +273,13 @@ void cache_frame(std::uintptr_t address, const ResolvedFrame& frame) {
 
 }  // namespace
 
-SymbolSession::SymbolSession(bool cache_only) : cache_only_(cache_only) {
-    AcquireSRWLockExclusive(&symbol_lock);
-    if (cache_only_) {
+SymbolSession::SymbolSession(bool cache_only, SymbolWait wait)
+    : is_open_(TryAcquireSRWLockExclusive(&symbol_lock) != 0), cache_only_(cache_only) {
+    if (!is_open_ && wait == SymbolWait::until_free) {
+        AcquireSRWLockExclusive(&symbol_lock);
+        is_open_ = true;
+    }
+    if (!is_open_ || cache_only_) {
         return;
     }
     if (!init_attempted) {
@@ -286,7 +290,11 @@ SymbolSession::SymbolSession(bool cache_only) : cache_only_(cache_only) {
     }
 }
 
-SymbolSession::~SymbolSession() { ReleaseSRWLockExclusive(&symbol_lock); }
+SymbolSession::~SymbolSession() {
+    if (is_open_) {
+        ReleaseSRWLockExclusive(&symbol_lock);
+    }
+}
 
 ResolvedFrame SymbolSession::resolve(const void* frame) {
     const auto address = reinterpret_cast<std::uintptr_t>(frame);

@@ -198,6 +198,18 @@ foreach(name unjoined_thread_exit held_lock_exit delay_load_exit)
     PASS_REGULAR_EXPRESSION "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}${name}.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: "
     FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;printing a snapshot;exit report skipped;48 B each")
 endforeach()
+# FreeLibrary must not wait for a report that needs the loader lock; mlt.dll prints at its detach.
+add_library(slow_unload_plugin SHARED slow_unload_plugin.cpp)
+target_link_libraries(slow_unload_plugin PRIVATE mlt_compile_options)
+keep_pdb(slow_unload_plugin)
+# On a busy machine the exit report may come first; both reports must be there in any order.
+set(unload_report "[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}slow_unload_plugin.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*${location}unload_during_report.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\n")
+add_mlt_scenario(unload_during_report SOURCES unload_during_report.cpp LIBRARIES delayimp
+  PASS_REGEX "^${unload_report}(SCENARIO OK\n${unload_report}|${unload_report}SCENARIO OK\n)$"
+  FAIL_REGEX "printing a snapshot" "exit report skipped")
+target_link_options(scenario_unload_during_report PRIVATE /DELAYLOAD:mlt.dll)
+add_dependencies(scenario_unload_during_report slow_unload_plugin)
+set_tests_properties(component.unload_during_report PROPERTIES TIMEOUT 30)
 # A thread stuck in the CRT times the gate out; only the debug CRT needs the snapshot at once.
 set(is_debug "$<CONFIG:Debug>")
 add_test(NAME component.stuck_thread_exit

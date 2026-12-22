@@ -596,14 +596,8 @@ void write_error_notice(const core::MemoryError& error) {
 namespace {
 
 // Returns false when the blocks could not be listed.
-bool write_symbolized_report(bool cache_only, ReportSnapshot* snapshot = nullptr) {
+bool write_symbolized_report(SymbolSession& symbols, ReportSnapshot* snapshot = nullptr) {
     const RuntimeState& state = runtime_state();
-    if (!state.is_active) {
-        write_stderr("[mlt] inactive, nothing tracked\n");
-        return false;
-    }
-    // Held for the whole report, so concurrent reports never interleave their lines.
-    SymbolSession symbols(cache_only);
     const ConsoleColor color(state.options.color);
     const ReportOutput output{color.enabled(), state.options.debugger_output, snapshot};
     const bool is_text = state.options.report == core::ReportFormat::text;
@@ -637,8 +631,7 @@ void cache_stack(SymbolSession& symbols, std::uint32_t stack_id) {
     }
 }
 
-// Resolves every live and error stack outside the loader lock, so the deferred report needs no
-// DbgHelp.
+// Runs outside the loader lock, so the deferred report needs no DbgHelp.
 void cache_live_symbols() {
     SymbolSession symbols;
     core::Aggregator aggregator(heap_allocator());
@@ -717,7 +710,14 @@ void finish_exit_report() {
         return;
     }
     if (has_symbols) {
-        write_symbolized_report(true);
+        // FreeLibrary owns the loader lock, which the report that holds the symbols may wait for.
+        SymbolSession symbols(true, SymbolWait::never);
+        if (symbols.is_open()) {
+            write_symbolized_report(symbols);
+        } else {
+            // mlt.dll prints the report when the process detaches it.
+            exit_report_done = false;
+        }
         return;
     }
     // A detach that started waiting has printed the reason already.
@@ -725,6 +725,11 @@ void finish_exit_report() {
         write_fallback_reason();
     }
     write_raw_report(runtime_state());
+}
+
+bool take_exit_snapshot() {
+    SymbolSession symbols(true);
+    return write_symbolized_report(symbols, &exit_snapshot);
 }
 
 void write_pending_warning(std::size_t pending_count) {
@@ -741,7 +746,13 @@ void write_pending_warning(std::size_t pending_count) {
 // Every entry point holds a guard, so blocks DbgHelp allocates during a report are not tracked.
 void write_report() {
     const ReentryGuard guard;
-    write_symbolized_report(false);
+    if (!runtime_state().is_active) {
+        write_stderr("[mlt] inactive, nothing tracked\n");
+        return;
+    }
+    // Held for the whole report, so concurrent reports never interleave their lines.
+    SymbolSession symbols;
+    write_symbolized_report(symbols);
 }
 
 void write_exit_report() {
@@ -752,7 +763,7 @@ void write_exit_report() {
     if (pending_dll_count() != 0) {
         // DLL destructors may still free blocks, so print after the last one.
         cache_live_symbols();
-        exit_snapshot_taken = write_symbolized_report(true, &exit_snapshot);
+        exit_snapshot_taken = take_exit_snapshot();
         // The symbols are cached first, since loading them may outlast the gate.
         if (!close_exit_gate(!guard.entered()) && is_debug_crt_loaded()) {
             // A stuck thread killed with the debug heap lock would end the process silently.

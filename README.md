@@ -23,9 +23,6 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
   handler chạy ở `_set_new_mode(1)` tự free bộ nhớ dự trữ.
 - **Bản Debug có thể mất cả báo cáo lúc thoát** nếu lúc đó thread khác đang kết thúc hoặc đang ở trong `fopen`,
   `fclose`, `fprintf`. Hãy join mọi thread trước khi thoát.
-- **Có thể treo khi `FreeLibrary` và `mlt_report()` chạy cùng lúc ở hai thread lúc chương trình đang thoát.** Báo cáo
-  in từ `FreeLibrary` có thể chờ `mlt_report()` trong khi `mlt_report()` chờ lại nó. Khả năng này tìm thấy khi đọc
-  code, chưa tái hiện được.
 
 **Chưa có:**
 

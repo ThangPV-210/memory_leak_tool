@@ -15,8 +15,6 @@
   affects `new`/`free`, `malloc`/`delete` and `new`/`delete[]`
 - Debug builds can lose the exit report when another thread is ending, or is inside `fopen`, `fclose`
   or `fprintf`, as the process exits
-- A report printed from `FreeLibrary` during exit and a concurrent `mlt_report()` may wait for each
-  other; found by reading the code, not reproduced
 - No detection of buffer overruns or use after free
 - `min_bytes`, `exitcode`, `break_on_alloc` and `quiet` are parsed but have no effect;
   `mlt_set_option`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable` and the
@@ -62,6 +60,8 @@
   `fopen`, `fclose` or `fprintf`, as the process exits
 - `report=msbuild` no longer calls the exit report skipped when the snapshot has no leaks
 - A user DLL unloaded by a live process after the exit point gets the full report, not the snapshot
+- `FreeLibrary` during exit no longer deadlocks with a concurrent `mlt_report()`; the exit report then
+  prints when the process ends
 - Hooks hold the reentry guard across the real CRT call and reports hold it throughout, so a hook
   nested inside the CRT only passes through; `exit` is hooked to drop the guard, so global
   destructors stay tracked when a CRT callback such as a new handler calls `exit`

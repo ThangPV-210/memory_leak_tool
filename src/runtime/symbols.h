@@ -16,19 +16,24 @@ struct ResolvedFrame {
     bool is_library;
 };
 
+enum class SymbolWait { until_free, never };
+
 // Holds the DbgHelp lock for its lifetime; only a cache_only session may run under the loader lock.
 class SymbolSession {
 public:
     // A cache_only session never calls DbgHelp: frames resolved earlier keep file(line),
     // the rest show module+0xOFFSET.
-    explicit SymbolSession(bool cache_only = false);
+    explicit SymbolSession(bool cache_only = false, SymbolWait wait = SymbolWait::until_free);
     ~SymbolSession();
     SymbolSession(const SymbolSession&) = delete;
     SymbolSession& operator=(const SymbolSession&) = delete;
 
+    // False only when another session held the lock and this one must never wait.
+    bool is_open() const { return is_open_; }
     ResolvedFrame resolve(const void* frame);
 
 private:
+    bool is_open_;
     bool cache_only_;
 };
 
