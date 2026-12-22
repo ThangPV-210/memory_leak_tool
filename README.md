@@ -4,6 +4,43 @@ Thư viện C++ dò memory leak cho Windows/MSVC.
 
 Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CHANGELOG.md).
 
+## Hạn chế đã biết ở 1.0.0
+
+Đọc phần này trước khi tin vào báo cáo. Chi tiết về cách mlt hoạt động nằm ở mục [Giới hạn](#giới-hạn).
+
+**Báo cáo có thể sai hoặc thiếu:**
+
+- **Chương trình build bằng `/MT` hoặc `/MTd` vẫn được báo `0 leak groups` dù có leak**, vì mlt không thấy cấp phát
+  nào của nó. mlt chưa in cảnh báo cho trường hợp này. Hãy build bằng `/MD` hoặc `/MDd`.
+- **Chưa theo dõi `HeapAlloc`, và chưa theo dõi DLL nạp trong lúc chương trình đang chạy** (`LoadLibrary`, plugin).
+  Leak ở đó không được báo. Khối do exe cấp rồi được DLL đó free có thể bị báo leak giả.
+- **`_aligned_free` hợp lệ có thể bị báo `MLT004` hoặc `MLT002` giả.** Khi đó mlt bỏ qua lần free, nên khối bị leak
+  thật; bản Debug có lúc treo. Lỗi xảy ra khi mlt còn giữ bản ghi cũ của một khối `malloc` ở đúng chỗ khối aligned
+  được cấp lại, ví dụ chương trình dùng `_recalloc` cùng `_aligned_realloc`, hoặc có DLL chưa được hook. Nếu chương
+  trình của bạn dùng `_aligned_malloc` mà gặp lỗi này, tắt mlt bằng `MLT_OPTIONS=enabled=0`.
+- **`MLT003` có thể là báo giả** khi một khối được free ở nơi mlt không thấy rồi địa chỉ của nó được cấp lại bằng
+  kiểu khác. Đã gặp với `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khi có DLL chưa được hook, và khi new
+  handler chạy ở `_set_new_mode(1)` tự free bộ nhớ dự trữ.
+- **Bản Debug có thể mất cả báo cáo lúc thoát** nếu lúc đó thread khác đang kết thúc hoặc đang ở trong `fopen`,
+  `fclose`, `fprintf`. Hãy join mọi thread trước khi thoát.
+- **Có thể treo khi `FreeLibrary` và `mlt_report()` chạy cùng lúc ở hai thread lúc chương trình đang thoát.** Báo cáo
+  in từ `FreeLibrary` có thể chờ `mlt_report()` trong khi `mlt_report()` chờ lại nó. Khả năng này tìm thấy khi đọc
+  code, chưa tái hiện được.
+
+**Chưa có:**
+
+- Phát hiện ghi tràn khối nhớ và dùng khối nhớ sau khi free. Hãy dùng AddressSanitizer cho hai loại lỗi này.
+- Các option `min_bytes`, `exitcode`, `break_on_alloc`, `quiet`: `MLT_OPTIONS` nhận nhưng chưa có tác dụng.
+- Các hàm `mlt_set_option`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable`, và việc lọc báo giả theo
+  module hệ thống.
+- Target `mlt::new` trong gói cài đặt cho `find_package`. Muốn kiểm `new`/`delete` thì lấy mlt bằng `FetchContent`.
+
+**Hiệu năng:** một cặp `malloc`/`free` 16 B chậm đi khoảng 7,6 đến 8,5 lần khi mọi lần cấp phát đến từ một chỗ, và
+7,8 đến 10,9 lần khi đến từ 256 chỗ. Mốc đặt ra là 6 lần, nên 1.0.0 chưa đạt. Xem [docs/perf.md](docs/perf.md).
+
+**Chưa được test tự động phủ đủ:** `mlt_new.cpp` khác phiên bản với `mlt.dll` (test hiện tại vẫn đạt khi mlt mất dấu
+khối cấp ở tầng khác phiên bản), và `_aligned_free` một khối nằm ở địa chỉ còn bản ghi cũ của `malloc`.
+
 ## Yêu cầu
 
 - Windows x64
@@ -134,7 +171,8 @@ cho phép click vào dòng báo cáo trong VS Code.
 target_link_libraries(app PRIVATE mlt::mlt mlt::new)
 ```
 
-`mlt::new` biên dịch `src/new/mlt_new.cpp` vào chính target đó để thay mọi biến thể của
+`mlt::new` chỉ có khi lấy mlt bằng `FetchContent`; gói cài cho `find_package` chưa có target này. Nó biên dịch
+`src/new/mlt_new.cpp` vào chính target đó để thay mọi biến thể của
 `operator new`/`operator delete`. Đừng link nó nếu target đã tự thay các operator này.
 
 | Mã | Mức | Ý nghĩa | mlt làm gì |
