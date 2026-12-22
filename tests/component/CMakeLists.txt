@@ -223,3 +223,142 @@ set_tests_properties(component.dying_threads_exit PROPERTIES TIMEOUT 300)
 # No semicolon in the regex: CMake would split it into alternatives.
 add_mlt_scenario(threads_leak SOURCES threads_leak.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1,000 blocks, 24,000 bytes ====${location}threads_leak.cpp[(]12[)]: warning MLT001: 24,000 bytes in 1,000 blocks [(]24 B each[)]\n    threads_leak.cpp[(]12[)] run_rounds[^\n]*\nSummary: 24,000 bytes leaked[^\n] peak about 2[34][.][0-9] KB [(]within 1[.]0 MB[)][^\n] 8,000,0[0-9][0-9] allocations\n.*SCENARIO OK")
+# Error report lines: location, title, details and the frame in main, inlined or not.
+set(clean_header "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====")
+set(address "0x[0-9a-f]+")
+function(expect_error out file line text)
+  set(${out} "${${out}}${location}${file}[(]${line}[)]: error ${text}\n    ([^\n]* <- )?${file}[(]${line}[)] main" PARENT_SCOPE)
+endfunction()
+
+# One mismatch per line of main: trivial arrays, arrays with a cookie, both alignments, C calls.
+function(expect_mismatch line size kind form)
+  expect_error(mismatch_regex mismatch.cpp ${line}
+    "MLT003: mismatched free of ${address} [(]${size} B from ${kind} at mismatch.cpp[(]${line}[)], freed with ${form}[)]")
+  set(mismatch_regex "${mismatch_regex}" PARENT_SCOPE)
+endfunction()
+set(array "[[][]]")
+set(mismatch_regex "${clean_header}")
+expect_mismatch(32 32 "new${array}" "delete")
+expect_mismatch(33 4 "new" "delete${array}")
+expect_mismatch(34 24 "malloc" "delete")
+expect_mismatch(35 4 "new" "free")
+expect_mismatch(36 20 "new${array}" "delete")
+expect_mismatch(37 32 "aligned new" "delete")
+expect_mismatch(38 96 "aligned new${array}" "aligned delete")
+expect_mismatch(39 40 "new${array}" "realloc")
+expect_mismatch(41 32 "aligned new" "free")
+expect_mismatch(42 48 "_aligned_malloc" "free")
+expect_mismatch(45 16 "new${array}" "free")
+add_mlt_scenario(mismatch SOURCES mismatch.cpp LIBRARIES mlt::new
+  PASS_REGEX "${mismatch_regex}\nSummary: [^\n]* 11 errors\n.*SCENARIO OK")
+
+# Only delete captures the stack of the first free; the C calls show the allocation instead.
+set(double_free_regex "${clean_header}")
+expect_error(double_free_regex double_free.cpp 9
+  "MLT002: double free of ${address} [(]4 B, freed earlier at double_free.cpp[(]8[)][)]")
+expect_error(double_free_regex double_free.cpp 14
+  "MLT002: double free of ${address} [(]48 B, allocated at double_free.cpp[(]11[)][)]")
+expect_error(double_free_regex double_free.cpp 19
+  "MLT002: double free of ${address} [(]64 B, allocated at double_free.cpp[(]16[)][)]")
+expect_error(double_free_regex double_free.cpp 24
+  "MLT002: double free of ${address} [(]56 B, allocated at double_free.cpp[(]21[)][)]")
+add_mlt_scenario(double_free SOURCES double_free.cpp LIBRARIES mlt::new
+  PASS_REGEX "${double_free_regex}\nSummary: [^\n]* 4 errors\n.*SCENARIO OK")
+add_mlt_scenario(error_no_stack SOURCES double_free.cpp LIBRARIES mlt::new
+  ENVIRONMENT "MLT_OPTIONS=stack_depth=0"
+  PASS_REGEX "\nmlt : error MLT002: double free of ${address} [(]4 B[)]\n    [(]unknown stack[)]\n.* 4 errors\n.*SCENARIO OK")
+
+# Stack, global, inside a block, wild and near-null addresses, and a forged aligned header.
+set(invalid_free_regex "${clean_header}")
+foreach(line 22 23 24 25 26 27 28 31)
+  expect_error(invalid_free_regex invalid_free.cpp ${line}
+    "MLT004: invalid free of ${address} [(]not a live heap block[)]")
+endforeach()
+add_mlt_scenario(invalid_free SOURCES invalid_free.cpp LIBRARIES mlt::new
+  PASS_REGEX "${invalid_free_regex}\nSummary: [^\n]* 8 errors\n.*SCENARIO OK")
+
+# The raw line comes first and once per place; the report counts the repeats.
+add_mlt_scenario(repeated_error SOURCES repeated_error.cpp LIBRARIES mlt::new
+  PASS_REGEX "^[[]mlt[]] MLT002 double free of ${address} at scenario_repeated_error.exe[+]${address}\n[[]mlt[]] active: .*${location}repeated_error.cpp[(][0-9]+[)]: error MLT002: double free of ${address} [(]4 B, freed earlier at repeated_error.cpp[(][0-9]+[)][)], 3 times\n[^\n]*\nSummary: [^\n]* 3 errors\nSCENARIO OK"
+  FAIL_REGEX "[[]mlt[]] MLT[^\n]*\n(.*\n)?[[]mlt[]] MLT" "[[]mlt[]] error")
+add_mlt_scenario(msbuild_errors SOURCES repeated_error.cpp LIBRARIES mlt::new
+  ENVIRONMENT "MLT_OPTIONS=report=msbuild"
+  PASS_REGEX "^[[]mlt[]] MLT002 [^\n]*${location}repeated_error.cpp[(][0-9]+[)]: error MLT002: double free of ${address} [(]4 B, freed earlier at repeated_error.cpp[(][0-9]+[)][)], 3 times\nSCENARIO OK"
+  FAIL_REGEX "====" "Summary:" "[[]mlt[]] error")
+# No exit report after a crash, so the raw line is all that is left.
+add_executable(scenario_error_then_crash error_then_crash.cpp)
+target_link_libraries(scenario_error_then_crash PRIVATE mlt::new mlt_compile_options)
+add_test(NAME component.error_then_crash
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_error_then_crash>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_crash_scenario.cmake)
+set_tests_properties(component.error_then_crash PROPERTIES
+  PASS_REGULAR_EXPRESSION "[[]mlt[]] MLT002 double free of ${address} at scenario_error_then_crash.exe[+]${address}\n"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO;====")
+# Without mlt::new, a double free() is still caught; _Exit leads to the report without symbols.
+add_mlt_scenario(error_fallback SOURCES error_fallback.cpp
+  PASS_REGEX "SCENARIO OK\n.*${clean_header}\nerror MLT002: double free of ${address} [(]48 B, allocated at scenario_error_fallback.exe[+]${address}[)]\n    scenario_error_fallback.exe[+]0x[^\n]*\nSummary: [^\n]* 1 errors")
+# The plugin does not link mlt::new, so its new and delete must not look like mismatches.
+add_library(boundary_plugin SHARED boundary_plugin.cpp)
+target_link_libraries(boundary_plugin PRIVATE mlt_compile_options)
+keep_pdb(boundary_plugin)
+add_mlt_scenario(dll_boundary SOURCES dll_boundary.cpp LIBRARIES boundary_plugin mlt::new
+  PASS_REGEX "hooked 2 modules\n${clean_header}\nSummary: [^\n]* 2 allocations\nSCENARIO OK"
+  FAIL_REGEX "MLT00")
+
+# Live blocks from calls mlt does not hook are freed as usual, without an error.
+add_mlt_scenario(untracked_free SOURCES untracked_free.cpp LIBRARIES mlt::new
+  PASS_REGEX "${clean_header}\nSummary: [^\n]* 0 allocations\n(crt: [^\n]*\n)?SCENARIO OK"
+  FAIL_REGEX "MLT00")
+add_mlt_scenario(aligned_new SOURCES aligned_new.cpp LIBRARIES mlt::new
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 128 bytes ====${location}aligned_new.cpp[(]44[)]: warning MLT001: 128 bytes in 1 blocks [(]128 B each[)]\n    aligned_new.cpp[(]44[)] main\nSummary: [^\n]* 15 allocations\nSCENARIO OK"
+  FAIL_REGEX "error MLT")
+add_mlt_scenario(new_layer_disabled SOURCES aligned_new.cpp LIBRARIES mlt::new
+  ENVIRONMENT "MLT_OPTIONS=enabled=0" PASS_REGEX "^[[]mlt[]] inactive, nothing tracked\nSCENARIO OK")
+add_mlt_scenario(nothrow_huge SOURCES nothrow_huge.cpp LIBRARIES mlt::new
+  PASS_REGEX "${clean_header}\nSummary: [^\n]* 0 allocations\nSCENARIO OK")
+add_mlt_scenario(exception_leak SOURCES exception_leak.cpp LIBRARIES mlt::new
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====${location}exception_leak.cpp[(](5|15)[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    (exception_leak.cpp[(]5[)] load_values <- )?exception_leak.cpp[(]15[)] main\n.*SCENARIO OK")
+add_mlt_scenario(virtual_dtor_leak SOURCES virtual_dtor_leak.cpp LIBRARIES mlt::new
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====${location}virtual_dtor_leak.cpp[(]18[)]: warning MLT001: 48 bytes in 1 blocks [(]48 B each[)]\n    ([^\n]* <- )?virtual_dtor_leak.cpp[(]18[)] main\n.*SCENARIO OK")
+add_mlt_scenario(shared_ptr_cycle SOURCES shared_ptr_cycle.cpp LIBRARIES mlt::new
+  PASS_REGEX "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}shared_ptr_cycle.cpp[(][0-9]+[)]: warning MLT001: 32 bytes in 1 blocks [^\n]*\n[^\n]*shared_ptr_cycle.cpp[(]12[)] main${location}shared_ptr_cycle.cpp[(][0-9]+[)]: warning MLT001: 32 bytes in 1 blocks [^\n]*\n[^\n]*shared_ptr_cycle.cpp[(]13[)] main\n.*SCENARIO OK")
+add_mlt_scenario(global_ctor_leak SOURCES global_ctor_leak.cpp LIBRARIES mlt::new
+  PASS_REGEX "SCENARIO OK\n.*==== mlt: 1 leak groups, 1 blocks, 72 bytes ====${location}global_ctor_leak.cpp[(](6|9)[)]: warning MLT001: 72 bytes in 1 blocks [(]72 B each[)]\n")
+
+# Valid frees of blocks whose address still has the record of an earlier aligned block.
+add_mlt_scenario(stale_record SOURCES stale_record.cpp
+  PASS_REGEX "SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+# Optimized, the plugin's own operator new jumps to malloc and hides that it is not the exe.
+add_library(tail_call_plugin SHARED tail_call_plugin.cpp)
+target_link_libraries(tail_call_plugin PRIVATE mlt_compile_options)
+add_mlt_scenario(tail_call_new SOURCES dll_boundary.cpp LIBRARIES tail_call_plugin mlt::new
+  PASS_REGEX "hooked 2 modules\n${clean_header}\nSummary: [^\n]* 2 allocations\nSCENARIO OK"
+  FAIL_REGEX "MLT00")
+# Wrong addresses inside an array are skipped, even when the data looks like an array cookie.
+add_mlt_scenario(inside_array SOURCES inside_array.cpp LIBRARIES mlt::new
+  PASS_REGEX "==== mlt: 4 leak groups, 4 blocks, 232 bytes ====\n.*inside_array.cpp[(]24[)]: error MLT004: .*inside_array.cpp[(]27[)]: error MLT004: .*inside_array.cpp[(]29[)]: error MLT004: .*inside_array.cpp[(]32[)]: error MLT004: [^\n]*\n[^\n]*\nSummary: [^\n]* 4 errors\n(crt: [^\n]*\n)?SCENARIO OK"
+  FAIL_REGEX "MLT00[23]")
+add_mlt_scenario(throwing_handler SOURCES throwing_handler.cpp LIBRARIES mlt::new
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 77 bytes ====\n.*SCENARIO OK")
+add_mlt_scenario(ltcg_location SOURCES ltcg_location.cpp LIBRARIES mlt::new
+  PASS_REGEX "${location}ltcg_location.cpp[(]4[)]: warning MLT001: 28 bytes in 1 blocks [(]28 B each[)]\n    ltcg_location.cpp[(]4[)] leak_numbers <- ltcg_location.cpp[(]9[)] main${location}ltcg_location.cpp[(]12[)]: error MLT002: double free of ${address} [(]4 B, freed earlier at ltcg_location.cpp[(]11[)][)]\n    ltcg_location.cpp[(]12[)] main\n.*SCENARIO OK")
+target_compile_options(scenario_ltcg_location PRIVATE $<$<CONFIG:Release>:/GL>)
+target_link_options(scenario_ltcg_location PRIVATE $<$<CONFIG:Release>:/LTCG>)
+add_mlt_scenario(generated_code SOURCES generated_code.cpp LIBRARIES mlt::new
+  PASS_REGEX "${clean_header}\nSummary: [^\n]* 1 allocations\nSCENARIO OK")
+# Wrong _aligned_free calls with a header that looks valid, then delete on a cookie array.
+set(aligned_header_regex "${clean_header}")
+foreach(line 42 50 55)
+  expect_error(aligned_header_regex aligned_header.cpp ${line}
+    "MLT004: invalid free of ${address} [(]not a live heap block[)]")
+endforeach()
+expect_error(aligned_header_regex aligned_header.cpp 63
+  "MLT003: mismatched free of ${address} [(]96 B from aligned new${array} at aligned_header.cpp[(]60[)], freed with aligned delete[)]")
+add_mlt_scenario(aligned_header SOURCES aligned_header.cpp LIBRARIES mlt::new
+  PASS_REGEX "${aligned_header_regex}\nSummary: [^\n]* 4 errors\n.*SCENARIO OK")
+add_mlt_scenario(realloc_aligned SOURCES realloc_aligned.cpp
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====\n.*error MLT003: mismatched free of ${address} [(]247 B from _aligned_malloc at realloc_aligned.cpp[(]10[)], freed with realloc[)], 200 times\n.* 200 errors\n(crt: [^\n]*\n)?SCENARIO OK.*${clean_header}")
+add_mlt_scenario(layer_version SOURCES layer_version.cpp
+  PASS_REGEX "^[[]mlt[]] mlt_new.cpp and mlt.dll have different versions; [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n.*SCENARIO OK"
+  FAIL_REGEX "different versions.*different versions" "MLT00[2-9]")
+target_include_directories(scenario_layer_version PRIVATE ${PROJECT_SOURCE_DIR}/src)

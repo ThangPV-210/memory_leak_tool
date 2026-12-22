@@ -19,6 +19,7 @@ target_compile_options(mlt_compile_options INTERFACE /W4 /permissive-)
 
 add_subdirectory(src/core)
 add_subdirectory(src/runtime)
+add_subdirectory(src/new)
 
 if(MLT_BUILD_TESTS)
   enable_testing()

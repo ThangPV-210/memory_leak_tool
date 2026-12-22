@@ -103,9 +103,9 @@ bool release_reentry_guard() {
     return was_inside;
 }
 
-bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id) {
+bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id, core::BlockKind kind) {
     // The CPU clock orders blocks across threads without a counter they would fight over.
-    const core::AllocRecord record{size, __rdtsc(), stack_id};
+    const core::AllocRecord record{size, __rdtsc(), stack_id, kind};
     Shard& shard = shard_of(ptr);
     if (!acquire_lock(shard.lock)) {
         return false;
@@ -150,6 +150,19 @@ bool untrack_block(const void* ptr, core::AllocRecord* removed) {
         *removed = record;
     }
     return true;
+}
+
+bool find_block(const void* ptr, core::AllocRecord& found) {
+    Shard& shard = shard_of(ptr);
+    if (!acquire_lock(shard.lock)) {
+        return false;
+    }
+    const core::AllocRecord* const record = shard.table.find(ptr);
+    if (record != nullptr) {
+        found = *record;
+    }
+    ReleaseSRWLockExclusive(&shard.lock);
+    return record != nullptr;
 }
 
 void for_each_block(BlockVisitor visit, void* context) {

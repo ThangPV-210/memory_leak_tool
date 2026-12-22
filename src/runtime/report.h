@@ -2,10 +2,14 @@
 
 #include <string_view>
 
+#include "core/error_log.h"
+
 namespace mlt::runtime {
 
 // Writes straight to the stderr handle; safe under the loader lock.
 void write_stderr(std::string_view text);
+// One line without symbols, written while the bad call is still running.
+void write_error_notice(const core::MemoryError& error);
 // Prints live blocks grouped by stack with source lines; never call under the loader lock.
 void write_report();
 // Runs once from the exe's lifetime object; defers printing while user DLL destructors are pending.

@@ -5,6 +5,7 @@
 #include "runtime/capture.h"
 #include "runtime/hooks_iat.h"
 #include "runtime/registry.h"
+#include "runtime/release_check.h"
 #include "runtime/report.h"
 #include "runtime/runtime.h"
 
@@ -63,6 +64,7 @@ void initialize(HMODULE self_module) {
         write_stderr("[mlt] init failed, leak tracking is off\n");
         return;
     }
+    init_release_check(self_module);
     state.hooked_module_count = install_iat_hooks(self_module, state.options.hook_system_modules);
     state.is_active = true;
 }

@@ -7,7 +7,6 @@
 #include <atomic>
 #include <cstddef>
 
-#include "core/stack_depot.h"
 #include "runtime/fill_tracker.h"
 
 namespace mlt::runtime {
@@ -170,9 +169,8 @@ __declspec(noinline) std::uint32_t walk_stack(CodeRange skipped, const void** fr
         return count;
     }
 
-    void* captured[core::max_stack_depth + skip_allowance];
-    const std::uint32_t wanted =
-        capacity < core::max_stack_depth ? capacity : core::max_stack_depth;
+    void* captured[max_walk_depth + skip_allowance];
+    const std::uint32_t wanted = capacity < max_walk_depth ? capacity : max_walk_depth;
     const std::uint32_t captured_count =
         CaptureStackBackTrace(1, wanted + skip_allowance, captured, nullptr);
     std::uint32_t first = 0;

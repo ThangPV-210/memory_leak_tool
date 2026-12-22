@@ -2,7 +2,13 @@
 
 #include <cstdint>
 
+#include "core/stack_depot.h"
+
 namespace mlt::runtime {
+
+// Room for the frames of operator new above its caller.
+constexpr std::uint32_t caller_allowance = 8;
+constexpr std::uint32_t max_walk_depth = core::max_stack_depth + caller_allowance;
 
 struct CodeRange {
     std::uintptr_t begin;

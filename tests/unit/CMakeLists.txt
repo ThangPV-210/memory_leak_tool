@@ -5,8 +5,11 @@ add_library(mlt_unit_asm OBJECT frame_pointer_call.asm)
 
 add_executable(mlt_unit_tests
   aggregator_test.cpp
+  block_kind_test.cpp
+  error_log_test.cpp
   fill_tracker_test.cpp
   formatter_test.cpp
+  freed_table_test.cpp
   iat_patch_test.cpp
   option_parser_test.cpp
   ptr_table_test.cpp

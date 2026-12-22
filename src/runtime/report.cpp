@@ -12,6 +12,7 @@
 #include "runtime/exit_gate.h"
 #include "runtime/hooks_iat.h"
 #include "runtime/registry.h"
+#include "runtime/release_check.h"
 #include "runtime/report_snapshot.h"
 #include "runtime/runtime.h"
 #include "runtime/symbols.h"
@@ -28,6 +29,7 @@ constexpr std::size_t text_capacity = line_capacity - 1;
 
 constexpr const char* style_bold = "\x1b[1m";
 constexpr const char* style_warning = "\x1b[33m";
+constexpr const char* style_error = "\x1b[31m";
 constexpr const char* style_reset = "\x1b[0m";
 
 std::atomic<bool> exit_report_done{false};
@@ -227,75 +229,87 @@ void put_group_size(core::Formatter& out, const core::LeakGroup& group) {
     out.put(" each)");
 }
 
-// First user frame with a source line becomes the clickable path(line) location.
-void write_group(const ReportOutput& output, SymbolSession& symbols, const core::LeakGroup& group,
-                 bool with_stack) {
-    const void* frames[core::max_stack_depth];
-    const std::uint32_t depth = copy_stack(group.stack_id, frames, core::max_stack_depth);
-    ResolvedFrame resolved[core::max_stack_depth];
-    const ResolvedFrame* location = nullptr;
+struct ResolvedStack {
+    ResolvedFrame frames[core::max_stack_depth];
+    std::uint32_t depth = 0;
     std::uint32_t user_frame_count = 0;
-    for (std::uint32_t index = 0; index < depth; ++index) {
-        resolved[index] = symbols.resolve(frames[index]);
-        if (resolved[index].is_library) {
+    // First user frame with a source line; null when there is none.
+    const ResolvedFrame* location = nullptr;
+};
+
+void resolve_stack(SymbolSession& symbols, std::uint32_t stack_id, ResolvedStack& stack) {
+    const void* frames[core::max_stack_depth];
+    stack.depth = copy_stack(stack_id, frames, core::max_stack_depth);
+    for (std::uint32_t index = 0; index < stack.depth; ++index) {
+        stack.frames[index] = symbols.resolve(frames[index]);
+        if (stack.frames[index].is_library) {
             continue;
         }
-        ++user_frame_count;
-        if (location == nullptr && *resolved[index].file != '\0') {
-            location = &resolved[index];
+        ++stack.user_frame_count;
+        if (stack.location == nullptr && *stack.frames[index].file != '\0') {
+            stack.location = &stack.frames[index];
         }
     }
+}
 
+// Starts a diagnostic with the clickable path(line) location.
+void put_location(core::Formatter& out, const ResolvedStack& stack) {
+    if (stack.location != nullptr) {
+        out.put(stack.location->file);
+        out.put('(');
+        out.put_decimal(stack.location->line);
+        out.put(')');
+    } else {
+        out.put("mlt ");
+    }
+    out.put(": ");
+}
+
+void write_chain(const ReportOutput& output, const ResolvedStack& stack) {
+    char line[line_capacity];
+    core::Formatter chain(line, text_capacity);
+    chain.put("    ");
+    if (stack.depth == 0) {
+        chain.put("(unknown stack)");
+    }
+    // Library frames are dropped unless nothing else is left to show.
+    const bool user_frames_only = stack.user_frame_count != 0;
+    bool is_first = true;
+    for (std::uint32_t index = 0; index < stack.depth; ++index) {
+        if (user_frames_only && stack.frames[index].is_library) {
+            continue;
+        }
+        if (!is_first) {
+            chain.put(" <- ");
+        }
+        put_resolved_frame(chain, stack.frames[index]);
+        is_first = false;
+    }
+    emit_line(output, line, chain);
+}
+
+void write_group(const ReportOutput& output, SymbolSession& symbols, const core::LeakGroup& group,
+                 bool with_stack) {
+    ResolvedStack stack;
+    resolve_stack(symbols, group.stack_id, stack);
     char line[line_capacity];
     core::Formatter diagnostic(line, text_capacity);
-    if (location != nullptr) {
-        diagnostic.put(location->file);
-        diagnostic.put('(');
-        diagnostic.put_decimal(location->line);
-        diagnostic.put(')');
-    } else {
-        diagnostic.put("mlt ");
-    }
-    diagnostic.put(": ");
+    put_location(diagnostic, stack);
     put_style(diagnostic, output, style_warning);
     diagnostic.put("warning MLT001");
     put_style(diagnostic, output, style_reset);
     diagnostic.put(": ");
     put_group_size(diagnostic, group);
     emit_line(output, line, diagnostic);
-    if (!with_stack) {
-        return;
+    if (with_stack) {
+        write_chain(output, stack);
     }
-
-    core::Formatter chain(line, text_capacity);
-    chain.put("    ");
-    if (depth == 0) {
-        chain.put("(unknown stack)");
-    }
-    // Library frames are dropped unless nothing else is left to show.
-    const bool user_frames_only = user_frame_count != 0;
-    bool is_first = true;
-    for (std::uint32_t index = 0; index < depth; ++index) {
-        if (user_frames_only && resolved[index].is_library) {
-            continue;
-        }
-        if (!is_first) {
-            chain.put(" <- ");
-        }
-        put_resolved_frame(chain, resolved[index]);
-        is_first = false;
-    }
-    emit_line(output, line, chain);
 }
 
-void write_raw_group(const ReportOutput& output, const core::LeakGroup& group) {
+void write_raw_chain(const ReportOutput& output, std::uint32_t stack_id) {
     char line[line_capacity];
-    core::Formatter size_out(line, text_capacity);
-    put_group_size(size_out, group);
-    emit_line(output, line, size_out);
-
     const void* frames[core::max_stack_depth];
-    const std::uint32_t depth = copy_stack(group.stack_id, frames, core::max_stack_depth);
+    const std::uint32_t depth = copy_stack(stack_id, frames, core::max_stack_depth);
     core::Formatter stack_out(line, text_capacity);
     stack_out.put("    ");
     if (depth == 0) {
@@ -308,6 +322,132 @@ void write_raw_group(const ReportOutput& output, const core::LeakGroup& group) {
         put_frame(stack_out, frames[index]);
     }
     emit_line(output, line, stack_out);
+}
+
+void write_raw_group(const ReportOutput& output, const core::LeakGroup& group) {
+    char line[line_capacity];
+    core::Formatter size_out(line, text_capacity);
+    put_group_size(size_out, group);
+    emit_line(output, line, size_out);
+    write_raw_chain(output, group.stack_id);
+}
+
+// Puts " at " and the place a stack starts, or nothing for an unknown stack.
+void put_place(core::Formatter& out, SymbolSession* symbols, std::uint32_t stack_id) {
+    if (symbols != nullptr) {
+        ResolvedStack stack;
+        resolve_stack(*symbols, stack_id, stack);
+        if (stack.location != nullptr) {
+            out.put(" at ");
+            out.put(file_name_of(stack.location->file));
+            out.put('(');
+            out.put_decimal(stack.location->line);
+            out.put(')');
+            return;
+        }
+    }
+    const void* first_frame = nullptr;
+    if (copy_stack(stack_id, &first_frame, 1) == 1) {
+        out.put(" at ");
+        put_frame(out, first_frame);
+    }
+}
+
+void put_error_code(core::Formatter& out, core::ErrorCode code) {
+    out.put("MLT00");
+    out.put_decimal(static_cast<std::uint64_t>(code));
+}
+
+void put_error_title(core::Formatter& out, const core::MemoryError& error) {
+    switch (error.code) {
+        case core::ErrorCode::double_free:
+            out.put("double free of ");
+            break;
+        case core::ErrorCode::mismatched_free:
+            out.put("mismatched free of ");
+            break;
+        case core::ErrorCode::invalid_free:
+            out.put("invalid free of ");
+            break;
+    }
+    put_hex(out, reinterpret_cast<std::uintptr_t>(error.ptr));
+}
+
+// Null symbols keep every place in the raw module+0xOFFSET form.
+void put_error_details(core::Formatter& out, SymbolSession* symbols,
+                       const core::MemoryError& error) {
+    out.put(" (");
+    if (error.code == core::ErrorCode::invalid_free) {
+        out.put("not a live heap block");
+    } else {
+        out.put_bytes(error.size);
+    }
+    if (error.code == core::ErrorCode::mismatched_free) {
+        out.put(" from ");
+        out.put(core::name_of(error.kind));
+        put_place(out, symbols, error.alloc_stack_id);
+        out.put(", freed with ");
+        out.put(core::name_of(error.form));
+    } else if (error.code == core::ErrorCode::double_free) {
+        const bool knows_free = error.free_stack_id != core::invalid_stack_id;
+        const std::uint32_t stack_id = knows_free ? error.free_stack_id : error.alloc_stack_id;
+        if (stack_id != core::invalid_stack_id) {
+            out.put(knows_free ? ", freed earlier" : ", allocated");
+            put_place(out, symbols, stack_id);
+        }
+    }
+    out.put(')');
+    if (error.count > 1) {
+        out.put(", ");
+        out.put_thousands(error.count);
+        out.put(" times");
+    }
+}
+
+// Null symbols print the raw form, for reports that must not call DbgHelp.
+void write_error(const ReportOutput& output, SymbolSession* symbols, const core::MemoryError& error,
+                 bool with_stack) {
+    char line[line_capacity];
+    core::Formatter diagnostic(line, text_capacity);
+    ResolvedStack stack;
+    if (symbols != nullptr) {
+        resolve_stack(*symbols, error.stack_id, stack);
+        put_location(diagnostic, stack);
+    }
+    put_style(diagnostic, output, style_error);
+    diagnostic.put("error ");
+    put_error_code(diagnostic, error.code);
+    put_style(diagnostic, output, style_reset);
+    diagnostic.put(": ");
+    put_error_title(diagnostic, error);
+    put_error_details(diagnostic, symbols, error);
+    emit_line(output, line, diagnostic);
+    if (!with_stack) {
+        return;
+    }
+    if (symbols != nullptr) {
+        write_chain(output, stack);
+    } else {
+        write_raw_chain(output, error.stack_id);
+    }
+}
+
+void write_errors(const ReportOutput& output, SymbolSession* symbols, bool with_stack) {
+    const ErrorCounts counts = error_counts();
+    core::MemoryError error{};
+    for (std::size_t index = 0; index < counts.listed; ++index) {
+        if (copy_error(index, error)) {
+            write_error(output, symbols, error, with_stack);
+        }
+    }
+    if (counts.dropped != 0) {
+        char line[line_capacity];
+        core::Formatter dropped(line, text_capacity);
+        dropped.put("... ");
+        dropped.put_thousands(counts.dropped);
+        dropped.put(" more errors not listed");
+        emit_line(output, line, dropped);
+    }
 }
 
 void add_block(const void* ptr, const core::AllocRecord& record, void* aggregator) {
@@ -392,6 +532,12 @@ void write_summary(const ReportOutput& output, const core::Aggregator& aggregato
     summary.put("; ");
     summary.put_thousands(stats.total_allocs);
     summary.put(" allocations");
+    const std::uint64_t error_count = error_counts().total;
+    if (error_count != 0) {
+        summary.put("; ");
+        summary.put_thousands(error_count);
+        summary.put(" errors");
+    }
     put_style(summary, output, style_reset);
     emit_line(output, line, summary);
 }
@@ -409,6 +555,7 @@ void write_raw_report(const RuntimeState& state) {
         write_raw_group(output, aggregator.group(index));
     }
     write_hidden_groups(output, aggregator, shown_count);
+    write_errors(output, nullptr, true);
     write_summary(output, aggregator);
 }
 
@@ -429,6 +576,21 @@ void write_stderr(std::string_view text) {
     }
     DWORD written = 0;
     WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+}
+
+// Runs inside a free hook, maybe under the loader lock, so the line is built on the stack.
+void write_error_notice(const core::MemoryError& error) {
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] ");
+    // Without "error MLT00x:", or MSBuild would count this line as a second error.
+    put_error_code(notice, error.code);
+    notice.put(' ');
+    put_error_title(notice, error);
+    notice.put(" at ");
+    put_frame(notice, error.caller);
+    notice.put('\n');
+    write_stderr({line, notice.length()});
 }
 
 namespace {
@@ -460,26 +622,37 @@ bool write_symbolized_report(bool cache_only, ReportSnapshot* snapshot = nullptr
         write_group(output, symbols, aggregator.group(index), is_text);
     }
     write_hidden_groups(output, aggregator, shown_count);
+    write_errors(output, &symbols, is_text);
     if (is_text) {
         write_summary(output, aggregator);
     }
     return true;
 }
 
-// Resolves every live stack outside the loader lock, so the deferred report needs no DbgHelp.
+void cache_stack(SymbolSession& symbols, std::uint32_t stack_id) {
+    const void* frames[core::max_stack_depth];
+    const std::uint32_t depth = copy_stack(stack_id, frames, core::max_stack_depth);
+    for (std::uint32_t index = 0; index < depth; ++index) {
+        symbols.resolve(frames[index]);
+    }
+}
+
+// Resolves every live and error stack outside the loader lock, so the deferred report needs no
+// DbgHelp.
 void cache_live_symbols() {
     SymbolSession symbols;
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
         return;
     }
-    const void* frames[core::max_stack_depth];
     for (std::size_t index = 0; index < aggregator.group_count(); ++index) {
-        const std::uint32_t depth =
-            copy_stack(aggregator.group(index).stack_id, frames, core::max_stack_depth);
-        for (std::uint32_t frame = 0; frame < depth; ++frame) {
-            symbols.resolve(frames[frame]);
-        }
+        cache_stack(symbols, aggregator.group(index).stack_id);
+    }
+    core::MemoryError error{};
+    for (std::size_t index = 0; copy_error(index, error); ++index) {
+        cache_stack(symbols, error.stack_id);
+        cache_stack(symbols, error.alloc_stack_id);
+        cache_stack(symbols, error.free_stack_id);
     }
 }
 

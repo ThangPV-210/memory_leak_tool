@@ -19,7 +19,9 @@ add_library(mlt SHARED
   dll_main.cpp
   exit_gate.cpp
   hooks_iat.cpp
+  new_layer.cpp
   registry.cpp
+  release_check.cpp
   report.cpp
   symbols.cpp)
 add_library(mlt::mlt ALIAS mlt)
