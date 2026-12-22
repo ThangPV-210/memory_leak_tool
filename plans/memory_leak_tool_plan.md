@@ -184,6 +184,16 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - Cân nhắc tạm tắt guard quanh lời gọi thật trong `hooked_execute_onexit_table`, để phủ phần destructor của DLL khi `_exit`, `quick_exit`, `ExitProcess` được gọi từ trong callback. Việc này thêm API cho guard, nên khi bắt tay làm phải trình chủ quyết trước.
   - Test phía `_free_dbg`, ví dụ `delete` trong alloc hook của debug CRT. Hiện bỏ guard ở `hooked_free_dbg` thì không test nào đỏ.
   - Slot `exit` cũng tính vào giới hạn 1024 slot (`max_patched_slots`, M2), mỗi module thêm tối đa 1 slot: gộp vào đợt sửa M2.
+  - PR riêng, làm sau: gửi cả dòng `[mlt] could not hook <path>` ra debugger qua `OutputDebugStringA`, theo option `debugger_output` như báo cáo leak. App GUI chạy trong IDE không có console thì hiện không thấy cảnh báo này.
+  - Việc tồn đọng từ review. **Làm sớm nhất là hai mục đầu**, các mục còn lại làm khi chạm tới phần liên quan:
+    - **Sớm nhất:** thêm một scenario chạy với `MLT_OPTIONS=hook_system_modules=1` và `FAIL_REGULAR_EXPRESSION "could not hook"`, để bắt cảnh báo in thừa (in cả khi module không import hàm CRT nào, hoặc in hai lần). Hiện hai mutant này sống.
+    - **Sớm nhất:** bỏ `\n` đầu regex của `acg_skip`, hoặc đổi thành `(^|\n)`. CMake bỏ newline đầu tiên sau `[=[`, nên `\n` hiện không có tác dụng.
+    - `acg_skip` không kiểm đường rollback, vì dưới ACG lần ghi đầu đã lỗi nên chưa slot nào được ghi. Rollback được phủ ở tầng 1 bởi unit test IAT, `acg_skip` chỉ giữ dòng cảnh báo ở nhánh rollback.
+    - Nhánh vượt giới hạn 1024 slot: trạng thái `over_limit` được phủ ở tầng 1, nhưng lời gọi `warn_not_hooked` ở nhánh này chưa có test (mutant bỏ cảnh báo vẫn sống). Phụ thuộc quyết định giữ hay bỏ giới hạn.
+    - Path từ 1024 đơn vị UTF-16 trở lên bị cắt giữa tên mà không có dấu hiệu nào, ví dụ `...`. Rất hiếm, chủ có thể chấp nhận.
+    - Chạm giới hạn 1024 thì mỗi module sau đó in một dòng; cân nhắc gộp thành một dòng tổng. Phụ thuộc quyết định giữ hay bỏ giới hạn.
+    - Câu chữ README/CHANGELOG: "vượt giới hạn 1024 slot" dễ hiểu nhầm là giới hạn theo module. Sửa thành "khi tổng số slot đã hook trong process chạm giới hạn 1024".
+    - Quy trình: tiêu đề PR nên khớp loại commit bên trong.
 - **Test tầng 2:** heap_alloc_leak, dll_dynamic_leak, dll_mt_warning, getprocaddress_malloc.
 - **Đọc lại:** G.4, G.6, G.7, G.8.
 
