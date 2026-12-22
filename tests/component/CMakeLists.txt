@@ -136,5 +136,6 @@ add_mlt_scenario(new_handler_exit SOURCES new_handler_exit.cpp LIBRARIES global_
   FAIL_REGEX "48 bytes" "64 bytes in" "report has no symbols")
 
 # 8 threads make 1,000,000 blocks each and one thread keeps every 1000th; the last digits are std::thread's own blocks.
+# No semicolon in the regex: CMake would split it into alternatives.
 add_mlt_scenario(threads_leak SOURCES threads_leak.cpp
-  PASS_REGEX "==== mlt: 1 leak groups, 1,000 blocks, 24,000 bytes ====${location}threads_leak.cpp[(]12[)]: warning MLT001: 24,000 bytes in 1,000 blocks [(]24 B each[)]\n    threads_leak.cpp[(]12[)] run_rounds[^\n]*\nSummary: 24,000 bytes leaked; [^\n]*; 8,000,0[0-9][0-9] allocations\n.*SCENARIO OK")
+  PASS_REGEX "==== mlt: 1 leak groups, 1,000 blocks, 24,000 bytes ====${location}threads_leak.cpp[(]12[)]: warning MLT001: 24,000 bytes in 1,000 blocks [(]24 B each[)]\n    threads_leak.cpp[(]12[)] run_rounds[^\n]*\nSummary: 24,000 bytes leaked[^\n] peak about 2[34][.][0-9] KB [(]within 1[.]0 MB[)][^\n] 8,000,0[0-9][0-9] allocations\n.*SCENARIO OK")
