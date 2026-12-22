@@ -88,6 +88,11 @@ add_test(NAME component.dynamic_unload
   COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_dynamic_unload>
           "-Dexit_message=no exit hook in the exe"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+target_include_directories(scenario_dynamic_unload PRIVATE ${PROJECT_SOURCE_DIR}/src)
+# A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
+set_tests_properties(component.dynamic_unload PROPERTIES
+  PASS_REGULAR_EXPRESSION "\nerror MLT003: mismatched free of 0x[0-9a-f]+ [(]24 B from new[^\n]*, freed with delete[[][]][)]\n"
+  FAIL_REGULAR_EXPRESSION "CMake Error")
 
 # Under ACG the plugin's executable IAT page cannot be patched, so mlt skips it and says so.
 add_executable(scenario_acg_skip acg_skip.cpp)
@@ -100,7 +105,8 @@ add_test(NAME component.acg_skip
 # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
 set_tests_properties(component.acg_skip PROPERTIES
   PASS_REGULAR_EXPRESSION "\n[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n"
-  FAIL_REGULAR_EXPRESSION "CMake Error")
+  FAIL_REGULAR_EXPRESSION "CMake Error;MLT00[2-9]")
+target_include_directories(scenario_acg_skip PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 # A plugin global frees its 48 B block in its destructor, after the exe's exit report point.
 # The exe imports the plugin before mlt.dll, so the exit report waits for its destructors.
@@ -138,9 +144,9 @@ add_mlt_scenario(nested_crt_call SOURCES nested_crt_call.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}nested_crt_call.cpp[(]23[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n    nested_crt_call.cpp[(]23[)] main\n.*SCENARIO OK"
   FAIL_REGEX "48 bytes")
 
-# Only the debug CRT calls back inside free; a free there is not untracked, so the block stays listed.
+# Only the debug CRT calls back inside free; a free there is untracked like any other.
 add_mlt_scenario(nested_crt_free SOURCES nested_crt_free.cpp CONFIGURATIONS Debug
-  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====${location}nested_crt_free.cpp[(]26[)]: warning MLT001: 48 bytes in 1 blocks [(]48 B each[)]\n    nested_crt_free.cpp[(]26[)] main\n.*SCENARIO OK")
+  PASS_REGEX "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====\nSummary: .*SCENARIO OK")
 
 # The new handler calls exit() inside malloc; exe (64 B) and plugin (48 B) globals still free theirs.
 add_mlt_scenario(new_handler_exit SOURCES new_handler_exit.cpp LIBRARIES global_plugin
@@ -339,6 +345,9 @@ add_mlt_scenario(global_ctor_leak SOURCES global_ctor_leak.cpp LIBRARIES mlt::ne
 # Valid frees of blocks whose address still has the record of an earlier aligned block.
 add_mlt_scenario(stale_record SOURCES stale_record.cpp
   PASS_REGEX "SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+# The same with a record of an earlier malloc block, at the aligned block or at its base.
+add_mlt_scenario(stale_base SOURCES stale_base.cpp
+  PASS_REGEX "SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
 # Optimized, the plugin's own operator new jumps to malloc and hides that it is not the exe.
 add_library(tail_call_plugin SHARED tail_call_plugin.cpp)
 target_link_libraries(tail_call_plugin PRIVATE mlt_compile_options)
@@ -359,18 +368,18 @@ add_mlt_scenario(generated_code SOURCES generated_code.cpp LIBRARIES mlt::new
   PASS_REGEX "${clean_header}\nSummary: [^\n]* 1 allocations\nSCENARIO OK")
 # Wrong _aligned_free calls with a header that looks valid, then delete on a cookie array.
 set(aligned_header_regex "${clean_header}")
-foreach(line 42 50 55)
+foreach(line 43 48)
   expect_error(aligned_header_regex aligned_header.cpp ${line}
     "MLT004: invalid free of ${address} [(]not a live heap block[)]")
 endforeach()
-expect_error(aligned_header_regex aligned_header.cpp 63
-  "MLT003: mismatched free of ${address} [(]96 B from aligned new${array} at aligned_header.cpp[(]60[)], freed with aligned delete[)]")
+expect_error(aligned_header_regex aligned_header.cpp 56
+  "MLT003: mismatched free of ${address} [(]96 B from aligned new${array} at aligned_header.cpp[(]53[)], freed with aligned delete[)]")
 add_mlt_scenario(aligned_header SOURCES aligned_header.cpp LIBRARIES mlt::new
-  PASS_REGEX "${aligned_header_regex}\nSummary: [^\n]* 4 errors\n.*SCENARIO OK")
+  PASS_REGEX "${aligned_header_regex}\nSummary: [^\n]* 3 errors\n.*SCENARIO OK")
 add_mlt_scenario(realloc_aligned SOURCES realloc_aligned.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====\n.*error MLT003: mismatched free of ${address} [(]247 B from _aligned_malloc at realloc_aligned.cpp[(]10[)], freed with realloc[)], 200 times\n.* 200 errors\n(crt: [^\n]*\n)?SCENARIO OK.*${clean_header}")
 add_mlt_scenario(layer_version SOURCES layer_version.cpp
-  PASS_REGEX "^[[]mlt[]] mlt_new.cpp and mlt.dll have different versions; [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n.*SCENARIO OK"
+  PASS_REGEX "^[[]mlt[]] mlt_new.cpp and mlt.dll have different versions[;] [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n.*SCENARIO OK"
   FAIL_REGEX "different versions.*different versions" "MLT00[2-9]")
 target_include_directories(scenario_layer_version PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
@@ -467,3 +476,37 @@ add_debugger_test(not_hooked_debugger scenario_acg_skip "debugger_output=1"
   "could not hook.*could not hook")
 add_debugger_test(not_hooked_debugger_off scenario_acg_skip "debugger_output=0"
   "program exited with 0\n" "[[]mlt[]]")
+
+# Once two layer versions are seen, only pairs of new and delete are certain among plain blocks.
+add_mlt_scenario(mixed_layers SOURCES mixed_layers.cpp LIBRARIES mlt::new
+  PASS_REGEX "${clean_header}\n[^\n]*mixed_layers.cpp[(][0-9]+[)]: error MLT003: mismatched free of ${address} [(]4 B from new at mixed_layers.cpp[(][0-9]+[)], freed with delete${array}[)]\n[^\n]*\nSummary: [^\n]* 1 errors\nSCENARIO OK")
+target_include_directories(scenario_mixed_layers PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
+# A DLL without hooks frees tracked blocks and reuses their addresses; only certain errors are left.
+# The leak is the false one the README warns about: the array whose address goes to no other start.
+add_library(late_plugin SHARED late_plugin.cpp)
+target_link_libraries(late_plugin PRIVATE mlt_compile_options)
+set(certain_errors "==== mlt: 1 leak groups, 1 blocks, 96 bytes ====\n.*error MLT003: mismatched free of ${address} [(]20 B from new${array}[^\n]*, freed with delete[)]\n.*error MLT003: mismatched free of ${address} [(]48 B from _aligned_malloc[^\n]*, freed with free[)]\n.*error MLT002: double free of .*error MLT004: invalid free of [^\n]*\n[^\n]*\nSummary: [^\n]* 4 errors\nSCENARIO OK")
+add_mlt_scenario(late_dll SOURCES late_dll.cpp LIBRARIES mlt::new
+  PASS_REGEX "${certain_errors}")
+add_dependencies(scenario_late_dll late_plugin)
+add_test(NAME component.late_dll_unloaded COMMAND scenario_late_dll unload)
+# Without stacks the DLL must still be noticed.
+add_test(NAME component.late_dll_no_stack COMMAND scenario_late_dll)
+set_tests_properties(component.late_dll_no_stack PROPERTIES ENVIRONMENT "MLT_OPTIONS=stack_depth=0")
+set_tests_properties(component.late_dll_unloaded component.late_dll_no_stack PROPERTIES
+  PASS_REGULAR_EXPRESSION "${certain_errors}"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+# A hooked DLL and a Windows DLL loaded late must not silence any mismatch.
+set(dll_mismatch_regex "hooked 2 modules\n${clean_header}")
+expect_error(dll_mismatch_regex dll_mismatch.cpp 14
+  "MLT003: mismatched free of ${address} [(]4 B from new at dll_mismatch.cpp[(]13[)], freed with free[)]")
+expect_error(dll_mismatch_regex dll_mismatch.cpp 16
+  "MLT003: mismatched free of ${address} [(]24 B from malloc at dll_mismatch.cpp[(]15[)], freed with delete[)]")
+expect_error(dll_mismatch_regex dll_mismatch.cpp 18
+  "MLT003: mismatched free of ${address} [(]4 B from new at dll_mismatch.cpp[(]17[)], freed with delete${array}[)]")
+add_mlt_scenario(dll_mismatch SOURCES dll_mismatch.cpp LIBRARIES boundary_plugin mlt::new
+  PASS_REGEX "${dll_mismatch_regex}\nSummary: [^\n]* 3 errors\nSCENARIO OK")
+# Only the block whose nested realloc failed is still alive.
+add_mlt_scenario(reserve_handler SOURCES reserve_handler.cpp LIBRARIES mlt::new
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 77 bytes ====\n.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]")

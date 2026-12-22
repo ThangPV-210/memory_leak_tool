@@ -5,6 +5,7 @@
 #include <corecrt_startup.h>
 #include <intrin.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -14,6 +15,7 @@
 
 #include "core/ptr_table.h"
 #include "runtime/capture.h"
+#include "runtime/dll_notification.h"
 #include "runtime/exit_gate.h"
 #include "runtime/hook_guard.h"
 #include "runtime/iat_patch.h"
@@ -81,6 +83,12 @@ HMODULE loaded_modules[max_module_count];
 std::string_view static_crt_paths[max_module_count];
 std::size_t static_crt_count = 0;
 
+// Written once, before any DLL notification.
+wchar_t windows_dir[MAX_PATH];
+UINT windows_dir_length = 0;
+// Never cleared: such a DLL may have freed tracked blocks before it was unloaded.
+std::atomic<bool> unhooked_dll_seen{false};
+
 // User DLLs whose CRT has not run their global destructors yet.
 SRWLOCK pending_lock = SRWLOCK_INIT;
 HMODULE pending_modules[max_module_count];
@@ -136,8 +144,23 @@ void record_alloc(const HookGuard& guard, void* ptr, std::size_t size,
     }
 }
 
-bool needs_check(const HookGuard& guard, const void* ptr) {
+// False when the call only passes through.
+// A nested free, such as one in a new handler, still drops its record, or it would go stale.
+bool begin_release(const HookGuard& guard, const void* ptr) {
+    if (ptr != nullptr && !guard.entered()) {
+        untrack_block(ptr);
+    }
     return guard.entered() && ptr != nullptr;
+}
+
+void* nested_realloc(ReallocFn real_realloc, void* ptr, std::size_t size) {
+    core::AllocRecord record{};
+    const bool was_tracked = ptr != nullptr && untrack_block(ptr, &record);
+    void* const moved = real_realloc(ptr, size);
+    if (moved == nullptr && was_tracked && size != 0) {
+        track_block(ptr, record.size, record.stack_id, record.kind);
+    }
+    return moved;
 }
 
 template <std::size_t crt>
@@ -169,7 +192,7 @@ template <std::size_t crt>
 void* __cdecl hooked_realloc(void* ptr, std::size_t size) {
     const HookGuard guard;
     if (!guard.entered()) {
-        return real_crt[crt].realloc(ptr, size);
+        return nested_realloc(real_crt[crt].realloc, ptr, size);
     }
     // Untrack first: once realloc frees the old block, another thread may reuse its address.
     ReleaseCheck old_block{};
@@ -198,7 +221,7 @@ void* __cdecl hooked_realloc(void* ptr, std::size_t size) {
 template <std::size_t crt>
 void __cdecl hooked_free(void* ptr) {
     const HookGuard guard;
-    if (needs_check(guard, ptr)) {
+    if (begin_release(guard, ptr)) {
         release_block(ptr, core::ReleaseForm::free_call, crt_heap<crt>(), _ReturnAddress());
     } else {
         real_crt[crt].free(ptr);
@@ -216,7 +239,7 @@ void* __cdecl hooked_aligned_malloc(std::size_t size, std::size_t alignment) {
 template <std::size_t crt>
 void __cdecl hooked_aligned_free(void* ptr) {
     const HookGuard guard;
-    if (needs_check(guard, ptr)) {
+    if (begin_release(guard, ptr)) {
         release_block(ptr, core::ReleaseForm::aligned_free_call, crt_heap<crt>(), _ReturnAddress());
     } else {
         real_crt[crt].aligned_free(ptr);
@@ -226,7 +249,7 @@ void __cdecl hooked_aligned_free(void* ptr) {
 template <std::size_t crt>
 void __cdecl hooked_free_dbg(void* ptr, int block_type) {
     const HookGuard guard;
-    if (!needs_check(guard, ptr)) {
+    if (!begin_release(guard, ptr)) {
         real_crt[crt].free_dbg(ptr, block_type);
         return;
     }
@@ -421,6 +444,7 @@ std::size_t patch_module(HMODULE module, bool& patched_onexit) {
                     max_patched_slots - patched_slot_count, writer);
     if (result.status == PatchStatus::over_limit || result.status == PatchStatus::write_failed) {
         warn_not_hooked(module);
+        unhooked_dll_seen = true;
     }
     if (result.status != PatchStatus::patched) {
         return 0;
@@ -430,23 +454,34 @@ std::size_t patch_module(HMODULE module, bool& patched_onexit) {
     return result.heap_slot_count;
 }
 
-bool is_system_module(HMODULE module, const wchar_t* windows_dir, UINT windows_dir_length) {
-    wchar_t path[max_path_length];
-    const DWORD path_length = GetModuleFileNameW(module, path, max_path_length);
-    if (path_length <= windows_dir_length || path_length >= max_path_length) {
-        return false;
-    }
-    return path[windows_dir_length] == L'\\' &&
+bool is_system_path(const wchar_t* path, std::size_t path_length) {
+    return path_length > windows_dir_length && path[windows_dir_length] == L'\\' &&
            CompareStringOrdinal(path, static_cast<int>(windows_dir_length), windows_dir,
                                 static_cast<int>(windows_dir_length), TRUE) == CSTR_EQUAL;
 }
 
+bool is_system_module(HMODULE module) {
+    wchar_t path[max_path_length];
+    const DWORD path_length = GetModuleFileNameW(module, path, max_path_length);
+    return path_length < max_path_length && is_system_path(path, path_length);
+}
+
+void CALLBACK on_dll_load(ULONG reason, const DllNotificationData* data, void*) {
+    if (reason == dll_loaded &&
+        !is_system_path(data->full_path->Buffer, data->full_path->Length / sizeof(wchar_t))) {
+        unhooked_dll_seen = true;
+    }
+}
+
 std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) {
     resolve_crts(std::make_index_sequence<crt_count>{});
-    wchar_t windows_dir[MAX_PATH];
-    const UINT windows_dir_length = GetSystemWindowsDirectoryW(windows_dir, MAX_PATH);
+    windows_dir_length = GetSystemWindowsDirectoryW(windows_dir, MAX_PATH);
     if (windows_dir_length == 0 || windows_dir_length >= MAX_PATH) {
         return 0;
+    }
+    // Without notifications any DLL could load unseen.
+    if (!register_dll_notification(&on_dll_load)) {
+        unhooked_dll_seen = true;
     }
     DWORD needed_bytes = 0;
     if (!K32EnumProcessModules(GetCurrentProcess(), loaded_modules, sizeof(loaded_modules),
@@ -462,7 +497,7 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
         if (module == self_module) {
             continue;
         }
-        const bool is_system = is_system_module(module, windows_dir, windows_dir_length);
+        const bool is_system = is_system_module(module);
         if (!hook_system_modules && is_system) {
             continue;
         }
@@ -518,5 +553,7 @@ bool module_imports(HMODULE module, const void* function) {
 std::size_t static_crt_module_count() { return static_crt_count; }
 
 std::string_view static_crt_module_path(std::size_t index) { return static_crt_paths[index]; }
+
+bool has_seen_unhooked_dll() { return unhooked_dll_seen; }
 
 }  // namespace mlt::runtime

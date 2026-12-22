@@ -1,7 +1,5 @@
 #include "new/new_layer.h"
 
-#include <atomic>
-
 #include "core/block_kind.h"
 #include "runtime/capture.h"
 #include "runtime/hook_guard.h"
@@ -21,13 +19,11 @@ constexpr ReleaseForm release_forms[] = {ReleaseForm::delete_scalar, ReleaseForm
                                          ReleaseForm::aligned_delete_scalar,
                                          ReleaseForm::aligned_delete_array};
 
-std::atomic<bool> version_warned{false};
-
 bool is_supported(const mlt::CrtHeap& heap) {
     if (heap.version == mlt::new_layer_version) {
         return true;
     }
-    if (!version_warned.exchange(true)) {
+    if (mlt::runtime::note_layer_mismatch()) {
         mlt::runtime::write_stderr(
             "[mlt] mlt_new.cpp and mlt.dll have different versions; new and delete are tracked as "
             "malloc and free\n");

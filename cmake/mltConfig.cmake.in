@@ -2,12 +2,13 @@
 
 include(${CMAKE_CURRENT_LIST_DIR}/mltTargets.cmake)
 
-# Without this CMake may hand the Debug build to these configs.
+# CMake hands the first config to any project config the package does not have.
 get_target_property(mlt_configs mlt::mlt IMPORTED_CONFIGURATIONS)
 if("RELEASE" IN_LIST mlt_configs)
+  list(REMOVE_ITEM mlt_configs RELEASE)
+  list(PREPEND mlt_configs RELEASE)
   set_target_properties(mlt::mlt mlt::mlt_lifetime PROPERTIES
-    MAP_IMPORTED_CONFIG_RELWITHDEBINFO "RelWithDebInfo;Release"
-    MAP_IMPORTED_CONFIG_MINSIZEREL "MinSizeRel;Release")
+    IMPORTED_CONFIGURATIONS "${mlt_configs}")
 endif()
 unset(mlt_configs)
 

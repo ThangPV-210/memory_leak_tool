@@ -32,6 +32,9 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
 // Checks, then frees the block the way it was allocated.
 void release_block(void* ptr, core::ReleaseForm form, const CrtHeap& heap, const void* caller);
 
+// After this, blocks may carry the wrong kind; returns true only the first time.
+bool note_layer_mismatch();
+
 struct ErrorCounts {
     std::size_t listed;
     std::uint64_t total;

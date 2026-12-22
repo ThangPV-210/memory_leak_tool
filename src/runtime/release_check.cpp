@@ -1,5 +1,6 @@
 #include "runtime/release_check.h"
 
+#include <atomic>
 #include <cstring>
 
 #include "core/freed_table.h"
@@ -35,6 +36,8 @@ core::ErrorLog error_log;
 // Imported only by modules that compile mlt_new.cpp.
 const void* new_layer_export = nullptr;
 const void* self_base = nullptr;
+// A module whose layer has another version makes its new and delete look like malloc and free.
+std::atomic<bool> layer_mismatch_seen{false};
 
 // Never waits for good: at shutdown a killed thread may hold the lock forever.
 class BriefLock {
@@ -106,14 +109,8 @@ bool is_live_aligned_block(const void* ptr, const CrtHeap& heap) {
     if (!is_live_plain_block(base, heap)) {
         return false;
     }
-    const std::size_t base_size = heap.size_of(base);
     // Wraps to a huge distance when the block lies above ptr.
-    if (address - reinterpret_cast<std::uintptr_t>(base) > base_size) {
-        return false;
-    }
-    // An old header may name a new malloc block; a record of another size is itself stale.
-    core::AllocRecord record{};
-    return !find_block(base, record) || core::is_aligned(record.kind) || record.size != base_size;
+    return address - reinterpret_cast<std::uintptr_t>(base) <= heap.size_of(base);
 }
 
 // True for a block the CRT can free, such as one from a module that is not hooked.
@@ -172,7 +169,16 @@ bool is_raw_side_certain(const core::AllocRecord& record, const void* caller) {
     return has_new_layer(raw_caller) && is_direct_hook_call(raw_caller);
 }
 
+// An unhooked DLL can free a tracked block and reuse its address, so the record may be stale.
+// Only aligned against plain is still certain: there the block itself tells how it was made.
+bool is_kind_certain(core::BlockKind kind, core::ReleaseForm form) {
+    return core::is_aligned(kind) != core::is_aligned(form) || !has_seen_unhooked_dll();
+}
+
 bool is_mismatch(const core::AllocRecord& record, core::ReleaseForm form, const void* caller) {
+    if (!is_kind_certain(record.kind, form)) {
+        return false;
+    }
     switch (core::check_pair(record.kind, form)) {
         case core::PairStatus::match:
             return false;
@@ -181,7 +187,7 @@ bool is_mismatch(const core::AllocRecord& record, core::ReleaseForm form, const 
         case core::PairStatus::ambiguous:
             break;
     }
-    return is_raw_side_certain(record, caller);
+    return !layer_mismatch_seen && is_raw_side_certain(record, caller);
 }
 
 // The element count starts the block; it must divide the bytes after the cookie.
@@ -280,11 +286,16 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     if (!aligned && is_live_block(ptr, false, heap)) {
         return {ReleaseAction::plain_free, ptr, false, record};
     }
+    // The array record below may be stale too, so a block that fits the call goes first.
+    if (aligned && has_seen_unhooked_dll() && is_live_block(ptr, true, heap)) {
+        return {ReleaseAction::aligned_free, ptr, false, record};
+    }
     // Before the aligned check: a cookie's unused bytes may hold the header of an old block.
     void* const cookie_block = find_cookie_block(ptr, form);
     // delete[] on the array itself passes the start of the block, so here ptr is just wrong.
     const bool is_inside_array = cookie_block != nullptr && is_array_delete(form);
     if (cookie_block != nullptr && !is_inside_array && untrack_block(cookie_block, &record)) {
+        // Certain even with a stale record: no live block that fits the call starts at ptr.
         return finish_tracked(cookie_block, record, form, caller, stack_id, true);
     }
     if (aligned && !is_inside_array && is_live_block(ptr, true, heap)) {
@@ -319,6 +330,8 @@ void release_block(void* ptr, core::ReleaseForm form, const CrtHeap& heap, const
         heap.aligned_free(check.block);
     }
 }
+
+bool note_layer_mismatch() { return !layer_mismatch_seen.exchange(true); }
 
 ErrorCounts error_counts() {
     const BriefLock lock(error_lock);

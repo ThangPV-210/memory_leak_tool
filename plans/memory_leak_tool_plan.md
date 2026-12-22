@@ -218,10 +218,6 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - `quarantine_kb` để bắt UAF; `MLT_TRACK_NEW_LOCATION`; `abort_on_error`.
   - Test tầng 2: overrun, underrun, uaf.
 - **Việc tồn đọng của phần phát hiện lỗi:**
-  - **Làm trước:** `_aligned_free` hợp lệ có thể bị báo MLT004/MLT002 giả và bị bỏ qua, bản Debug có lúc treo. Nguyên nhân ở `is_live_aligned_block` trong `release_check.cpp`: khối aligned bị từ chối khi khối gốc của nó còn bản ghi `malloc` cùng kích thước, mà bản ghi đó có thể đã cũ. Hướng xử lý: bỏ phép kiểm này (khi đó `_aligned_free` hai lần mà khối gốc đã cấp lại có thể free nhầm), hoặc hook thêm `_recalloc`, `_aligned_realloc`, `_aligned_recalloc`, `_aligned_offset_*`, `_expand` để không sinh bản ghi cũ.
-  - MLT003 giả khi khối được free ở nơi mlt không thấy rồi địa chỉ được cấp lại bằng kiểu khác: DLL chưa hook, hoặc new handler ở `_set_new_mode(1)`. Gặp ở `new`/`free`, `malloc`/`delete` và `new`/`delete[]`. Hướng xử lý: ngừng báo các cặp này khi từng thấy module chưa hook, và cho hook lồng của `free` gỡ bản ghi trong im lặng.
-  - Regex của test `layer_version` có dấu `;` nên CMake tách thành hai mẫu, và test đạt khi một trong hai khớp. Thay `;` bằng `[;]`.
-  - Chưa có test cho `_aligned_free` một khối nằm ở địa chỉ còn bản ghi `malloc` cũ.
   - Gói cài đặt cho `find_package` chưa có target `mlt::new`.
   - Hai thread free cùng một khối gần như cùng lúc vẫn crash trong CRT. Hướng thu hẹp: đánh dấu "đang free" trong freed table, thread thứ hai chờ ngắn cho dấu này tắt rồi mới gọi `HeapValidate`; tốn thêm một lần ghi mỗi lần free, chưa thử.
   - Freed table không xóa mục khi địa chỉ được cấp lại, nên một invalid free có thể bị ghi nhãn double free.
@@ -239,6 +235,11 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - README đầy đủ, `examples/basic`, `examples/vscode`.
   - CI: upload artifact zip (dll + lib + pdb + include).
 - **Còn lại sau 1.0.0:** các option và API ở mục đầu (trừ `hook_system_modules`), lọc false positive, zip từ CI.
+- **Đóng gói, để sau 1.0.0:**
+  - Thêm `mlt::new` vào gói cài đặt: cài kèm `mlt_new.cpp` và `new_layer.h`, tách `BUILD_INTERFACE` với `INSTALL_INTERFACE`, thêm test.
+  - Thêm file `.rc` để `mlt.dll` có thông tin phiên bản.
+  - Bỏ đường dẫn máy build khỏi `mlt_lifetime.lib` bằng `/experimental:deterministic` và `/pathmap`. Đã thử được, nhưng đây là cờ thử nghiệm.
+  - Zip phát hành chỉ lấy `--component mlt`, vì `mlt.pdb` chứa đường dẫn máy build.
 - **DoD thêm:** một project tạo mới theo README, dùng `find_package(mlt)`, báo đúng leak.
 - **Đọc lại:** E.6, H.2, I.1, I.5, J.4.
 
