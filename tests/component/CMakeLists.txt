@@ -150,7 +150,33 @@ foreach(lock depot shard)
             -Dscenario_argument=${lock}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
   # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
-  set_tests_properties(component.orphan_${lock}_lock_exit PROPERTIES
-    PASS_REGULAR_EXPRESSION "^[[]mlt[]] a terminated thread holds an mlt lock; printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: .*${location}orphan_lock_plugin.cpp[(]36[)]: warning MLT001: 40 bytes in 1 blocks .*${location}orphan_lock_exit.cpp[(]113[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n"
+  set_tests_properties(component.orphan_${lock}_lock_exit PROPERTIES TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "^[[]mlt[]] a terminated thread holds an mlt lock; printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: .*${location}orphan_lock_plugin.cpp[(]36[)]: warning MLT001: 40 bytes in 1 blocks .*${location}orphan_lock_exit.cpp[(]119[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n"
     FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report skipped;exit report waits")
 endforeach()
+
+# The exit gate keeps unjoined threads out of the CRT, so killing them costs no report.
+# held_lock_exit also proves a held thread is released when the exiting thread waits for it.
+foreach(name unjoined_thread_exit held_lock_exit stuck_thread_exit)
+  add_executable(scenario_${name} ${name}.cpp)
+  target_link_libraries(scenario_${name} PRIVATE global_plugin mlt::mlt mlt_compile_options)
+  keep_pdb(scenario_${name})
+endforeach()
+foreach(name unjoined_thread_exit held_lock_exit)
+  add_test(NAME component.${name}
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_${name}>
+            "-Dexit_message=exit report waits for 1 DLL"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+  # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
+  set_tests_properties(component.${name} PROPERTIES TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}${name}.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: "
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;printing a snapshot;exit report skipped;48 bytes in")
+endforeach()
+# A thread stuck in the CRT makes the gate time out, so the snapshot is printed at the exit point.
+add_test(NAME component.stuck_thread_exit
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_stuck_thread_exit>
+          "-Dexit_message=a thread is still inside a CRT call after 1 second; printing a snapshot"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.stuck_thread_exit PROPERTIES TIMEOUT 30
+  PASS_REGULAR_EXPRESSION "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}stuck_thread_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: "
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report waits")

@@ -19,12 +19,14 @@ constexpr ULONGLONG search_timeout_ms = 20000;
 
 bool want_shard_lock = false;
 HANDLE worker = nullptr;
+HANDLE worker_started = nullptr;
 HANDLE probe_start = nullptr;
 HANDLE frees_done = nullptr;
 HANDLE mallocs_done = nullptr;
 void* volatile probe_blocks[probe_block_count] = {};
 
 DWORD WINAPI churn_blocks(void*) {
+    SetEvent(worker_started);
     for (;;) {
         void* volatile block = std::malloc(16);
         std::free(block);
@@ -69,6 +71,10 @@ bool suspend_inside(const MODULEINFO& mlt) {
 bool suspend_lock_holder() {
     MODULEINFO mlt{};
     K32GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(L"mlt.dll"), &mlt, sizeof(mlt));
+    // The first round waits until the exit gate lets the probe through.
+    SetEvent(probe_start);
+    WaitForSingleObject(frees_done, INFINITE);
+    WaitForSingleObject(mallocs_done, INFINITE);
     const ULONGLONG deadline = GetTickCount64() + search_timeout_ms;
     while (GetTickCount64() < deadline) {
         if (!suspend_inside(mlt)) {
@@ -111,10 +117,12 @@ int main(int argc, char** argv) {
     want_shard_lock = argc > 1 && std::strcmp(argv[1], "shard") == 0;
     plugin_fill_blocks();
     mlt::test::keep(std::malloc(24));
+    worker_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     probe_start = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     frees_done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     mallocs_done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     CreateThread(nullptr, 0, &probe_locks, nullptr, 0, nullptr);
     worker = CreateThread(nullptr, 0, &churn_blocks, nullptr, 0, nullptr);
+    WaitForSingleObject(worker_started, INFINITE);
     return 0;
 }
