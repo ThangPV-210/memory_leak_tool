@@ -76,6 +76,8 @@ cmake --install build-package --config Release --prefix C:/libs/mlt
 
 DLL nằm ở `bin/Debug` và `bin/Release`, file `.lib` ở `lib/Debug` và `lib/Release`. Cài xong có thể xóa
 hoặc dời thư mục build. Project có cấu hình khác, như `RelWithDebInfo` hay `Profile`, dùng bản Release.
+Cấu hình tự đặt mà build bằng `/MDd` thì nên dùng bản Debug, ví dụ với cấu hình `DebugFast` thêm
+`-DCMAKE_MAP_IMPORTED_CONFIG_DEBUGFAST=Debug` khi configure.
 
 `mlt.pdb` chỉ cần khi debug vào trong `mlt.dll`. File này chứa đường dẫn của máy build, có thể có cả tên tài
 khoản Windows. Muốn đưa gói cho người khác thì cài vào một thư mục trống với `--component mlt` để bỏ nó ra:
@@ -165,7 +167,23 @@ trên máy thì thêm `-DFETCHCONTENT_SOURCE_DIR_MLT=<đường dẫn clone>`.
 
 Nếu project của bạn là thư viện, link `mlt::mlt` và có `install(EXPORT)`, thì configure báo lỗi
 `requires target "mlt" that is not in any export set`. Thêm `-DMLT_INSTALL=ON` khi configure; khi đó
-`cmake --install` của bạn cài luôn cả mlt.
+`cmake --install` của bạn cài luôn cả mlt. File config của bạn cũng phải tìm mlt trước khi nạp file target:
+
+```cmake
+include(CMakeFindDependencyMacro)
+find_dependency(mlt)
+include(${CMAKE_CURRENT_LIST_DIR}/mylibTargets.cmake)
+```
+
+Muốn debug vào trong `mlt.dll` thì chép `mlt.pdb` ra cạnh exe. Với `FetchContent`, mặc định chỉ bản Debug có
+file này:
+
+```cmake
+add_custom_command(TARGET app POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E
+    "$<IF:$<CONFIG:Debug>,copy_if_different;$<TARGET_PDB_FILE:mlt>;$<TARGET_FILE_DIR:app>,true>"
+  COMMAND_EXPAND_LISTS)
+```
 
 ### Lưu ý khi dùng
 
