@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 
+#include "runtime/dll_notification.h"
 #include "runtime/fill_tracker.h"
 
 namespace mlt::runtime {
@@ -21,12 +22,6 @@ constexpr unsigned address_bits = 48;
 constexpr std::uint64_t address_mask = (std::uint64_t{1} << address_bits) - 1;
 // Sizes count 8-byte units; the top value marks a frame whose size can change between calls.
 constexpr std::uint64_t variable_size = 0xffff;
-
-constexpr ULONG dll_loaded = 1;
-constexpr ULONG dll_unloaded = 2;
-using DllNotificationFn = void(CALLBACK*)(ULONG reason, const void* data, void* context);
-using RegisterDllNotificationFn = LONG(NTAPI*)(ULONG flags, DllNotificationFn callback,
-                                               void* context, void** cookie);
 
 // Address and size share one word, so readers never see half an entry.
 std::atomic<std::uint64_t> frame_cache[cache_capacity];
@@ -43,7 +38,7 @@ void forget_frame_sizes() {
 }
 
 // Another DLL may load at the same address, and a late walk may refill the cache after an unload.
-void CALLBACK on_dll_change(ULONG reason, const void*, void*) {
+void CALLBACK on_dll_change(ULONG reason, const DllNotificationData*, void*) {
     // Goes first, so whatever else runs here never walks with stale sizes.
     if (reason == dll_loaded || reason == dll_unloaded) {
         forget_frame_sizes();
@@ -134,13 +129,7 @@ bool contains(CodeRange range, std::uintptr_t address) {
 
 }  // namespace
 
-void init_stack_walk() {
-    const auto register_notification = reinterpret_cast<RegisterDllNotificationFn>(
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification"));
-    void* cookie = nullptr;
-    cache_enabled = register_notification != nullptr &&
-                    register_notification(0, &on_dll_change, nullptr, &cookie) >= 0;
-}
+void init_stack_walk() { cache_enabled = register_dll_notification(&on_dll_change); }
 
 // Not inlined, so the walk can start from its own return address.
 __declspec(noinline) std::uint32_t walk_stack(CodeRange skipped, const void** frames,

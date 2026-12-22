@@ -14,13 +14,18 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
   nào của nó. mlt chưa in cảnh báo cho trường hợp này. Hãy build bằng `/MD` hoặc `/MDd`.
 - **Chưa theo dõi `HeapAlloc`, và chưa theo dõi DLL nạp trong lúc chương trình đang chạy** (`LoadLibrary`, plugin).
   Leak ở đó không được báo. Khối do exe cấp rồi được DLL đó free có thể bị báo leak giả.
-- **`_aligned_free` hợp lệ có thể bị báo `MLT004` hoặc `MLT002` giả.** Khi đó mlt bỏ qua lần free, nên khối bị leak
-  thật; bản Debug có lúc treo. Lỗi xảy ra khi mlt còn giữ bản ghi cũ của một khối `malloc` ở đúng chỗ khối aligned
-  được cấp lại, ví dụ chương trình dùng `_recalloc` cùng `_aligned_realloc`, hoặc có DLL chưa được hook. Nếu chương
-  trình của bạn dùng `_aligned_malloc` mà gặp lỗi này, tắt mlt bằng `MLT_OPTIONS=enabled=0`.
-- **`MLT003` có thể là báo giả** khi một khối được free ở nơi mlt không thấy rồi địa chỉ của nó được cấp lại bằng
-  kiểu khác. Đã gặp với `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khi có DLL chưa được hook, và khi new
-  handler chạy ở `_set_new_mode(1)` tự free bộ nhớ dự trữ.
+- **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
+  lại cho một khối `malloc` còn sống, mlt không phân biệt được và để CRT free khối đó, giống khi không có mlt.
+- **`MLT003` báo thiếu khi chương trình từng có DLL người dùng không được hook** (nạp sau `mlt.dll`, hoặc bị bỏ qua với
+  `could not hook`), kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy, nên từ lúc đó mlt chỉ
+  còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
+  destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
+  free và invalid free vẫn được báo. DLL người dùng đặt dưới `C:\Windows`, hoặc process có trên 1024 module, thì mlt
+  không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là báo giả.
+- **`MLT003` có thể là báo giả khi DLL của Windows free khối của chương trình.** Ca đã gặp: `std::ctype<char>` nhận
+  bảng cấp bằng `new[]` với `del=true`, `msvcp140.dll` tự `delete[]` bảng đó, rồi `free` một khối được cấp ở nơi mlt
+  không thấy (ví dụ `_strdup`) trùng địa chỉ cũ bị báo `from new[], freed with free`. Khối vẫn được free đúng. Cách
+  tránh: chạy với `MLT_OPTIONS=hook_system_modules=1`.
 - **Bản Debug có thể mất cả báo cáo lúc thoát** nếu lúc đó thread khác đang kết thúc hoặc đang ở trong `fopen`,
   `fclose`, `fprintf`. Hãy join mọi thread trước khi thoát.
 
@@ -34,9 +39,6 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
 
 **Hiệu năng:** một cặp `malloc`/`free` 16 B chậm đi khoảng 7,6 đến 8,5 lần khi mọi lần cấp phát đến từ một chỗ, và
 7,8 đến 10,9 lần khi đến từ 256 chỗ. Mốc đặt ra là 6 lần, nên 1.0.0 chưa đạt. Xem [docs/perf.md](docs/perf.md).
-
-**Chưa được test tự động phủ đủ:** `mlt_new.cpp` khác phiên bản với `mlt.dll` (test hiện tại vẫn đạt khi mlt mất dấu
-khối cấp ở tầng khác phiên bản), và `_aligned_free` một khối nằm ở địa chỉ còn bản ghi cũ của `malloc`.
 
 ## Yêu cầu
 
@@ -247,7 +249,8 @@ Giới hạn:
   `free`, `realloc`, `_aligned_free`, và chương trình crash như khi không có mlt. Ở bản Debug, free một
   con trỏ vào giữa khối có thể làm chương trình dừng. Khối hợp lệ không bị báo giả.
 - `mlt_new.cpp` và `mlt.dll` phải cùng phiên bản. Nếu khác, mlt in một dòng cảnh báo và coi `new`/`delete`
-  là `malloc`/`free`.
+  là `malloc`/`free`. Từ lúc đó mlt không báo `new` với `free` và `malloc` với `delete` nữa, kể cả ở module đúng
+  phiên bản.
 - Hai thread free cùng một khối gần như cùng lúc vẫn có thể lọt qua kiểm tra và làm hỏng heap.
 
 ## Hiệu năng
@@ -297,11 +300,8 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   vẫn bị báo leak giả.
 - Code mà CRT gọi ngược từ bên trong `malloc`/`free` thật không được track: new handler khi
   `_set_new_mode(1)`, hook của debug CRT (`_CrtSetAllocHook`, `_CrtSetReportHook`). Khối cấp trong
-  đó không bị báo leak. Khối đã track mà free trong đó vẫn còn bản ghi, nên có thể bị báo leak giả.
-  Callback đó gọi `exit` thì vẫn ổn, vì `exit` cũng được hook. Nếu nó gọi `exit` từ module không
-  được hook, thì khối free trong destructor global của cả exe lẫn DLL lúc thoát có thể bị báo leak
-  giả. Nếu nó thoát bằng `_exit`, `quick_exit` hoặc `ExitProcess`, thì khối free trong destructor
-  global của DLL có thể bị báo leak giả.
+  đó không bị báo leak. Khối đã track mà free trong đó được gỡ bản ghi, nhưng lần free đó không được kiểm lỗi.
+  Callback đó gọi `exit` thì vẫn ổn, vì `exit` cũng được hook.
 - Module không hook trọn được (vượt giới hạn 1024 slot, hoặc ghi IAT lỗi, ví dụ trang IAT có quyền
   execute khi process bật ACG) bị bỏ cả module và in `[mlt] could not hook <path>`. Leak của module
   đó không được báo, còn khối đã track mà nó free có thể bị báo leak giả.
