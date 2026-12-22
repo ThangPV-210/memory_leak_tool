@@ -36,9 +36,13 @@ Lần build đầu cần internet để tải GoogleTest.
   ra muộn hơn. Khối cấp mới trong lúc destructor của DLL chạy chỉ có `module+0xOFFSET`.
 - Chỉ chờ DLL dùng phần khởi động DLL của CRT (có import `_initterm`). DLL có phần đó nhưng đặt
   entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
-- Chương trình có DLL người dùng mà còn thread cấp phát lúc process thoát có thể nhận
-  `[mlt] exit report skipped: ...` thay cho báo cáo, hoặc không có báo cáo nào. Hãy join mọi
-  thread trước khi thoát.
+- Chương trình có DLL người dùng mà còn thread cấp phát lúc process thoát: nếu thread bị
+  `ExitProcess` giết khi đang giữ lock của mlt, báo cáo được thay bằng ảnh chụp lấy trước khi
+  destructor của DLL chạy, mở đầu bằng `[mlt] a terminated thread holds an mlt lock; ...`. Ảnh chụp
+  liệt kê cả khối mà destructor của DLL sẽ free, và bị cắt ở 1 MiB. Exe không có object thoát của
+  `mlt_lifetime` không có ảnh chụp, nên chỉ nhận `[mlt] exit report skipped: ...`.
+- Với debug CRT (`/MDd`), thread bị giết khi đang giữ heap lock của CRT làm Windows kết thúc process
+  trước khi DLL nào kịp detach, nên không có báo cáo nào. Hãy join mọi thread trước khi thoát.
 - DLL nạp sau `mlt.dll` chưa được hook. Khối do exe cấp rồi giao cho DLL đó free trong destructor
   vẫn bị báo leak giả.
 - Code mà CRT gọi ngược từ bên trong `malloc`/`free` thật không được track: new handler khi
