@@ -467,14 +467,16 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
             continue;
         }
         bool patched_onexit = false;
-        if (patch_module(module, patched_onexit) != 0) {
+        const bool is_hooked = patch_module(module, patched_onexit) != 0;
+        if (is_hooked) {
             ++hooked_count;
         }
         // The exe runs its atexit table inside exit(), not through this import.
         if (patched_onexit && module != exe_module && !is_system && runs_crt_dll_startup(module)) {
             add_pending(module);
         }
-        if (!is_system && is_static_crt_module(module)) {
+        // A hooked heap call proves that the module uses the shared CRT.
+        if (!is_hooked && !is_system && is_static_crt_module(module)) {
             add_static_crt_module(module);
         }
     }

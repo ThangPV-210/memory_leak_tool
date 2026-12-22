@@ -5,6 +5,8 @@
 ### Known limitations
 
 - Leaks of modules built with `/MT` or `/MTd` are not listed; the report only warns with MLT005
+- Modules that use an older shared CRT (`msvcrt.dll`, `msvcr120.dll` and other `msvcr*.dll`) are not
+  tracked and there is no warning yet, so the report can still say `0 leak groups` when they leak
 - `HeapAlloc` and DLLs loaded while the program runs are not tracked
 - A valid `_aligned_free` can be reported as a false MLT004 or MLT002 and skipped, which leaks the
   block; Debug builds sometimes hang. It takes a stale `malloc` record at the address of the aligned

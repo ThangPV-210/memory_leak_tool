@@ -403,20 +403,35 @@ use_static_crt(static_crt_plugin)
 static_crt_warning(warning static_crt_plugin.dll)
 add_mlt_scenario(shared_crt_exe_static_dll SOURCES dll_global_exit.cpp LIBRARIES static_crt_plugin
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 1 modules\n${warning}==== mlt: 1 leak groups, 1 blocks, 24 bytes [(]incomplete[)] ====${location}dll_global_exit.cpp[(]10[)]: warning MLT001: 24 bytes [^\n]*\n[^\n]*\n${incomplete_summary}$")
+# Another /MT DLL; the option makes an exe import it without calling it.
+add_library(static_crt_leak_plugin SHARED static_crt_leak_plugin.cpp)
+target_link_libraries(static_crt_leak_plugin PRIVATE mlt_compile_options)
+target_link_options(static_crt_leak_plugin INTERFACE /INCLUDE:__imp_static_crt_leak)
+use_static_crt(static_crt_leak_plugin)
+static_crt_warning(leak_plugin_warning static_crt_leak_plugin.dll)
+add_mlt_scenario(two_static_crt_dlls SOURCES dll_global_exit.cpp
+  LIBRARIES static_crt_plugin static_crt_leak_plugin
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n(${warning}${leak_plugin_warning}|${leak_plugin_warning}${warning})==== mlt: 1 leak groups, 1 blocks, 24 bytes [(]incomplete[)] ====\n.*[;] incomplete: 2 modules not tracked\n$")
+# Only the debug CRT prints the snapshot for a stuck thread; see stuck_thread_exit.
+add_mlt_scenario(static_crt_snapshot SOURCES stuck_thread_exit.cpp
+  LIBRARIES global_plugin static_crt_leak_plugin CONFIGURATIONS Debug
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] a thread is still inside a CRT call after 1 second[;] printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n${leak_plugin_warning}==== mlt: [^\n]* bytes [(]incomplete[)] ====\n.*${incomplete_summary}$")
+set_tests_properties(component.static_crt_snapshot PROPERTIES TIMEOUT 30)
+
 # With mlt::new the exe's new and delete are tracked, but its malloc still is not.
 static_crt_warning(warning scenario_static_crt_new_layer.exe)
 add_mlt_scenario(static_crt_new_layer SOURCES global_ctor_leak.cpp LIBRARIES mlt::new STATIC_CRT
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 0 modules\n${warning}==== mlt: 1 leak groups, 1 blocks, 72 bytes [(]incomplete[)] ====${location}global_ctor_leak.cpp[(](6|9)[)]: warning MLT001: 72 bytes [^\n]*\n[^\n]*\n${incomplete_summary}$")
 
-# No false warning for DLLs with only resources, without a CRT, with a CRT behind another DLL, or
-# for a CRT copied next to the exe. System modules never count: kernel32 itself has the imports.
+# None of these DLLs has a static CRT, and neither has kernel32, which has the same imports.
 add_library(resource_only SHARED resource_only.rc)
 set_target_properties(resource_only PROPERTIES LINKER_LANGUAGE CXX)
 target_link_options(resource_only PRIVATE /NOENTRY)
 add_subdirectory(no_crt)
 add_executable(scenario_shared_crt_kinds shared_crt_kinds.cpp)
 target_link_libraries(scenario_shared_crt_kinds PRIVATE mlt_compile_options)
-add_dependencies(scenario_shared_crt_kinds mlt resource_only no_crt_plugin indirect_crt_plugin)
+add_dependencies(scenario_shared_crt_kinds mlt resource_only no_crt_plugin indirect_crt_plugin
+  own_startup_plugin)
 file(TO_CMAKE_PATH "$ENV{SystemRoot}/System32/ucrtbase.dll" system_crt)
 add_custom_command(TARGET scenario_shared_crt_kinds POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${system_crt}"
@@ -448,6 +463,7 @@ add_debugger_test(static_crt_msbuild_debugger scenario_static_crt_leak "report=m
 add_debugger_test(shared_crt_debugger scenario_single_leak "report=text"
   "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====\n.*program exited with 0\n" MLT005 incomplete)
 add_debugger_test(not_hooked_debugger scenario_acg_skip "debugger_output=1"
-  "[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n.*program exited with 0\n")
+  "[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n.*program exited with 0\n"
+  "could not hook.*could not hook")
 add_debugger_test(not_hooked_debugger_off scenario_acg_skip "debugger_output=0"
   "program exited with 0\n" "[[]mlt[]]")

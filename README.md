@@ -12,6 +12,9 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
 
 - **Leak của module build bằng `/MT` hoặc `/MTd` không được liệt kê**, vì mlt không thấy `malloc`/`free` của nó. Báo
   cáo in cảnh báo `MLT005` cho từng module như vậy và ghi `incomplete`. Hãy build bằng `/MD` hoặc `/MDd`.
+- **Module dùng CRT dùng chung đời cũ (`msvcrt.dll`, `msvcr120.dll` và các bản `msvcr*.dll` khác) không được theo dõi và
+  chưa có cảnh báo**, nên báo cáo vẫn có thể ra `0 leak groups` dù module đó có leak. mlt chỉ hook `ucrtbase.dll` và
+  `ucrtbased.dll`, tức là CRT của Visual Studio 2015 trở lên.
 - **Chưa theo dõi `HeapAlloc`, và chưa theo dõi DLL nạp trong lúc chương trình đang chạy** (`LoadLibrary`, plugin).
   Leak ở đó không được báo. Khối do exe cấp rồi được DLL đó free có thể bị báo leak giả.
 - **`_aligned_free` hợp lệ có thể bị báo `MLT004` hoặc `MLT002` giả.** Khi đó mlt bỏ qua lần free, nên khối bị leak
@@ -166,6 +169,10 @@ trên máy thì thêm `-DFETCHCONTENT_SOURCE_DIR_MLT=<đường dẫn clone>`.
 
   Hãy build bằng `/MD` hoặc `/MDd` (mặc định của CMake). DLL `/MD` mà exe `/MT` nạp sẵn vẫn được theo dõi.
   Nếu exe `/MT` link thêm `mlt::new` thì `new`/`delete` của nó được theo dõi, còn `malloc`/`free` thì không.
+
+  `MLT005` là warning, nên với `report=msbuild` nó làm hỏng build có `TreatWarningsAsErrors`. Nếu không thể build
+  lại DLL `/MT` của bên thứ ba, thêm `-warnnotaserror:MLT005` vào lệnh `msbuild` để giữ nó ở mức warning, hoặc
+  `-nowarn:MLT005` để ẩn nó.
 - Exe thiếu PDB thì báo cáo chỉ có `module+0xOFFSET`, không có `file(line)`.
 
 Ví dụ có sẵn: [examples/basic](examples/basic) dùng được cả hai cách, [examples/vscode](examples/vscode)
@@ -284,8 +291,9 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   trừ khi đặt `debugger_output=0`.
 - `MLT005` dựa vào tên hàm trong bảng import: phần khởi động của CRT tĩnh cần `GetACP`, `GetOEMCP`,
   `GetCPInfo`, `IsValidCodePage`, còn của CRT dùng chung cần `_initterm`. Đây là suy đoán nên câu cảnh báo
-  viết `appears to`. mlt chỉ xét module người dùng đã nạp trước `mlt.dll`, kể cả DLL bên thứ ba. Exe bị nén
-  hoặc bị giấu bảng import (ví dụ UPX) không nhận ra được, nên vẫn có thể báo `0 leak groups`.
+  viết `appears to`. Module có lời gọi heap đã hook thì không bị cảnh báo. mlt chỉ xét module người dùng
+  đã nạp trước `mlt.dll`, kể cả DLL bên thứ ba. Exe bị nén hoặc bị giấu bảng import (ví dụ UPX) không nhận
+  ra được, nên vẫn có thể báo `0 leak groups`.
 
 ## Lưu ý
 

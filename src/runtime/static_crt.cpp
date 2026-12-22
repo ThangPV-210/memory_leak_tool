@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <cstddef>
+#include <cstring>
 #include <iterator>
 #include <string_view>
 
@@ -22,20 +23,40 @@ constexpr std::string_view shared_startup_import = "_initterm";
 
 bool links_static_crt(const unsigned char* base) {
     bool is_imported[std::size(static_startup_imports)] = {};
-    for (const auto* descriptor = find_import_descriptors(base);
-         descriptor != nullptr && descriptor->Name != 0; ++descriptor) {
-        // Without this table the loader has overwritten the names with addresses.
-        if (descriptor->OriginalFirstThunk == 0) {
+    const IMAGE_IMPORT_DESCRIPTOR* descriptor = find_import_descriptors(base);
+    if (descriptor == nullptr) {
+        return false;
+    }
+    const auto* const dos_header = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const IMAGE_OPTIONAL_HEADER64& header =
+        reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos_header->e_lfanew)->OptionalHeader;
+    for (; descriptor->Name != 0; ++descriptor) {
+        // The loader accepts a missing or broken name table, so nothing in it can be trusted.
+        if (descriptor->OriginalFirstThunk < header.SizeOfHeaders ||
+            descriptor->OriginalFirstThunk >= header.SizeOfImage) {
             continue;
         }
-        for (const auto* thunk =
-                 reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + descriptor->OriginalFirstThunk);
-             thunk->u1.AddressOfData != 0; ++thunk) {
+        for (std::size_t thunk_offset = descriptor->OriginalFirstThunk;;
+             thunk_offset += sizeof(IMAGE_THUNK_DATA64)) {
+            if (thunk_offset + sizeof(IMAGE_THUNK_DATA64) > header.SizeOfImage) {
+                return false;
+            }
+            const auto* const thunk =
+                reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + thunk_offset);
+            if (thunk->u1.AddressOfData == 0) {
+                break;
+            }
             if (IMAGE_SNAP_BY_ORDINAL64(thunk->u1.Ordinal)) {
                 continue;
             }
-            const std::string_view name =
-                reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + thunk->u1.AddressOfData)->Name;
+            const std::size_t name_offset =
+                thunk->u1.AddressOfData + offsetof(IMAGE_IMPORT_BY_NAME, Name);
+            if (name_offset >= header.SizeOfImage) {
+                return false;
+            }
+            const char* const name_text = reinterpret_cast<const char*>(base + name_offset);
+            const std::string_view name(name_text,
+                                        strnlen(name_text, header.SizeOfImage - name_offset));
             if (name == shared_startup_import) {
                 return false;
             }
