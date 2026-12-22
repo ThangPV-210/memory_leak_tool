@@ -86,14 +86,12 @@
 
 %-------------------------------------------------------------- rules
 \section{Quy tắc áp dụng}
-Theo \code{CODING_RULES.md} và luật làm việc của dự án.
 \begin{itemize}
 \item \textbf{Build:} luôn \code{-j 8}. Ví dụ: \code{cmake --build --preset debug -j 8}.
-\item \textbf{Lệnh configure:} các lệnh ghi vào build dir (\code{cmake --preset ...} / \code{cmake -S . -B ...}) do bạn tự chạy. Build trên dir đã có thì không cần chạy lại.
+\item \textbf{Lệnh configure:} các lệnh ghi vào build dir (\code{cmake --preset ...} / \code{cmake -S . -B ...}) do người phụ trách máy chạy. Build trên dir đã có thì ai cũng chạy được.
 \item \textbf{Git:}
   \begin{itemize}
   \item Mỗi sprint một nhánh tách từ \code{develop} (\code{feat/<tên>}), MR vào \code{develop}.
-  \item Bạn tự \code{git add}/\code{commit}/\code{push}.
   \item Commit message một dòng, không scope. Ví dụ: \code{feat: add ptr_table with backward-shift deletion}.
   \end{itemize}
 \item \textbf{Đặt tên:} file, biến, hàm \code{snake_case}; biến private hậu tố \code{_}; class \code{PascalCase}; namespace \code{mlt}, \code{mlt::core}, \code{mlt::runtime}.
@@ -205,7 +203,7 @@ Mỗi sprint dài \textbf{1 tuần} (giả định một người làm bán th�
 \item build sạch với \code{/W4} (\code{-j 8});
 \item \code{ctest} xanh, không có test skip;
 \item có ghi chú trong \code{CHANGELOG.md};
-\item bạn tự commit và tạo MR.
+\item thay đổi được review qua MR trước khi vào \code{develop}.
 \end{itemize}
 \end{dodbox}
 

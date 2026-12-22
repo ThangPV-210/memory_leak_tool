@@ -638,7 +638,7 @@ inline const void* fake_ptr(std::size_t index) {
 ```
 
 ## Kết quả kiểm chứng trước (bản nháp, ngoài repo)
-Code và test ở trên đã được viết đủ trong thư mục nháp, build trên **Linux g++ 9.4** (C++17) với `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror` cho `mlt_core`, chạy dưới **ASan + UBSan**: **49/49 PASS**, không cảnh báo. `_BitScanReverse64` được thay tạm bằng shim `__builtin_clzll` chỉ trong bản nháp.
+Đã viết đủ code và test ở trên trong thư mục nháp, build trên **Linux g++ 9.4** (C++17) với `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror` cho `mlt_core`, chạy dưới **ASan + UBSan**: **49/49 PASS**, không cảnh báo. `_BitScanReverse64` được thay tạm bằng shim `__builtin_clzll` chỉ trong bản nháp.
 
 **Chưa kiểm chứng:** build MSVC `/W4 /permissive-` và CTest trên Windows (máy hiện tại không có MSVC). ThreadSanitizer không chạy được trên máy này.
 
@@ -649,7 +649,7 @@ Code và test ở trên đã được viết đủ trong thư mục nháp, build
 git checkout feat/core-data-structures
 git rebase develop                     # sau khi fix/source-layout đã merge
 
-cmake --preset msvc                    # chỉ khi build dir chưa configure; bạn tự chạy
+cmake --preset msvc                    # chỉ khi build dir chưa configure
 cmake --build --preset debug -j 8
 ctest --preset debug
 cmake --build --preset release -j 8

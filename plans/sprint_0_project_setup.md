@@ -196,7 +196,7 @@ TEST(Version, DllExportsSameVersion) {
 name: ci
 on:
   push:
-    branches: [develop, main]
+    branches: [develop]
   pull_request:
 
 jobs:
@@ -226,7 +226,7 @@ jobs:
 git checkout develop && git pull origin develop
 git checkout -b feat/project-setup
 
-cmake --preset msvc                     # configure lần đầu: bạn tự chạy
+cmake --preset msvc                     # configure lần đầu
 cmake --build --preset debug -j 8
 ctest --preset debug
 ```

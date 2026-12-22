@@ -10,12 +10,11 @@
   - Báo cáo: console (stderr) + `OutputDebugString`, định dạng `file(line):` click được trong IDE.
 - **Phạm vi:** chỉ theo dõi process đã link mlt (giống Visual Leak Detector). Không có chế độ gắn vào process khác.
 
-## Quy tắc áp dụng (theo `CODING_RULES.md` + luật làm việc)
+## Quy tắc áp dụng
 - **Build:** luôn `-j 8`. Ví dụ: `cmake --build --preset debug -j 8`.
-- **Lệnh configure:** các lệnh ghi vào build dir (`cmake --preset ...` / `cmake -S . -B ...`) do bạn tự chạy. Build trên dir đã có thì không cần chạy lại.
+- **Lệnh configure:** các lệnh ghi vào build dir (`cmake --preset ...` / `cmake -S . -B ...`) do người phụ trách máy chạy. Build trên dir đã có thì ai cũng chạy được.
 - **Git:**
   - Mỗi sprint một nhánh tách từ `develop` (`feat/<tên>`), MR vào `develop`.
-  - Bạn tự `git add`/`commit`/`push`.
   - Commit message một dòng, không scope. Ví dụ: `feat: add ptr_table with backward-shift deletion`.
 - **Đặt tên:** file, biến, hàm `snake_case`; biến private hậu tố `_`; class `PascalCase`; namespace `mlt`, `mlt::core`, `mlt::runtime`.
 - **Comment:** tiếng Anh, một dòng, chỉ ở chỗ khó hiểu, không icon.
@@ -113,7 +112,7 @@ Mỗi sprint dài **1 tuần** (giả định một người làm bán thời gi
 - build sạch với `/W4` (`-j 8`);
 - `ctest` xanh, không có test skip;
 - có ghi chú trong `CHANGELOG.md`;
-- bạn tự commit và tạo MR.
+- thay đổi được review qua MR trước khi vào `develop`.
 
 Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem trước khi bắt đầu sprint.
 
@@ -176,21 +175,21 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 - **Việc cần làm:**
   - Hook `HeapAlloc`, `HeapReAlloc`, `HeapFree`; bỏ qua heap riêng của mlt.
   - `hooks_loader.cpp`: `LoadLibrary{A,W,ExA,ExW}` và `GetProcAddress`.
-  - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật. Hai việc cần cho ca này đã xong: TB-A (cửa chặn và ảnh chụp lúc thoát), và chỉ thử lấy lại lock khi process đã thật sự shutdown (scenario `delay_load_exit`).
-  - Việc tồn đọng từ review:
+  - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật. Hai việc cần cho ca này đã xong: cửa chặn và ảnh chụp lúc thoát, và chỉ thử lấy lại lock khi process đã thật sự shutdown (scenario `delay_load_exit`).
+  - Việc tồn đọng của báo cáo lúc thoát:
     - **Kiểm cùng việc `add_pending` ở trên:** báo cáo in từ `FreeLibrary` chờ lock của DbgHelp trong khi giữ loader lock. Nếu đúng lúc đó thread khác đang trong `mlt_report()` và DbgHelp cần loader lock thì hai bên có thể chờ nhau. Tìm qua đọc code, chưa tái hiện.
     - Cắt ảnh chụp theo nhóm và luôn giữ dòng `Summary`. Hiện cắt theo dòng, nên nhóm cuối có thể mất dòng stack.
     - `HeapAlloc` lỗi khi chụp cũng in `snapshot cut at its size limit`, sai nguyên nhân.
     - Chưa có test giữ `_msize` đi qua cửa chặn và tham số `caller_in_hook`.
-  - Phát hiện module `/MT` và in cảnh báo. **Bắt buộc xong trước khi tag `v1.0.0`:** hiện exe `/MT` có leak vẫn báo `0 leak groups`, README chỉ mới ghi là chưa hỗ trợ.
+  - Phát hiện module `/MT` và in cảnh báo. 1.0.0 phát hành khi chưa có cảnh báo này: exe `/MT` có leak vẫn báo `0 leak groups`, README và CHANGELOG ghi rõ. **Làm sớm nhất ở bản 1.x tiếp theo.**
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
   - README: sửa câu về `exit` gọi từ module không được hook. Khi đó destructor global của exe cũng chạy dưới guard nên cũng bị leak giả (probe `nh_exit_unhooked`: thêm 64 B), không chỉ global của DLL.
   - Thêm `[[noreturn]]` cho `hooked_exit`.
   - Cân nhắc tạm tắt guard quanh lời gọi thật trong `hooked_execute_onexit_table`, để phủ phần destructor của DLL khi `_exit`, `quick_exit`, `ExitProcess` được gọi từ trong callback. Việc này thêm API cho guard, nên khi bắt tay làm phải trình chủ quyết trước.
   - Test phía `_free_dbg`, ví dụ `delete` trong alloc hook của debug CRT. Hiện bỏ guard ở `hooked_free_dbg` thì không test nào đỏ.
   - Slot `exit` cũng tính vào giới hạn 1024 slot (`max_patched_slots`, M2), mỗi module thêm tối đa 1 slot: gộp vào đợt sửa M2.
-  - PR riêng, làm sau: gửi cả dòng `[mlt] could not hook <path>` ra debugger qua `OutputDebugStringA`, theo option `debugger_output` như báo cáo leak. App GUI chạy trong IDE không có console thì hiện không thấy cảnh báo này.
-  - Việc tồn đọng từ review. **Làm sớm nhất là hai mục đầu**, các mục còn lại làm khi chạm tới phần liên quan:
+  - Làm riêng, sau: gửi cả dòng `[mlt] could not hook <path>` ra debugger qua `OutputDebugStringA`, theo option `debugger_output` như báo cáo leak. App GUI chạy trong IDE không có console thì hiện không thấy cảnh báo này.
+  - Việc tồn đọng của phần hook module. **Làm hai mục "Sớm nhất" trước**, các mục còn lại làm khi chạm tới phần liên quan:
     - **Sớm nhất:** thêm một scenario chạy với `MLT_OPTIONS=hook_system_modules=1` và `FAIL_REGULAR_EXPRESSION "could not hook"`, để bắt cảnh báo in thừa (in cả khi module không import hàm CRT nào, hoặc in hai lần). Hiện hai mutant này sống.
     - **Sớm nhất:** bỏ `\n` đầu regex của `acg_skip`, hoặc đổi thành `(^|\n)`. CMake bỏ newline đầu tiên sau `[=[`, nên `\n` hiện không có tác dụng.
     - `acg_skip` không kiểm đường rollback, vì dưới ACG lần ghi đầu đã lỗi nên chưa slot nào được ghi. Rollback được phủ ở tầng 1 bởi unit test IAT, `acg_skip` chỉ giữ dòng cảnh báo ở nhánh rollback.
@@ -198,20 +197,24 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
     - Path từ 1024 đơn vị UTF-16 trở lên bị cắt giữa tên mà không có dấu hiệu nào, ví dụ `...`. Rất hiếm, chủ có thể chấp nhận.
     - Chạm giới hạn 1024 thì mỗi module sau đó in một dòng; cân nhắc gộp thành một dòng tổng. Phụ thuộc quyết định giữ hay bỏ giới hạn.
     - Câu chữ README/CHANGELOG: "vượt giới hạn 1024 slot" dễ hiểu nhầm là giới hạn theo module. Sửa thành "khi tổng số slot đã hook trong process chạm giới hạn 1024".
-    - Quy trình: tiêu đề PR nên khớp loại commit bên trong.
 - **Test tầng 2:** heap_alloc_leak, dll_dynamic_leak, dll_mt_warning, getprocaddress_malloc.
 - **Đọc lại:** G.4, G.6, G.7, G.8.
 
 ### Sprint 6: Tầng `mlt_new` và phát hiện lỗi. Nhánh `feat/new-layer-error-detection`
-- **Phần 1:**
+- **Phần 1 (xong):**
   - `src/new/mlt_new.cpp`: thay `operator new/delete` đủ mọi biến thể (thường, `[]`, nothrow, aligned, sized), bật bằng target `mlt::new`.
   - Phát hiện: double free (MLT002), mismatch (MLT003), invalid free (MLT004).
   - Test tầng 2: mismatch, double_free, invalid_free, aligned_new, nothrow_huge, exception_leak, virtual_dtor_leak, shared_ptr_cycle, global_ctor_leak, và các ca biên của việc phát hiện lỗi.
-- **Phần 2 (hoãn, PR riêng):**
+- **Phần 2 (hoãn, làm riêng):**
   - Overrun/underrun (guard `0xFD`), tô `0xCD`/`0xDD`.
   - `quarantine_kb` để bắt UAF; `MLT_TRACK_NEW_LOCATION`; `abort_on_error`.
   - Test tầng 2: overrun, underrun, uaf.
-- **Việc tồn đọng từ review:**
+- **Việc tồn đọng của phần phát hiện lỗi:**
+  - **Làm trước:** `_aligned_free` hợp lệ có thể bị báo MLT004/MLT002 giả và bị bỏ qua, bản Debug có lúc treo. Nguyên nhân ở `is_live_aligned_block` trong `release_check.cpp`: khối aligned bị từ chối khi khối gốc của nó còn bản ghi `malloc` cùng kích thước, mà bản ghi đó có thể đã cũ. Hướng xử lý: bỏ phép kiểm này (khi đó `_aligned_free` hai lần mà khối gốc đã cấp lại có thể free nhầm), hoặc hook thêm `_recalloc`, `_aligned_realloc`, `_aligned_recalloc`, `_aligned_offset_*`, `_expand` để không sinh bản ghi cũ.
+  - MLT003 giả khi khối được free ở nơi mlt không thấy rồi địa chỉ được cấp lại bằng kiểu khác: DLL chưa hook, hoặc new handler ở `_set_new_mode(1)`. Gặp ở `new`/`free`, `malloc`/`delete` và `new`/`delete[]`. Hướng xử lý: ngừng báo các cặp này khi từng thấy module chưa hook, và cho hook lồng của `free` gỡ bản ghi trong im lặng.
+  - Regex của test `layer_version` có dấu `;` nên CMake tách thành hai mẫu, và test đạt khi một trong hai khớp. Thay `;` bằng `[;]`.
+  - Chưa có test cho `_aligned_free` một khối nằm ở địa chỉ còn bản ghi `malloc` cũ.
+  - Gói cài đặt cho `find_package` chưa có target `mlt::new`.
   - Hai thread free cùng một khối gần như cùng lúc vẫn crash trong CRT. Hướng thu hẹp: đánh dấu "đang free" trong freed table, thread thứ hai chờ ngắn cho dấu này tắt rồi mới gọi `HeapValidate`; tốn thêm một lần ghi mỗi lần free, chưa thử.
   - Freed table không xóa mục khi địa chỉ được cấp lại, nên một invalid free có thể bị ghi nhãn double free.
   - Mỗi lần free không rõ cặp, ví dụ DLL không link `mlt::new` cấp còn exe `delete`, mlt quét lại bảng import của module. Nên nhớ kết quả theo module; chưa đo.
@@ -224,10 +227,11 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - `break_on_alloc` cần bộ đếm thứ tự riêng, chỉ bật khi dùng option này. Từ Sprint 4, `seq` lấy từ đồng hồ CPU (`rdtsc`) nên tăng dần nhưng không còn là 1, 2, 3.
   - Lọc false positive theo module hệ thống.
   - `install()` + `mltConfig.cmake` → `find_package(mlt)`; hỗ trợ `FetchContent`.
-  - Khi ra 1.0: đổi quy tắc phiên bản trong `cmake/mlt_install.cmake` từ `SameMinorVersion` sang `SameMajorVersion`, nếu không `find_package(mlt 1.0)` sẽ từ chối 1.1. Sửa câu tương ứng trong README.
+  - Quy tắc phiên bản của gói là `SameMajorVersion`: `find_package(mlt 1.0)` nhận mọi bản 1.x.
   - README đầy đủ, `examples/basic`, `examples/vscode`.
   - CI: upload artifact zip (dll + lib + pdb + include).
-- **DoD thêm:** một project tạo mới theo README, dùng `find_package(mlt)`, báo đúng leak. Cảnh báo `/MT` lúc chạy (Sprint 5) phải có trước khi tag. Bạn tag `v1.0.0` sau khi MR được merge.
+- **Còn lại sau 1.0.0:** các option và API ở mục đầu (trừ `hook_system_modules`), lọc false positive, zip từ CI.
+- **DoD thêm:** một project tạo mới theo README, dùng `find_package(mlt)`, báo đúng leak.
 - **Đọc lại:** E.6, H.2, I.1, I.5, J.4.
 
 ### Tổng quan
@@ -245,15 +249,13 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 **Backlog sau v1.0** (đề xuất, chưa chốt): báo cáo JSON/HTML, quét reachability (C.6), snapshot/diff cho chương trình chạy lâu, hỗ trợ ARM64.
 - CI: job ASan cho `mlt_core`, chuyển từ Sprint 7 (chủ quyết 22/12, CI vẫn tắt tới sau v1.0).
 
-**Việc tồn đọng từ review**:
-- `stack_walk.cpp` còn ba nhánh chưa có test, bỏ đi thì test vẫn xanh: chặn `StackBase`, bỏ qua code sinh lúc chạy, và đi theo chained info (T-3).
-- `bench_alloc` luôn đo bên không có mlt trước; nên đảo thứ tự xen kẽ theo vòng (T-5).
-
-Từ lần review lại:
-- Peak có thể sai quá 1 MB trong ca rất hiếm: đo được 1,56 MB khi có 512 thread, trong đó 32 thread chung nhóm liên tục cấp khối sát 64 KB. Hướng xử lý: giảm `max_pending_bytes` xuống 32 KB; phải đo lại tốc độ (T-1).
-- Test `LiveBytes` về hai thread chung nhóm chỉ bắt được lỗi ở nhánh `on_free` khoảng 1/3 số lần (5/15); nhánh `on_alloc` thì luôn bắt được. Muốn chắc chắn phải thêm điểm dừng chỉ dùng trong test vào `stats.cpp` (T-2).
-- Hai lỗi cố ý cài vào bộ đếm mà test vẫn xanh: `track_block` không trừ byte của bản ghi cũ bị thay (peak cao hơn thật), và shard không đếm số lần free (báo cáo chưa in số này) (T-3).
-- Chốt lại mốc overhead sau khi các nhánh đang mở đều vào `develop` (chủ quyết 22/12).
+**Việc tồn đọng của phần đa luồng và hiệu năng:**
+- `stack_walk.cpp` còn ba nhánh chưa có test, bỏ đi thì test vẫn xanh: chặn `StackBase`, bỏ qua code sinh lúc chạy, và đi theo chained info.
+- `bench_alloc` luôn đo bên không có mlt trước; nên đảo thứ tự xen kẽ theo vòng.
+- Peak có thể sai quá 1 MB trong ca rất hiếm: đo được 1,56 MB khi có 512 thread, trong đó 32 thread chung nhóm liên tục cấp khối sát 64 KB. Hướng xử lý: giảm `max_pending_bytes` xuống 32 KB; phải đo lại tốc độ.
+- Test `LiveBytes` về hai thread chung nhóm chỉ bắt được lỗi ở nhánh `on_free` khoảng 1/3 số lần (5/15); nhánh `on_alloc` thì luôn bắt được. Muốn chắc chắn phải thêm điểm dừng chỉ dùng trong test vào `stats.cpp`.
+- Hai lỗi cố ý cài vào bộ đếm mà test vẫn xanh: `track_block` không trừ byte của bản ghi cũ bị thay (peak cao hơn thật), và shard không đếm số lần free (báo cáo chưa in số này).
+- Chốt lại mốc overhead: bản 1.0.0 đã gộp đo được 7,6x đến 8,5x ở khối 16 B một stack, vượt mốc 6x (xem `docs/perf.md`).
 
 ## Rủi ro chính
 | Rủi ro | Cách xử lý |

@@ -45,10 +45,10 @@ memory_leak_tool/                       memory_leak_tool/
 | 5 | Unit test so với `MLT_EXPECTED_VERSION="${PROJECT_VERSION}"` thay cho chuỗi `"0.1.0"` | Bump version thì test không hỏng vô cớ | Test hard-code là một cách nhắc cập nhật CHANGELOG khi bump. Nhưng việc nhắc đó nên nằm ở checklist release |
 | 6 | Tách `tests/unit/CMakeLists.txt`. `tests/CMakeLists.txt` chỉ còn FetchContent + `add_subdirectory(unit)` | Sprint 1 thêm 6 file test, Sprint 2 thêm `component/`. Mỗi tầng một CMakeLists đúng như cấu trúc trong plan tổng | Thêm một file. Với một tầng duy nhất thì gộp vẫn đủ |
 | 7 | Thêm `.clang-format` (Google, `IndentWidth: 4`, `ColumnLimit: 100`) | Luật bắt chạy `clang-format -i`, nhưng chưa có file cấu hình nên clang-format dùng LLVM mặc định (thụt 2 space) và sẽ đổi indent của mọi file. Cấu hình này khớp code hiện tại (thụt 4, `}  // namespace`, dòng dài nhất 88) | Phải chốt style ngay bây giờ. Máy này chưa có `clang-format` trong PATH (đã kiểm tra), cần cài (LLVM hoặc component "C++ Clang tools" của VS) |
-| 8 | Chuyển `note.md` thành `plans/sprint_1_design_questions.md` | Nội dung là câu hỏi thiết kế của Sprint 1. Luật làm việc quy định tài liệu plan nằm trong `plans/` | Mất lịch sử `git log` theo tên cũ, trừ khi dùng `git log --follow` |
+| 8 | Chuyển `note.md` thành `plans/sprint_1_design_questions.md` | Nội dung là câu hỏi thiết kế của Sprint 1. Quy ước của dự án là tài liệu plan nằm trong `plans/` | Mất lịch sử `git log` theo tên cũ, trừ khi dùng `git log --follow` |
 | 9 | Thêm test preset `release` (phần sửa CI đã bỏ vì CI đang tắt) | DoD yêu cầu `ctest --preset release`, hiện chưa có preset này | Thêm khoảng 3 dòng JSON. Gọi `ctest --test-dir build -C Release` vẫn chạy được |
 
-Mục 2–9 là **đề xuất**, bạn có thể bỏ mục nào không muốn. Mục 1 là sửa lỗi.
+Mục 2–9 là **đề xuất**, có thể bỏ mục nào không muốn. Mục 1 là sửa lỗi.
 
 ## Chi tiết
 

@@ -14,7 +14,7 @@ Lựa chọn B: class chỉ chứa hàm static
 
 
 OptionParser::parse("stack_depth=32", options);
-Ưu: khớp đúng tên trong plan tổng và ví dụ trong CODING_RULES.md.
+Ưu: khớp đúng tên trong plan tổng và quy ước đặt tên của dự án.
 Nhược: class không có dữ liệu thì thực chất chỉ đóng vai một namespace. Trong C++ dùng namespace (mlt::core) cho việc này là cách thông dụng hơn.
 Tóm lại: hai cách có hành vi giống hệt nhau, chỉ khác cách viết. Câu này thuần là chuyện khớp tên với plan tổng hay theo thói quen C++.
 
