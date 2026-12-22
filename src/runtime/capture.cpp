@@ -63,6 +63,11 @@ std::uint32_t capture_stack() {
     if (depth == 0) {
         return core::invalid_stack_id;
     }
+    // Almost every stack is known already, so most calls never take the lock.
+    const std::uint32_t known_id = depot->find(frames + first, depth);
+    if (known_id != core::invalid_stack_id) {
+        return known_id;
+    }
     AcquireSRWLockExclusive(&depot_lock);
     const std::uint32_t stack_id = depot->intern(frames + first, depth);
     ReleaseSRWLockExclusive(&depot_lock);
