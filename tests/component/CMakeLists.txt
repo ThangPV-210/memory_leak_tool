@@ -146,6 +146,7 @@ add_mlt_scenario(new_handler_exit SOURCES new_handler_exit.cpp LIBRARIES global_
 set(registry_source ${PROJECT_SOURCE_DIR}/src/runtime/registry.cpp)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${registry_source})
 file(READ ${registry_source} registry_code)
+string(REGEX REPLACE "//[^\n]*" "" registry_code "${registry_code}")
 string(FIND "${registry_code}" "hash = core::mix64(reinterpret_cast<std::uintptr_t>(ptr));" hash_position)
 string(FIND "${registry_code}" "return shards[hash >> (64 - shard_bits)];" index_position)
 if(NOT registry_code MATCHES "constexpr unsigned shard_bits = ([0-9]+);"
