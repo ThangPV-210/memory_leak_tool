@@ -4,8 +4,25 @@ add_test(NAME package.subproject
           -B ${CMAKE_CURRENT_BINARY_DIR}/subproject_$<CONFIG>
           -G ${CMAKE_GENERATOR} -A x64 -DFETCHCONTENT_SOURCE_DIR_MLT=${PROJECT_SOURCE_DIR})
 
-# Installs the package, then builds and runs examples/basic against it.
-add_test(NAME package.find_package
-  COMMAND ${CMAKE_COMMAND} -Dsource_dir=${PROJECT_SOURCE_DIR} -Dbuild_dir=${PROJECT_BINARY_DIR}
-          -Dwork_dir=${CMAKE_CURRENT_BINARY_DIR}/find_package_$<CONFIG> -Dconfig=$<CONFIG>
+add_test(NAME package.x64_only
+  COMMAND ${CMAKE_COMMAND} --fresh -S ${PROJECT_SOURCE_DIR}
+          -B ${CMAKE_CURRENT_BINARY_DIR}/win32_$<CONFIG> -G ${CMAKE_GENERATOR} -A Win32)
+set_tests_properties(package.x64_only PROPERTIES
+  PASS_REGULAR_EXPRESSION "mlt supports x64 only, not 'X86'")
+
+add_test(NAME package.warning_filter
+  COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/warning_filter.cmake)
+
+# Builds and runs examples/basic with mlt pulled in through FetchContent.
+add_test(NAME package.fetch_content
+  COMMAND ${CMAKE_COMMAND} -Dsource_dir=${PROJECT_SOURCE_DIR}
+          -Dwork_dir=${CMAKE_CURRENT_BINARY_DIR}/fetch_warning_$<CONFIG> -Dconfig=$<CONFIG>
+          -Dgenerator=${CMAKE_GENERATOR} -P ${CMAKE_CURRENT_SOURCE_DIR}/fetch_content.cmake)
+
+# Builds and installs the package, then builds and runs examples/basic against it.
+# Both work directories have "warning" in their name, which must not count as one.
+# It covers every config by itself, so one ctest config runs it.
+add_test(NAME package.find_package CONFIGURATIONS Debug
+  COMMAND ${CMAKE_COMMAND} -Dsource_dir=${PROJECT_SOURCE_DIR}
+          -Dwork_dir=${CMAKE_CURRENT_BINARY_DIR}/find_warning
           -Dgenerator=${CMAKE_GENERATOR} -P ${CMAKE_CURRENT_SOURCE_DIR}/find_package.cmake)
