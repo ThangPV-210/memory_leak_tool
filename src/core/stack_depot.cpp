@@ -15,14 +15,23 @@ constexpr std::size_t initial_bucket_capacity = 256;
 
 static_assert(initial_frame_chunk >= max_stack_depth);
 
-// One multiply per frame keeps this cheap on the hot path; mix64 spreads the result.
+// Two independent lanes let the CPU run the multiplies in parallel; mix64 spreads the result.
 std::uint64_t hash_frames(const void* const* frames, std::uint32_t depth) {
-    std::uint64_t hash = depth;
-    for (std::uint32_t index = 0; index < depth; ++index) {
-        hash = (hash ^ reinterpret_cast<std::uintptr_t>(frames[index])) * 0x9e3779b97f4a7c15ULL;
-        hash = _rotl64(hash, 29);
+    constexpr std::uint64_t multiplier = 0x9e3779b97f4a7c15ULL;
+    const auto add_frame = [](std::uint64_t lane, const void* frame) {
+        return _rotl64((lane ^ reinterpret_cast<std::uintptr_t>(frame)) * multiplier, 29);
+    };
+    std::uint64_t even_lane = depth;
+    std::uint64_t odd_lane = multiplier;
+    std::uint32_t index = 0;
+    for (; index + 1 < depth; index += 2) {
+        even_lane = add_frame(even_lane, frames[index]);
+        odd_lane = add_frame(odd_lane, frames[index + 1]);
     }
-    return mix64(hash);
+    if (index < depth) {
+        even_lane = add_frame(even_lane, frames[index]);
+    }
+    return mix64(even_lane ^ _rotl64(odd_lane, 32));
 }
 
 bool is_valid_stack(const void* const* frames, std::uint32_t depth) {
