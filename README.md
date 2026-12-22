@@ -20,6 +20,49 @@ ctest --preset debug
 
 Lần build đầu cần internet để tải GoogleTest.
 
+## Phát hiện lỗi new/delete
+
+`mlt.dll` luôn bắt double free và invalid free đi qua `free`, `realloc`, `_aligned_free`. Để kiểm cả
+`new`/`delete` và bắt mismatch, link thêm `mlt::new` vào exe và từng DLL cần kiểm:
+
+```cmake
+target_link_libraries(app PRIVATE mlt::mlt mlt::new)
+```
+
+`mlt::new` biên dịch `src/new/mlt_new.cpp` vào chính target đó để thay mọi biến thể của
+`operator new`/`operator delete`. Đừng link nó nếu target đã tự thay các operator này.
+
+| Mã | Mức | Ý nghĩa | mlt làm gì |
+|---|---|---|---|
+| `MLT001` | warning | Khối chưa được free | Báo leak |
+| `MLT002` | error | Double free: khối đã được free trước đó | Bỏ qua lần free sau |
+| `MLT003` | error | Mismatch: free sai kiểu, ví dụ `new[]` với `delete`, `malloc` với `delete`, `new` với `free` | Free đúng kiểu đã cấp. Riêng `realloc` trên khối aligned trả về null và giữ nguyên khối |
+| `MLT004` | error | Invalid free: địa chỉ không phải khối heap còn sống | Bỏ qua |
+
+Gặp lỗi, chương trình vẫn chạy tiếp. mlt in ngay một dòng không có symbol, nên chương trình có crash
+sau đó thì vẫn còn dấu vết. Báo cáo sau đó in lại lỗi kèm `file(line)` và call stack:
+
+```
+[mlt] error MLT002: double free of 0x1c7171fa160 at app.exe+0x28f7
+D:\demo\x.cpp(9): error MLT002: double free of 0x1c7171fa160 (4 B, freed earlier at x.cpp(8))
+    x.cpp(9) main
+```
+
+Lỗi cùng loại từ cùng call stack chỉ in dòng ngay một lần; báo cáo ghi số lần lặp. Tối đa 256 lỗi khác
+nhau được liệt kê, các lỗi sau đó chỉ được đếm.
+
+Giới hạn:
+
+- Không báo mismatch ở ranh giới với DLL không link `mlt::new`: `new`/`delete` của DLL đó nhìn giống
+  `malloc`/`free`. Mismatch `malloc` với `delete` cần call stack, nên không báo khi `stack_depth=0`.
+- `new` với `free` chỉ được báo khi module gọi thẳng `free` qua bảng import. Bản Release có thể gọi
+  `free` bằng tail call hoặc qua thanh ghi, khi đó mlt không chắc ai gọi nên im lặng.
+- Double free qua `free`, `realloc`, `_aligned_free` chỉ in `allocated at`, không có `freed earlier at`,
+  vì mlt chỉ chụp call stack lúc free ở `delete` của `mlt::new`.
+- mlt nhớ các khối vừa free trong một bảng cố định. Khối free đã lâu có thể bị đẩy ra, khi đó double
+  free của nó được báo thành `MLT004`. Nếu địa chỉ đã được cấp lại cho khối khác thì không phát hiện được.
+- Hai thread free cùng một khối gần như cùng lúc vẫn có thể lọt qua kiểm tra và làm hỏng heap.
+
 ## Giới hạn
 
 - `mlt.dll` tự pin khi nạp và không bao giờ gỡ hook, nên `FreeLibrary` không unload được nó.

@@ -29,5 +29,9 @@
   destructors stay tracked when a CRT callback such as a new handler calls `exit`
 - A module that cannot be fully hooked (slot limit, or an IAT write fails, e.g. under ACG) is
   skipped whole and named in `[mlt] could not hook <path>`
+- `mlt::new`: opt-in target that replaces every `operator new`/`delete` variant of the module it is
+  linked into, so blocks remember whether they came from `new`, `new[]` or their aligned forms
+- Error detection: MLT002 double free, MLT003 mismatched free, MLT004 invalid free; the program goes
+  on, a raw line is printed at once and the report lists each error with its source line and count
 - Blocks without a stack are listed as `(unknown stack)`
 - Manual tier: `mlt_manual` scenarios and `examples/vscode` problem matcher
