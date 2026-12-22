@@ -2,9 +2,9 @@
   "version": 6,
   "configurePresets": [
     { "name": "msvc", "generator": "Visual Studio 17 2022", "architecture": "x64",
-      "binaryDir": "${sourceDir}/build", "cacheVariables": { "MLT_BUILD_TESTS": "ON" } },
+      "binaryDir": "${sourceDir}/build", "cacheVariables": { "MLT_BUILD_TESTS": "ON", "MLT_BUILD_BENCH": "ON" } },
     { "name": "msvc-release", "inherits": "msvc",
-      "binaryDir": "${sourceDir}/build-release", "cacheVariables": { "MLT_BUILD_TESTS": "OFF" } }
+      "binaryDir": "${sourceDir}/build-release", "cacheVariables": { "MLT_BUILD_TESTS": "OFF", "MLT_BUILD_BENCH": "OFF" } }
   ],
   "buildPresets": [
     { "name": "debug",   "configurePreset": "msvc", "configuration": "Debug",   "jobs": 8 },
