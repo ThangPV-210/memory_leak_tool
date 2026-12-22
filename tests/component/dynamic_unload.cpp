@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "wrong_delete.h"
+
 // Plugin host: loads mlt at runtime, so scenario.h (which imports mlt) is not used.
 namespace {
 
@@ -32,6 +34,8 @@ int main() {
     if (plugin_alloc_and_free != nullptr) {
         plugin_alloc_and_free();
     }
+    // Neither the hooked plugin nor mlt.dll itself counts as a DLL without hooks.
+    check(mlt::test::free_new_as_array(mlt), "new layer exports found");
 
     // A hooked module goes away before mlt.dll does.
     FreeLibrary(plugin);

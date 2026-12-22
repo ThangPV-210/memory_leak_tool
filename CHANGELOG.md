@@ -7,12 +7,17 @@
 - Programs built with `/MT` or `/MTd` are reported as `0 leak groups` even when they leak; there is
   no warning yet
 - `HeapAlloc` and DLLs loaded while the program runs are not tracked
-- A valid `_aligned_free` can be reported as a false MLT004 or MLT002 and skipped, which leaks the
-  block; Debug builds sometimes hang. It takes a stale `malloc` record at the address of the aligned
-  block's underlying block, e.g. after `_recalloc` or a free in a DLL that is not hooked
-- MLT003 can be false after a block is freed out of mlt's sight and its address is reused by another
-  kind of allocation: in a DLL that is not hooked, or in a new handler under `_set_new_mode(1)`. This
-  affects `new`/`free`, `malloc`/`delete` and `new`/`delete[]`
+- A second `_aligned_free` of a block can free another live `malloc` block that got the same memory,
+  as it would without mlt
+- Once the process has had a user DLL without hooks, even one unloaded since, MLT003 only covers
+  aligned blocks freed as plain ones, the reverse, and `delete` or `free` on a `new T[n]` array with
+  destructors; other `new`/`free`, `malloc`/`delete` and `new`/`delete[]` mismatches are no longer
+  reported. MLT002 and MLT004 are not affected
+- A user DLL below `C:\Windows`, or a process with more than 1024 modules, goes unnoticed by that
+  rule, so MLT003 can then be false
+- MLT003 can be false when a Windows DLL frees a block of the program, e.g. `msvcp140.dll` deleting
+  the table of a `std::ctype<char>` built with `del=true`, and `free` later gets a block mlt did not
+  see allocated at that address; `MLT_OPTIONS=hook_system_modules=1` avoids it
 - Debug builds can lose the exit report when another thread is ending, or is inside `fopen`, `fclose`
   or `fprintf`, as the process exits
 - A report printed from `FreeLibrary` during exit and a concurrent `mlt_report()` may wait for each
@@ -24,8 +29,6 @@
 - The installed package has no `mlt::new` target; use `FetchContent` for it
 - A 16-byte malloc/free pair costs 7.6 to 10.9 times the plain one, above the goal of 6 times; see
   `docs/perf.md`
-- Test gaps: the `layer_version` test also passes when blocks from a mismatched layer are not
-  tracked, and no test covers `_aligned_free` on an address with a stale `malloc` record
 
 ### Added
 
@@ -71,8 +74,13 @@
   linked into, so blocks remember whether they came from `new`, `new[]` or their aligned forms
 - Error detection: MLT002 double free, MLT003 mismatched free, MLT004 invalid free; the program goes
   on, a raw line is printed at once and the report lists each error with its source line and count
-- Error detection ignores most stale records of blocks freed out of sight, wrong addresses inside
-  arrays and `operator new` replacements that jump to `malloc`; raw error lines no longer match
+- Error detection allows for stale records of blocks freed out of sight, by unhooked CRT functions or
+  in DLLs without hooks, and for `mlt_new.cpp` of another version: pairs that may then be valid are
+  not reported
+- A free or realloc nested in a CRT callback, such as a new handler under `_set_new_mode(1)`, drops
+  the block's record without checking the call
+- Error detection copes with wrong addresses inside arrays and `operator new` replacements that jump
+  to `malloc`; raw error lines no longer match
   MSBuild's error format
 - Blocks without a stack are listed as `(unknown stack)`
 - Manual tier: `mlt_manual` scenarios and `examples/vscode` problem matcher
@@ -86,5 +94,9 @@
 - `bench_alloc` (`MLT_BUILD_BENCH`) times malloc/free with and without mlt; see `docs/perf.md`
 - `cmake --install` and `find_package(mlt)`: Debug and Release share one prefix, `mlt.pdb` is the
   separate `symbols` component, and the package does not depend on the build tree
-- `FetchContent` support: mlt leaves the parent project's settings, tests and install rules alone
+- The package includes `LICENSE`; project configs other than Debug, such as Profile, use the Release
+  build of mlt
+- Configuring for anything but x64 stops with an error
+- `FetchContent` support: mlt leaves the parent project's settings, tests and install rules alone,
+  and `mlt.dll` names its PDB without the build directory
 - `examples/basic`, plus VS Code tasks that build and run it

@@ -42,6 +42,11 @@ foreach(target mlt mlt_lifetime)
   endforeach()
 endforeach()
 
+get_target_property(mlt_options mlt_compile_options INTERFACE_COMPILE_OPTIONS)
+if("/W4" IN_LIST mlt_options)
+  message(FATAL_ERROR "mlt sets its own warning level inside a parent project")
+endif()
+
 get_target_property(dll_dir mlt RUNTIME_OUTPUT_DIRECTORY)
 if(NOT dll_dir STREQUAL CMAKE_RUNTIME_OUTPUT_DIRECTORY)
   message(FATAL_ERROR "mlt.dll ignores the parent's output directory: ${dll_dir}")

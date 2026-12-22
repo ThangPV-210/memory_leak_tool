@@ -36,13 +36,6 @@ void write_header(void* aligned_block, void* base, unsigned char gap) {
 }  // namespace
 
 int main() {
-    // The base went to a new malloc block after the aligned block was freed.
-    char* const reused = static_cast<char*>(std::malloc(256));
-    write_header(reused + 64, reused, gap_byte);
-    _aligned_free(hidden(reused + 64));
-    mlt::test::check(_msize(reused) == 256, "the reused block is still alive");
-    std::free(reused);
-
     // The header names a live block that does not contain the address.
     char* const foreign = static_cast<char*>(_recalloc(nullptr, 1, 64));
     char* const other = static_cast<char*>(_recalloc(nullptr, 1, 256));
