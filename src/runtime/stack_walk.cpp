@@ -65,8 +65,7 @@ bool has_fixed_size(DWORD64 image_base, const RUNTIME_FUNCTION* function) {
         if (version > max_known_version || frame_register != 0) {
             return false;
         }
-        // A machine frame is always the last code; operand bytes that look like one only cost
-        // speed.
+        // A machine frame is always the last code; a false match only costs speed.
         if (code_count != 0 && (codes[code_count * 2 - 1] & 0x0f) == push_machine_frame) {
             return false;
         }
