@@ -20,9 +20,111 @@ ctest --preset debug
 
 Lần build đầu cần internet để tải GoogleTest.
 
-## Hiệu năng
+## Dùng mlt trong project của bạn
 
-Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](docs/perf.md).
+Chỉ cần ba việc: lấy target `mlt::mlt` bằng một trong hai cách dưới đây, `#include <mlt/mlt.h>` trong ít
+nhất một file `.cpp` của exe, và đặt `mlt.dll` cạnh exe. Báo cáo leak tự in khi chương trình thoát.
+
+### Cách 1: cài đặt rồi `find_package`
+
+Trong thư mục repo mlt, build và cài cả Debug lẫn Release vào cùng một chỗ, ví dụ `C:/libs/mlt`:
+
+```bash
+cmake -S . -B build-package -A x64
+cmake --build build-package --config Debug -j 8
+cmake --build build-package --config Release -j 8
+cmake --install build-package --config Debug --prefix C:/libs/mlt
+cmake --install build-package --config Release --prefix C:/libs/mlt
+```
+
+DLL nằm ở `bin/Debug` và `bin/Release`, file `.lib` ở `lib/Debug` và `lib/Release`. Cài xong có thể xóa
+hoặc dời thư mục build. `mlt.pdb` chỉ cần khi debug vào trong `mlt.dll`; thêm `--component mlt` vào lệnh
+`cmake --install` để bỏ nó ra.
+
+`CMakeLists.txt` của bạn:
+
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(app LANGUAGES CXX)
+
+find_package(mlt 0.1 REQUIRED)
+
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE mlt::mlt)
+
+# Release has no PDB by default, and the report needs one for file(line).
+target_compile_options(app PRIVATE $<$<CONFIG:Release>:/Zi>)
+target_link_options(app PRIVATE $<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF>
+  $<$<CONFIG:Release>:/OPT:ICF>)
+
+# Windows looks for mlt.dll next to the exe.
+add_custom_command(TARGET app POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:app> $<TARGET_FILE_DIR:app>
+  COMMAND_EXPAND_LISTS)
+```
+
+`main.cpp`:
+
+```cpp
+#include <mlt/mlt.h>
+
+int main() {
+    int* const values = new int[8]{};
+    return values[0];
+}
+```
+
+Build và chạy:
+
+```bash
+cmake -S . -B build -A x64 -DCMAKE_PREFIX_PATH=C:/libs/mlt
+cmake --build build --config Debug
+build\Debug\app.exe
+```
+
+```
+[mlt] active: stack_depth=16, hooked 1 modules
+==== mlt: 1 leak groups, 1 blocks, 32 bytes ====
+C:\demo\main.cpp(4): warning MLT001: 32 bytes in 1 blocks (32 B each)
+    main.cpp(4) main
+Summary: 32 bytes leaked; peak about 32 B (within 1.0 MB); 1 allocations
+```
+
+`find_package(mlt 0.1)` nhận mọi bản 0.1.x và từ chối 0.2 trở lên.
+
+### Cách 2: `FetchContent`
+
+Không cần cài. Giữ nguyên `CMakeLists.txt` và `main.cpp` ở trên, chỉ thay dòng `find_package` bằng:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(mlt
+  GIT_REPOSITORY https://github.com/ThangPV-210/memory_leak_tool.git
+  GIT_TAG develop)
+FetchContent_MakeAvailable(mlt)
+```
+
+Rồi configure không cần `CMAKE_PREFIX_PATH`:
+
+```bash
+cmake -S . -B build -A x64
+cmake --build build --config Debug
+build\Debug\app.exe
+```
+
+mlt không thêm test, cờ biên dịch hay luật cài đặt nào vào project của bạn. Muốn dùng bản clone có sẵn
+trên máy thì thêm `-DFETCHCONTENT_SOURCE_DIR_MLT=<đường dẫn clone>`.
+
+### Lưu ý khi dùng
+
+- **Chưa hỗ trợ project build `/MT` hoặc `/MTd`.** Exe `/MT` vẫn link và chạy được, nhưng mlt không thấy
+  cấp phát nào nên báo `0 leak groups` dù có leak. Dấu hiệu: cảnh báo `LNK4098` khi link và dòng
+  `hooked 0 modules` khi chạy. Hãy build bằng `/MD` hoặc `/MDd` (mặc định của CMake).
+- Exe thiếu PDB thì báo cáo chỉ có `module+0xOFFSET`, không có `file(line)`.
+
+Ví dụ có sẵn: [examples/basic](examples/basic) dùng được cả hai cách, [examples/vscode](examples/vscode)
+cho phép click vào dòng báo cáo trong VS Code.
+
 ## Phát hiện lỗi new/delete
 
 `mlt.dll` luôn bắt double free và invalid free đi qua `free`, `realloc`, `_aligned_free`. Để kiểm cả
@@ -75,6 +177,10 @@ Giới hạn:
 - `mlt_new.cpp` và `mlt.dll` phải cùng phiên bản. Nếu khác, mlt in một dòng cảnh báo và coi `new`/`delete`
   là `malloc`/`free`.
 - Hai thread free cùng một khối gần như cùng lúc vẫn có thể lọt qua kiểm tra và làm hỏng heap.
+
+## Hiệu năng
+
+Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](docs/perf.md).
 
 ## Giới hạn
 

@@ -182,7 +182,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
     - Cắt ảnh chụp theo nhóm và luôn giữ dòng `Summary`. Hiện cắt theo dòng, nên nhóm cuối có thể mất dòng stack.
     - `HeapAlloc` lỗi khi chụp cũng in `snapshot cut at its size limit`, sai nguyên nhân.
     - Chưa có test giữ `_msize` đi qua cửa chặn và tham số `caller_in_hook`.
-  - Phát hiện module `/MT` và in cảnh báo.
+  - Phát hiện module `/MT` và in cảnh báo. **Bắt buộc xong trước khi tag `v1.0.0`:** hiện exe `/MT` có leak vẫn báo `0 leak groups`, README chỉ mới ghi là chưa hỗ trợ.
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
   - README: sửa câu về `exit` gọi từ module không được hook. Khi đó destructor global của exe cũng chạy dưới guard nên cũng bị leak giả (probe `nh_exit_unhooked`: thêm 64 B), không chỉ global của DLL.
   - Thêm `[[noreturn]]` cho `hooked_exit`.
@@ -224,9 +224,10 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - `break_on_alloc` cần bộ đếm thứ tự riêng, chỉ bật khi dùng option này. Từ Sprint 4, `seq` lấy từ đồng hồ CPU (`rdtsc`) nên tăng dần nhưng không còn là 1, 2, 3.
   - Lọc false positive theo module hệ thống.
   - `install()` + `mltConfig.cmake` → `find_package(mlt)`; hỗ trợ `FetchContent`.
+  - Khi ra 1.0: đổi quy tắc phiên bản trong `cmake/mlt_install.cmake` từ `SameMinorVersion` sang `SameMajorVersion`, nếu không `find_package(mlt 1.0)` sẽ từ chối 1.1. Sửa câu tương ứng trong README.
   - README đầy đủ, `examples/basic`, `examples/vscode`.
   - CI: upload artifact zip (dll + lib + pdb + include).
-- **DoD thêm:** một project tạo mới theo README, dùng `find_package(mlt)`, báo đúng leak. Bạn tag `v1.0.0` sau khi MR được merge.
+- **DoD thêm:** một project tạo mới theo README, dùng `find_package(mlt)`, báo đúng leak. Cảnh báo `/MT` lúc chạy (Sprint 5) phải có trước khi tag. Bạn tag `v1.0.0` sau khi MR được merge.
 - **Đọc lại:** E.6, H.2, I.1, I.5, J.4.
 
 ### Tổng quan

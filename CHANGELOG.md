@@ -57,3 +57,7 @@
 - 256 registry shards, starting at 128 slots each; the summary's peak is now approximate, printed as
   `peak about X (within 1.0 MB)`, while leaked blocks and bytes stay exact
 - `bench_alloc` (`MLT_BUILD_BENCH`) times malloc/free with and without mlt; see `docs/perf.md`
+- `cmake --install` and `find_package(mlt)`: Debug and Release share one prefix, `mlt.pdb` is the
+  separate `symbols` component, and the package does not depend on the build tree
+- `FetchContent` support: mlt leaves the parent project's settings, tests and install rules alone
+- `examples/basic`, plus VS Code tasks that build and run it
