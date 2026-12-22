@@ -92,6 +92,27 @@ TEST(LiveBytes, OneThreadGetsExactPeak) {
     EXPECT_EQ(snapshot_of(live_bytes).peak_bytes, large_size + 300);
 }
 
+// Bytes the stripes still hold back use up half of the error limit, the rest is for shared stripes.
+TEST(LiveBytes, UnsharedFreesUseHalfTheErrorLimit) {
+    constexpr int thread_count = static_cast<int>(LiveBytes::stripe_count);
+    constexpr std::size_t large_size = std::size_t{64} * 1024 * 1024;
+    constexpr std::size_t small_size = 1024;
+    constexpr int frees_per_thread = 60;
+    constexpr std::uint64_t freed_bytes =
+        std::uint64_t{thread_count} * frees_per_thread * small_size;
+    LiveBytes live_bytes;
+    live_bytes.on_alloc(large_size);
+    run_on_threads(thread_count, [&](int) {
+        for (int block = 0; block < frees_per_thread; ++block) {
+            live_bytes.on_free(small_size);
+        }
+    });
+    live_bytes.on_alloc(large_size);
+    const std::uint64_t real_peak = 2 * large_size - freed_bytes;
+    EXPECT_GE(snapshot_of(live_bytes).peak_bytes, real_peak);
+    EXPECT_LE(snapshot_of(live_bytes).peak_bytes, real_peak + LiveBytes::peak_error_limit / 2);
+}
+
 // More threads than stripes, so some of them share one.
 TEST(LiveBytes, BlocksFreedByOtherThreadsStayExact) {
     constexpr int thread_count = 40;

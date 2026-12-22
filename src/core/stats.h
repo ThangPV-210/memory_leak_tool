@@ -41,8 +41,9 @@ private:
 class LiveBytes {
 public:
     static constexpr std::size_t stripe_count = 16;
-    static constexpr std::int64_t max_pending_bytes = 64 * 1024;
-    static constexpr std::uint64_t peak_error_limit = stripe_count * max_pending_bytes;
+    static constexpr std::int64_t max_pending_bytes = 32 * 1024;
+    // Twice what the stripes hold back, as threads sharing a stripe can count a block twice.
+    static constexpr std::uint64_t peak_error_limit = 2 * stripe_count * max_pending_bytes;
 
     void on_alloc(std::size_t size);
     void on_free(std::size_t size);
