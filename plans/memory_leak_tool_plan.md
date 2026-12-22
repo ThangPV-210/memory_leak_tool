@@ -236,6 +236,12 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 - `stack_walk.cpp` còn ba nhánh chưa có test, bỏ đi thì test vẫn xanh: chặn `StackBase`, bỏ qua code sinh lúc chạy, và đi theo chained info (T-3).
 - `bench_alloc` luôn đo bên không có mlt trước; nên đảo thứ tự xen kẽ theo vòng (T-5).
 
+Từ lần review lại:
+- Peak có thể sai quá 1 MB trong ca rất hiếm: đo được 1,56 MB khi có 512 thread, trong đó 32 thread chung nhóm liên tục cấp khối sát 64 KB. Hướng xử lý: giảm `max_pending_bytes` xuống 32 KB; phải đo lại tốc độ (T-1).
+- Test `LiveBytes` về hai thread chung nhóm chỉ bắt được lỗi ở nhánh `on_free` khoảng 1/3 số lần (5/15); nhánh `on_alloc` thì luôn bắt được. Muốn chắc chắn phải thêm điểm dừng chỉ dùng trong test vào `stats.cpp` (T-2).
+- Hai lỗi cố ý cài vào bộ đếm mà test vẫn xanh: `track_block` không trừ byte của bản ghi cũ bị thay (peak cao hơn thật), và shard không đếm số lần free (báo cáo chưa in số này) (T-3).
+- Chốt lại mốc overhead sau khi các nhánh đang mở đều vào `develop` (chủ quyết 22/12).
+
 ## Rủi ro chính
 | Rủi ro | Cách xử lý |
 |---|---|
