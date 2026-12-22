@@ -23,8 +23,16 @@ C:\path\to\file.cpp(42): warning MLT001: 32 bytes in 1 blocks (32 B each)
 
 Task đặt `NO_COLOR=1` để báo cáo không có mã màu ANSI.
 
+## Ví dụ nhỏ: examples/basic
+
+Ba task `basic: configure`, `basic: build`, `basic: run` dựng [examples/basic](../basic) thành một project riêng,
+lấy mlt từ chính repo này bằng FetchContent. Chạy `mlt: click_report` thì không cần ba task này.
+
+`Terminal > Run Task... > basic: run` chạy cả ba. Tab **Problems** có một mục `MLT001`, click vào sẽ mở
+`examples/basic/main.cpp` ở dòng 6.
+
 ## Dùng cho project của bạn
 
-Chép task thứ hai sang `.vscode/tasks.json` của bạn và đổi `command` thành exe của bạn. Exe cần
+Chép task `basic: run` sang `.vscode/tasks.json` của bạn và đổi `command` thành exe của bạn. Exe cần
 có PDB (`/Zi` + `/DEBUG`) thì báo cáo mới có `file(line)`. Thiếu PDB thì dòng báo cáo bắt đầu
 bằng `mlt : warning MLT001` và không click được.
