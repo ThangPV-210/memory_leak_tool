@@ -2,6 +2,8 @@
 
 #include <cstdio>
 
+#include "wrong_delete.h"
+
 // Plugin host: loads mlt at runtime under ACG, so scenario.h (which imports mlt) is not used.
 namespace {
 
@@ -77,6 +79,8 @@ int main() {
     if (plugin_alloc_and_free != nullptr) {
         plugin_alloc_and_free();
     }
+    // The skipped plugin may free blocks unseen, so this mismatch is no longer certain.
+    check(mlt::test::free_new_as_array(mlt), "new layer exports found");
 
     if (failure_count == 0) {
         std::fprintf(stderr, "SCENARIO OK\n");
