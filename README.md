@@ -39,7 +39,7 @@ Lần build đầu cần internet để tải GoogleTest.
 - Chương trình có DLL người dùng mà còn thread cấp phát lúc process thoát: nếu thread bị
   `ExitProcess` giết khi đang giữ lock của mlt, báo cáo được thay bằng ảnh chụp lấy trước khi
   destructor của DLL chạy, mở đầu bằng `[mlt] a terminated thread holds an mlt lock; ...`. Ảnh chụp
-  liệt kê cả khối mà destructor của DLL sẽ free, và bị cắt ở 1 MiB. Exe không có object thoát của
+  liệt kê cả khối mà destructor của DLL hoặc thread khác free sau đó, và bị cắt ở 1 MiB. Exe không có object thoát của
   `mlt_lifetime` không có ảnh chụp, nên chỉ nhận `[mlt] exit report skipped: ...`.
 - Với debug CRT (`/MDd`), thread bị giết khi đang giữ heap lock của CRT làm Windows kết thúc process
   trước khi DLL nào kịp detach, nên không có báo cáo nào. Hãy join mọi thread trước khi thoát.

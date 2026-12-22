@@ -534,7 +534,7 @@ void write_exit_snapshot() {
     }
     write_stderr(
         "[mlt] a terminated thread holds an mlt lock; printing a snapshot from before DLL "
-        "destructors ran, so blocks they free are listed too\n");
+        "destructors ran, so blocks they or other threads free are listed too\n");
     const RuntimeState& state = runtime_state();
     const ConsoleColor color(state.options.color);
     const ReportOutput output{color.enabled(), state.options.debugger_output};
