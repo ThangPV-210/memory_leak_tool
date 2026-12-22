@@ -27,8 +27,7 @@ inline HookSlot& current_hook_slot() {
 // Keeps another thread than the exiting one out of the hooks for a limited time.
 void hold_at_gate(HookSlot& slot);
 
-// Brackets every outermost hook call. Once the gate is closed, new callers are held, so
-// ExitProcess does not kill them while they hold a CRT or mlt lock.
+// Holds new callers once the gate is closed, so none is killed while holding a CRT or mlt lock.
 inline HookSlot& enter_hook() {
     HookSlot& slot = current_hook_slot();
     // Counted before the gate is read, so close_exit_gate sees every thread that got past it.
@@ -41,8 +40,7 @@ inline HookSlot& enter_hook() {
 
 inline void leave_hook(HookSlot& slot) { --slot.active_calls; }
 
-// Waits at most one second for other threads to leave their hooks; false on timeout.
-// caller_in_hook tells whether the calling thread itself is inside a hook.
+// False when threads other than the caller are still inside a hook after one second.
 bool close_exit_gate(bool caller_in_hook);
 
 }  // namespace mlt::runtime

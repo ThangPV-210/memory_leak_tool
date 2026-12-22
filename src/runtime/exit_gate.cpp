@@ -1,5 +1,7 @@
 #include "runtime/exit_gate.h"
 
+#include <winternl.h>
+
 namespace mlt::runtime {
 
 HookSlot hook_slots[hook_slot_count];
@@ -21,10 +23,31 @@ int active_call_count() {
     return count;
 }
 
+// The PEB member is undocumented, so a failed read counts as not holding the lock.
+bool holds_loader_lock() {
+    constexpr std::size_t loader_lock_offset = 0x110;
+    const auto* const peb =
+        reinterpret_cast<const unsigned char*>(NtCurrentTeb()->ProcessEnvironmentBlock);
+    const HANDLE process = GetCurrentProcess();
+    const RTL_CRITICAL_SECTION* loader_lock = nullptr;
+    RTL_CRITICAL_SECTION lock_state{};
+    if (!ReadProcessMemory(process, peb + loader_lock_offset, &loader_lock, sizeof(loader_lock),
+                           nullptr) ||
+        loader_lock == nullptr ||
+        !ReadProcessMemory(process, loader_lock, &lock_state, sizeof(lock_state), nullptr)) {
+        return false;
+    }
+    return HandleToULong(lock_state.OwningThread) == GetCurrentThreadId();
+}
+
 }  // namespace
 
 void hold_at_gate(HookSlot& slot) {
     if (exiting_thread_id == GetCurrentThreadId()) {
+        return;
+    }
+    // ExitProcess needs the loader lock, so holding its owner would hold the exit too.
+    if (holds_loader_lock()) {
         return;
     }
     --slot.active_calls;
