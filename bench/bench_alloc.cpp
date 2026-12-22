@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -17,6 +18,10 @@ constexpr std::size_t block_sizes[] = {16, 256, 4096};
 constexpr unsigned thread_counts[] = {1, 2, 4, 8, 16};
 constexpr std::size_t live_window = 64;
 constexpr std::size_t repeat_count = 15;
+constexpr int path_count = 256;
+constexpr int path_depth = 14;
+constexpr std::size_t pairs_per_path_call = 8;
+constexpr std::size_t many_stacks_block_size = 16;
 
 struct Settings {
     std::uint64_t pairs_per_thread = 50'000;
@@ -58,19 +63,64 @@ __declspec(noinline) std::uint64_t run_at_depth(unsigned depth, const AllocFunct
     return run_at_depth(depth - 1, functions, size, pair_count) + 1;
 }
 
+// Every path and depth is a function of its own, so the paths share almost no return address.
+template <int path, int depth>
+__declspec(noinline) int run_path(const AllocFunctions& functions, void** window,
+                                  std::size_t size) {
+    int calls = 0;
+    if constexpr (depth <= 1) {
+        for (std::size_t index = 0; index < pairs_per_path_call; ++index) {
+            functions.release(window[index]);
+            window[index] = functions.allocate(size);
+            *static_cast<volatile char*>(window[index]) = 1;
+        }
+    } else {
+        calls = run_path<path, depth - 1>(functions, window, size);
+    }
+    // Keeps the linker from folding the copies into one function.
+    volatile int unique_value = path * path_depth + depth;
+    return calls + unique_value;
+}
+
+using PathFn = int (*)(const AllocFunctions&, void**, std::size_t);
+
+template <int... path>
+PathFn path_at(int index, std::integer_sequence<int, path...>) {
+    static constexpr PathFn paths[] = {&run_path<path, path_depth>...};
+    return paths[index];
+}
+
+void run_many_paths(const AllocFunctions& functions, std::size_t size, std::uint64_t pair_count,
+                    unsigned thread_index) {
+    void* window[live_window] = {};
+    for (std::uint64_t call = 0; call < pair_count / pairs_per_path_call; ++call) {
+        // An odd step visits every path before it repeats one.
+        const auto path = static_cast<int>((call * 37 + thread_index) % path_count);
+        path_at(path, std::make_integer_sequence<int, path_count>{})(
+            functions, window + call * pairs_per_path_call % live_window, size);
+    }
+    for (void* block : window) {
+        functions.release(block);
+    }
+}
+
 // Wall time in ns of one alloc/free pair as each thread sees it.
 double measure(const AllocFunctions& functions, std::size_t size, unsigned thread_count,
-               const Settings& settings) {
+               const Settings& settings, bool use_many_paths) {
     std::atomic<unsigned> ready_count{0};
     std::atomic<bool> started{false};
     std::vector<std::thread> threads;
     for (unsigned index = 0; index < thread_count; ++index) {
-        threads.emplace_back([&] {
+        threads.emplace_back([&, index] {
             ++ready_count;
             while (!started) {
                 YieldProcessor();
             }
-            run_at_depth(settings.call_depth, functions, size, settings.pairs_per_thread);
+            if (use_many_paths) {
+                run_many_paths(functions, size, settings.pairs_per_thread, index);
+            } else {
+                run_at_depth(settings.call_depth, functions, size, settings.pairs_per_thread);
+            }
         });
     }
     while (ready_count != thread_count) {
@@ -93,19 +143,25 @@ Spread spread_of(double (&samples)[repeat_count]) {
 
 // Both sides run back to back in every round, so other load on the machine hits them alike.
 void print_case(const AllocFunctions& plain, const AllocFunctions& tracked, std::size_t size,
-                unsigned thread_count, const Settings& settings) {
+                unsigned thread_count, const Settings& settings, bool use_many_paths) {
     double plain_ns[repeat_count];
     double tracked_ns[repeat_count];
     double ratios[repeat_count];
     for (std::size_t round = 0; round < repeat_count; ++round) {
-        plain_ns[round] = measure(plain, size, thread_count, settings);
-        tracked_ns[round] = measure(tracked, size, thread_count, settings);
+        plain_ns[round] = measure(plain, size, thread_count, settings, use_many_paths);
+        tracked_ns[round] = measure(tracked, size, thread_count, settings, use_many_paths);
         ratios[round] = tracked_ns[round] / plain_ns[round];
     }
     const Spread ratio = spread_of(ratios);
     std::printf("| %zu B | %u | %.1f | %.1f | %.1fx | %.1fx to %.1fx |\n", size, thread_count,
                 spread_of(plain_ns).median, spread_of(tracked_ns).median, ratio.median,
                 ratio.lowest, ratio.highest);
+}
+
+void print_table_header(const char* title) {
+    std::printf("%s\n\n", title);
+    std::printf("| Size | Threads | Without mlt (ns) | With mlt (ns) | Overhead | Range |\n");
+    std::printf("|---:|---:|---:|---:|---:|---:|\n");
 }
 
 }  // namespace
@@ -137,12 +193,16 @@ int main(int argc, char** argv) {
 
     std::printf("%llu pairs per thread, call depth %u, median of %zu rounds\n\n",
                 settings.pairs_per_thread, settings.call_depth, repeat_count);
-    std::printf("| Size | Threads | Without mlt (ns) | With mlt (ns) | Overhead | Range |\n");
-    std::printf("|---:|---:|---:|---:|---:|---:|\n");
+    print_table_header("One stack");
     for (const std::size_t size : block_sizes) {
         for (const unsigned thread_count : thread_counts) {
-            print_case(plain, tracked, size, thread_count, settings);
+            print_case(plain, tracked, size, thread_count, settings, false);
         }
+    }
+    std::printf("\n");
+    print_table_header("256 stacks through about 3,600 functions; call_depth does not apply");
+    for (const unsigned thread_count : thread_counts) {
+        print_case(plain, tracked, many_stacks_block_size, thread_count, settings, true);
     }
     return 0;
 }
