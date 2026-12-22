@@ -77,7 +77,7 @@ void release_with_free(void* block) {
 
 }  // namespace
 
-// Every free of a plugin block is valid; only the last three calls that are wrong get reported.
+// Every free of a plugin block is valid; only the last four calls that are wrong get reported.
 int main(int argument_count, char** arguments) {
     unloads_plugin = argument_count > 1 && std::string_view(arguments[1]) == "unload";
     const auto allocate_scalar = [] { return ::operator new(24); };
@@ -102,7 +102,7 @@ int main(int argument_count, char** arguments) {
         "late_aligned_delete", "late_aligned_new_array", sizeof(WideHandle),
         [](void* block) { ::operator delete[](block, widest); });
 
-    // The cookie names the array, but its record may be stale, so mlt frees it without an error.
+    // No block starts at the first element, so this is wrong however old the record is.
     mlt::test::keep(new Handle[3]);
     delete static_cast<Handle*>(mlt::test::kept_block);
 

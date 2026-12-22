@@ -295,8 +295,8 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     // delete[] on the array itself passes the start of the block, so here ptr is just wrong.
     const bool is_inside_array = cookie_block != nullptr && is_array_delete(form);
     if (cookie_block != nullptr && !is_inside_array && untrack_block(cookie_block, &record)) {
-        return finish_tracked(cookie_block, record, form, caller, stack_id,
-                              is_kind_certain(record.kind, form));
+        // Certain even with a stale record: no live block that fits the call starts at ptr.
+        return finish_tracked(cookie_block, record, form, caller, stack_id, true);
     }
     if (aligned && !is_inside_array && is_live_block(ptr, true, heap)) {
         return {ReleaseAction::aligned_free, ptr, false, record};

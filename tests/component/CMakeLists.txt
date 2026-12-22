@@ -380,7 +380,7 @@ target_include_directories(scenario_mixed_layers PRIVATE ${PROJECT_SOURCE_DIR}/s
 # The leak is the false one the README warns about: the array whose address goes to no other start.
 add_library(late_plugin SHARED late_plugin.cpp)
 target_link_libraries(late_plugin PRIVATE mlt_compile_options)
-set(certain_errors "==== mlt: 1 leak groups, 1 blocks, 96 bytes ====\n.*error MLT003: mismatched free of ${address} [(]48 B from _aligned_malloc[^\n]*, freed with free[)]\n.*error MLT002: double free of .*error MLT004: invalid free of [^\n]*\n[^\n]*\nSummary: [^\n]* 3 errors\nSCENARIO OK")
+set(certain_errors "==== mlt: 1 leak groups, 1 blocks, 96 bytes ====\n.*error MLT003: mismatched free of ${address} [(]20 B from new${array}[^\n]*, freed with delete[)]\n.*error MLT003: mismatched free of ${address} [(]48 B from _aligned_malloc[^\n]*, freed with free[)]\n.*error MLT002: double free of .*error MLT004: invalid free of [^\n]*\n[^\n]*\nSummary: [^\n]* 4 errors\nSCENARIO OK")
 add_mlt_scenario(late_dll SOURCES late_dll.cpp LIBRARIES mlt::new
   PASS_REGEX "${certain_errors}")
 add_dependencies(scenario_late_dll late_plugin)
