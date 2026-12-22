@@ -9,7 +9,7 @@
 namespace {
 
 // Enough blocks to reach every registry shard.
-constexpr int block_count = 256;
+constexpr int block_count = 4096;
 
 struct GlobalBlocks {
     void* volatile blocks[block_count] = {};

@@ -171,16 +171,16 @@ TEST(PtrTable, AllocationFailureKeepsTableUsable) {
     allocator.should_fail = false;
     std::size_t inserted = 0;
     // Fill up to the load factor limit of the first table.
-    while ((inserted + 1) * 10 <= 1024 * 7) {
+    while ((inserted + 1) * 10 <= 128 * 7) {
         ASSERT_TRUE(table.insert(fake_ptr(inserted), make_record(inserted)));
         ++inserted;
     }
-    ASSERT_EQ(table.capacity(), 1024u);
+    ASSERT_EQ(table.capacity(), 128u);
 
     allocator.should_fail = true;
     EXPECT_FALSE(table.insert(fake_ptr(inserted), make_record(inserted)));
     EXPECT_EQ(table.size(), inserted);
-    EXPECT_EQ(table.capacity(), 1024u);
+    EXPECT_EQ(table.capacity(), 128u);
     for (std::size_t index = 0; index < inserted; ++index) {
         ASSERT_NE(table.find(fake_ptr(index)), nullptr);
     }
@@ -188,4 +188,17 @@ TEST(PtrTable, AllocationFailureKeepsTableUsable) {
     allocator.should_fail = false;
     EXPECT_TRUE(table.insert(fake_ptr(inserted), make_record(inserted)));
     EXPECT_EQ(table.size(), inserted + 1);
+}
+
+TEST(PtrTable, InsertReportsReplacedRecord) {
+    PtrTable table;
+    bool was_replaced = true;
+    AllocRecord replaced{};
+    EXPECT_TRUE(table.insert(fake_ptr(1), make_record(1), was_replaced, replaced));
+    EXPECT_FALSE(was_replaced);
+    EXPECT_TRUE(table.insert(fake_ptr(1), make_record(2), was_replaced, replaced));
+    EXPECT_TRUE(was_replaced);
+    EXPECT_EQ(replaced.size, make_record(1).size);
+    EXPECT_EQ(replaced.seq, make_record(1).seq);
+    EXPECT_EQ(table.size(), 1u);
 }

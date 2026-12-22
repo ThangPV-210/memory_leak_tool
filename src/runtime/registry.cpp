@@ -2,22 +2,28 @@
 
 #include <windows.h>
 
-#include <atomic>
+#include <intrin.h>
+
 #include <new>
 
 #include "core/hash.h"
 #include "runtime/shutdown_lock.h"
 
+// Padding from alignas is intended.
+#pragma warning(disable : 4324)
+
 namespace mlt::runtime {
 
 namespace {
 
-constexpr unsigned shard_bits = 4;
+constexpr unsigned shard_bits = 8;
 constexpr std::size_t shard_count = std::size_t{1} << shard_bits;
 
-struct Shard {
+// One cache line apart, so threads on different shards never share a line.
+struct alignas(64) Shard {
     SRWLOCK lock = SRWLOCK_INIT;
     core::PtrTable table{heap_allocator()};
+    core::BlockCounters counters;
 };
 
 using ShutdownInProgressFn = BOOLEAN(NTAPI*)();
@@ -27,8 +33,7 @@ ShutdownInProgressFn shutdown_in_progress = nullptr;
 // Set at shutdown once a killed thread is found to hold an mlt lock.
 std::atomic<bool> lock_orphaned{false};
 Shard* shards = nullptr;
-core::Stats block_stats;
-std::atomic<std::uint64_t> last_seq{0};
+core::LiveBytes live_bytes;
 thread_local bool inside_mlt = false;
 
 void* heap_allocate(std::size_t bytes, void*) { return HeapAlloc(private_heap, 0, bytes); }
@@ -50,7 +55,9 @@ bool init_registry() {
     }
     shutdown_in_progress = reinterpret_cast<ShutdownInProgressFn>(
         GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDllShutdownInProgress"));
-    void* storage = HeapAlloc(private_heap, 0, sizeof(Shard) * shard_count);
+    // HeapAlloc aligns to 16 bytes only.
+    void* storage = VirtualAlloc(nullptr, sizeof(Shard) * shard_count, MEM_RESERVE | MEM_COMMIT,
+                                 PAGE_READWRITE);
     if (storage == nullptr) {
         return false;
     }
@@ -97,23 +104,28 @@ bool release_reentry_guard() {
 }
 
 bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id) {
-    const core::AllocRecord record{size, last_seq.fetch_add(1, std::memory_order_relaxed) + 1,
-                                   stack_id};
+    // The CPU clock orders blocks across threads without a counter they would fight over.
+    const core::AllocRecord record{size, __rdtsc(), stack_id};
     Shard& shard = shard_of(ptr);
     if (!acquire_lock(shard.lock)) {
         return false;
     }
     // A stale entry means the old block was freed behind our back.
-    const core::AllocRecord* stale = shard.table.find(ptr);
-    const bool replaced = stale != nullptr;
-    const std::size_t stale_size = replaced ? stale->size : 0;
-    const bool inserted = shard.table.insert(ptr, record);
-    ReleaseSRWLockExclusive(&shard.lock);
+    bool replaced = false;
+    core::AllocRecord stale{};
+    const bool inserted = shard.table.insert(ptr, record, replaced, stale);
     if (replaced) {
-        block_stats.on_free(stale_size);
+        shard.counters.on_free();
     }
     if (inserted) {
-        block_stats.on_alloc(size);
+        shard.counters.on_alloc(size);
+    }
+    ReleaseSRWLockExclusive(&shard.lock);
+    if (replaced) {
+        live_bytes.on_free(stale.size);
+    }
+    if (inserted) {
+        live_bytes.on_alloc(size);
     }
     return inserted;
 }
@@ -125,12 +137,15 @@ bool untrack_block(const void* ptr, core::AllocRecord* removed) {
         return false;
     }
     const bool erased = shard.table.erase(ptr, &record);
+    if (erased) {
+        shard.counters.on_free();
+    }
     ReleaseSRWLockExclusive(&shard.lock);
     if (!erased) {
         return false;
     }
     // Size comes from the erased record, so live bytes never underflow.
-    block_stats.on_free(record.size);
+    live_bytes.on_free(record.size);
     if (removed != nullptr) {
         *removed = record;
     }
@@ -156,6 +171,16 @@ bool reclaim_registry_locks() {
     return true;
 }
 
-core::StatsSnapshot stats_snapshot() { return block_stats.snapshot(); }
+core::StatsSnapshot stats_snapshot() {
+    core::StatsSnapshot snapshot{};
+    for (std::size_t index = 0; index < shard_count; ++index) {
+        Shard& shard = shards[index];
+        AcquireSRWLockShared(&shard.lock);
+        shard.counters.add_to(snapshot);
+        ReleaseSRWLockShared(&shard.lock);
+    }
+    live_bytes.add_to(snapshot);
+    return snapshot;
+}
 
 }  // namespace mlt::runtime

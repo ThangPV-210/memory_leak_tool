@@ -1,5 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+#include <vector>
+
 #include "core/stack_depot.h"
 #include "test_allocator.h"
 
@@ -120,7 +124,68 @@ TEST(StackDepot, UsesAllocatorAndFreesEverything) {
             ASSERT_NE(depot.intern(frames, 3), invalid_stack_id);
         }
         EXPECT_GT(allocator.total_allocations, 3u);
-        EXPECT_EQ(allocator.live_blocks, 3u);
+        // Old bucket tables stay alive for lock-free readers.
+        EXPECT_EQ(allocator.live_blocks, allocator.total_allocations);
     }
     EXPECT_EQ(allocator.live_blocks, 0u);
+}
+
+TEST(StackDepot, FindReturnsOnlyInternedStacks) {
+    StackDepot depot;
+    const void* frames[] = {fake_ptr(1), fake_ptr(2)};
+    EXPECT_EQ(depot.find(frames, 2), invalid_stack_id);
+    const std::uint32_t id = depot.intern(frames, 2);
+    EXPECT_EQ(depot.find(frames, 2), id);
+    EXPECT_EQ(depot.find(frames, 1), invalid_stack_id);
+    EXPECT_EQ(depot.find(nullptr, 1), invalid_stack_id);
+    EXPECT_EQ(depot.find(frames, 0), invalid_stack_id);
+    EXPECT_EQ(depot.size(), 1u);
+}
+
+TEST(StackDepot, FindRunsAlongsideIntern) {
+    constexpr std::uint32_t stack_count = 50000;
+    constexpr int reader_count = 4;
+    StackDepot depot;
+    std::atomic<std::uint32_t> interned_count{0};
+    std::atomic<int> mismatch_count{0};
+    std::vector<std::thread> readers;
+    for (int reader = 0; reader < reader_count; ++reader) {
+        readers.emplace_back([&] {
+            std::uint32_t known_count = 0;
+            while (known_count < stack_count) {
+                known_count = interned_count.load();
+                // The newest ids race with growth, so check those and one older stack.
+                for (const std::uint32_t index : {known_count - 1, known_count / 2, known_count}) {
+                    if (index >= stack_count) {
+                        continue;
+                    }
+                    const void* frames[] = {fake_ptr(index), fake_ptr(index + 1)};
+                    const std::uint32_t id = depot.find(frames, 2);
+                    const bool may_be_missing = index >= known_count;
+                    if (id != index + 1 && !(may_be_missing && id == invalid_stack_id)) {
+                        ++mismatch_count;
+                        continue;
+                    }
+                    if (id == invalid_stack_id) {
+                        continue;
+                    }
+                    const StackView view = depot.get(id);
+                    if (view.depth != 2 || view.frames[0] != frames[0] ||
+                        view.frames[1] != frames[1]) {
+                        ++mismatch_count;
+                    }
+                }
+            }
+        });
+    }
+    for (std::uint32_t index = 0; index < stack_count; ++index) {
+        const void* frames[] = {fake_ptr(index), fake_ptr(index + 1)};
+        depot.intern(frames, 2);
+        interned_count.store(index + 1);
+    }
+    for (std::thread& reader : readers) {
+        reader.join();
+    }
+    EXPECT_EQ(mismatch_count, 0);
+    EXPECT_EQ(depot.size(), stack_count);
 }

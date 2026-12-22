@@ -4,13 +4,16 @@
 
 #include <psapi.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 
 namespace mlt::test {
 
 // Enough blocks to reach every registry shard.
-constexpr int probe_block_count = 256;
+constexpr int probe_block_count = 4096;
+// Four calls per level give a million call paths.
+constexpr int path_length = 10;
 constexpr DWORD blocked_timeout_ms = 300;
 constexpr ULONGLONG search_timeout_ms = 20000;
 
@@ -22,15 +25,51 @@ inline HANDLE frees_done = nullptr;
 inline HANDLE mallocs_done = nullptr;
 inline void* volatile probe_blocks[probe_block_count] = {};
 
+inline std::atomic<bool> search_started{false};
+inline std::atomic<unsigned> next_path{0};
+inline volatile unsigned path_steps[4] = {};
+
+// Every path returns through its own mix of the four calls, so it has its own stack.
+__declspec(noinline) inline void* malloc_at_path(int levels_left, unsigned path) {
+    if (levels_left == 0) {
+        return std::malloc(16);
+    }
+    void* block = nullptr;
+    switch (path % 4) {
+        case 0:
+            block = malloc_at_path(levels_left - 1, path / 4);
+            path_steps[0] = path_steps[0] + 1;
+            break;
+        case 1:
+            block = malloc_at_path(levels_left - 1, path / 4);
+            path_steps[1] = path_steps[1] + 1;
+            break;
+        case 2:
+            block = malloc_at_path(levels_left - 1, path / 4);
+            path_steps[2] = path_steps[2] + 1;
+            break;
+        default:
+            block = malloc_at_path(levels_left - 1, path / 4);
+            path_steps[3] = path_steps[3] + 1;
+            break;
+    }
+    return block;
+}
+
+// Only a stack mlt has not seen yet makes malloc take the depot lock.
+inline void* malloc_from_new_stack() { return malloc_at_path(path_length, next_path++); }
+
 inline DWORD WINAPI churn_blocks(void*) {
     SetEvent(worker_started);
     for (;;) {
-        void* volatile block = std::malloc(16);
+        // New stacks only during the search, so the call paths do not run out before it.
+        const bool needs_depot_lock = search_started && !want_shard_lock;
+        void* volatile block = needs_depot_lock ? malloc_from_new_stack() : std::malloc(16);
         std::free(block);
     }
 }
 
-// free takes only a shard lock; malloc takes the depot lock first.
+// free takes only a shard lock; the first malloc takes the depot lock.
 inline DWORD WINAPI probe_locks(void*) {
     for (;;) {
         WaitForSingleObject(probe_start, INFINITE);
@@ -39,7 +78,7 @@ inline DWORD WINAPI probe_locks(void*) {
         }
         SetEvent(frees_done);
         for (void* volatile& block : probe_blocks) {
-            block = std::malloc(16);
+            block = &block == probe_blocks ? malloc_from_new_stack() : std::malloc(16);
         }
         SetEvent(mallocs_done);
     }
@@ -72,6 +111,7 @@ inline bool suspend_lock_holder() {
     SetEvent(probe_start);
     WaitForSingleObject(frees_done, INFINITE);
     WaitForSingleObject(mallocs_done, INFINITE);
+    search_started = true;
     const ULONGLONG deadline = GetTickCount64() + search_timeout_ms;
     while (GetTickCount64() < deadline) {
         if (!suspend_inside(mlt)) {

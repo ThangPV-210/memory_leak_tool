@@ -1,5 +1,7 @@
 #include "core/stack_depot.h"
 
+#include <intrin.h>
+
 #include <cstring>
 
 #include "core/hash.h"
@@ -8,51 +10,43 @@ namespace mlt::core {
 
 namespace {
 
-// Ids and frame offsets are stored as 32-bit values.
-constexpr std::size_t max_frame_count = UINT32_MAX;
-constexpr std::size_t initial_array_capacity = 64;
+constexpr std::size_t initial_frame_chunk = 1024;
 constexpr std::size_t initial_bucket_capacity = 256;
 
+static_assert(initial_frame_chunk >= max_stack_depth);
+
+// Two independent lanes let the CPU run the multiplies in parallel; mix64 spreads the result.
 std::uint64_t hash_frames(const void* const* frames, std::uint32_t depth) {
-    std::uint64_t hash = depth;
-    for (std::uint32_t index = 0; index < depth; ++index) {
-        hash = mix64(hash ^ reinterpret_cast<std::uintptr_t>(frames[index]));
+    constexpr std::uint64_t multiplier = 0x9e3779b97f4a7c15ULL;
+    const auto add_frame = [](std::uint64_t lane, const void* frame) {
+        return _rotl64((lane ^ reinterpret_cast<std::uintptr_t>(frame)) * multiplier, 29);
+    };
+    std::uint64_t even_lane = depth;
+    std::uint64_t odd_lane = multiplier;
+    std::uint32_t index = 0;
+    for (; index + 1 < depth; index += 2) {
+        even_lane = add_frame(even_lane, frames[index]);
+        odd_lane = add_frame(odd_lane, frames[index + 1]);
     }
-    return hash;
+    if (index < depth) {
+        even_lane = add_frame(even_lane, frames[index]);
+    }
+    return mix64(even_lane ^ _rotl64(odd_lane, 32));
 }
 
-template <class Item>
-bool reserve_array(const RawAllocator& allocator, Item*& items, std::size_t count,
-                   std::size_t& capacity, std::size_t needed) {
-    if (needed <= capacity) {
-        return true;
-    }
-    std::size_t new_capacity = capacity == 0 ? initial_array_capacity : capacity;
-    while (new_capacity < needed) {
-        new_capacity *= 2;
-    }
-    auto* new_items = static_cast<Item*>(allocate_zeroed(allocator, new_capacity, sizeof(Item)));
-    if (new_items == nullptr) {
-        return false;
-    }
-    if (count != 0) {
-        std::memcpy(new_items, items, count * sizeof(Item));
-    }
-    if (items != nullptr) {
-        allocator.deallocate(items, allocator.context);
-    }
-    items = new_items;
-    capacity = new_capacity;
-    return true;
+bool is_valid_stack(const void* const* frames, std::uint32_t depth) {
+    return frames != nullptr && depth != 0 && depth <= max_stack_depth;
 }
 
-void place_id(std::uint32_t* buckets, std::size_t capacity, std::uint64_t hash, std::uint32_t id) {
+// Release pairs with the acquire in find_hashed, which then sees the whole entry.
+void place_id(std::atomic<std::uint32_t>* ids, std::size_t capacity, std::uint64_t hash,
+              std::uint32_t id) {
     const std::size_t mask = capacity - 1;
     std::size_t index = static_cast<std::size_t>(hash) & mask;
-    while (buckets[index] != 0) {
+    while (ids[index].load(std::memory_order_relaxed) != 0) {
         index = (index + 1) & mask;
     }
-    buckets[index] = id;
+    ids[index].store(id, std::memory_order_release);
 }
 
 }  // namespace
@@ -60,89 +54,154 @@ void place_id(std::uint32_t* buckets, std::size_t capacity, std::uint64_t hash, 
 StackDepot::StackDepot(RawAllocator allocator) : allocator_(allocator) {}
 
 StackDepot::~StackDepot() {
-    if (entries_ != nullptr) {
-        allocator_.deallocate(entries_, allocator_.context);
-    }
-    if (frames_ != nullptr) {
-        allocator_.deallocate(frames_, allocator_.context);
-    }
-    if (buckets_ != nullptr) {
-        allocator_.deallocate(buckets_, allocator_.context);
+    while (owned_blocks_ != nullptr) {
+        OwnedBlock* next = owned_blocks_->next;
+        allocator_.deallocate(owned_blocks_, allocator_.context);
+        owned_blocks_ = next;
     }
 }
 
-bool StackDepot::matches(const Entry& entry, std::uint64_t hash, const void* const* frames,
-                         std::uint32_t depth) const {
-    return entry.hash == hash && entry.depth == depth &&
-           std::memcmp(frames_ + entry.first_frame, frames, depth * sizeof(const void*)) == 0;
+template <class Item>
+Item* StackDepot::allocate_items(std::size_t count) {
+    static_assert(alignof(Item) <= alignof(OwnedBlock));
+    if (count > (SIZE_MAX - sizeof(OwnedBlock)) / sizeof(Item)) {
+        return nullptr;
+    }
+    auto* block = static_cast<OwnedBlock*>(
+        allocate_zeroed(allocator_, 1, sizeof(OwnedBlock) + count * sizeof(Item)));
+    if (block == nullptr) {
+        return nullptr;
+    }
+    block->next = owned_blocks_;
+    owned_blocks_ = block;
+    return reinterpret_cast<Item*>(block + 1);
 }
 
-std::size_t StackDepot::find_bucket(std::uint64_t hash, const void* const* frames,
-                                    std::uint32_t depth) const {
-    const std::size_t mask = bucket_capacity_ - 1;
-    std::size_t index = static_cast<std::size_t>(hash) & mask;
-    while (buckets_[index] != 0 && !matches(entries_[buckets_[index] - 1], hash, frames, depth)) {
-        index = (index + 1) & mask;
+StackDepot::EntryPosition StackDepot::position_of(std::uint32_t id) {
+    const std::uint64_t shifted = std::uint64_t{id} - 1 + (std::uint64_t{1} << first_chunk_bits);
+    unsigned long highest_bit = 0;
+    _BitScanReverse64(&highest_bit, shifted);
+    return {highest_bit - first_chunk_bits,
+            static_cast<std::size_t>(shifted - (std::uint64_t{1} << highest_bit))};
+}
+
+const StackDepot::Entry& StackDepot::entry_of(std::uint32_t id) const {
+    const EntryPosition position = position_of(id);
+    return entry_chunks_[position.chunk].load(std::memory_order_acquire)[position.offset];
+}
+
+std::uint32_t StackDepot::find_hashed(std::uint64_t hash, const void* const* frames,
+                                      std::uint32_t depth) const {
+    const BucketTable* table = buckets_.load(std::memory_order_acquire);
+    if (table == nullptr) {
+        return invalid_stack_id;
     }
-    return index;
+    const std::size_t mask = table->capacity - 1;
+    for (std::size_t index = static_cast<std::size_t>(hash) & mask;; index = (index + 1) & mask) {
+        const std::uint32_t id = table->ids[index].load(std::memory_order_acquire);
+        if (id == 0) {
+            return invalid_stack_id;
+        }
+        const Entry& entry = entry_of(id);
+        if (entry.hash == hash && entry.depth == depth &&
+            std::memcmp(entry.frames, frames, depth * sizeof(const void*)) == 0) {
+            return id;
+        }
+    }
+}
+
+std::uint32_t StackDepot::find(const void* const* frames, std::uint32_t depth) const {
+    if (!is_valid_stack(frames, depth)) {
+        return invalid_stack_id;
+    }
+    return find_hashed(hash_frames(frames, depth), frames, depth);
 }
 
 bool StackDepot::grow_buckets() {
+    const BucketTable* old_table = buckets_.load(std::memory_order_relaxed);
     const std::size_t new_capacity =
-        bucket_capacity_ == 0 ? initial_bucket_capacity : bucket_capacity_ * 2;
-    auto* new_buckets = static_cast<std::uint32_t*>(
-        allocate_zeroed(allocator_, new_capacity, sizeof(std::uint32_t)));
-    if (new_buckets == nullptr) {
+        old_table == nullptr ? initial_bucket_capacity : old_table->capacity * 2;
+    auto* new_table = allocate_items<BucketTable>(1);
+    if (new_table == nullptr) {
         return false;
     }
-    for (std::size_t index = 0; index < entry_count_; ++index) {
-        place_id(new_buckets, new_capacity, entries_[index].hash,
-                 static_cast<std::uint32_t>(index + 1));
+    new_table->ids = allocate_items<std::atomic<std::uint32_t>>(new_capacity);
+    if (new_table->ids == nullptr) {
+        return false;
     }
-    if (buckets_ != nullptr) {
-        allocator_.deallocate(buckets_, allocator_.context);
+    new_table->capacity = new_capacity;
+    const std::uint32_t count = entry_count_.load(std::memory_order_relaxed);
+    for (std::uint32_t id = 1; id <= count; ++id) {
+        place_id(new_table->ids, new_capacity, entry_of(id).hash, id);
     }
-    buckets_ = new_buckets;
-    bucket_capacity_ = new_capacity;
+    buckets_.store(new_table, std::memory_order_release);
     return true;
 }
 
+const void** StackDepot::reserve_frames(std::uint32_t depth) {
+    if (free_frame_count_ < depth) {
+        const std::size_t chunk_size =
+            next_frame_chunk_ == 0 ? initial_frame_chunk : next_frame_chunk_;
+        const void** chunk = allocate_items<const void*>(chunk_size);
+        if (chunk == nullptr) {
+            return nullptr;
+        }
+        free_frames_ = chunk;
+        free_frame_count_ = chunk_size;
+        next_frame_chunk_ = chunk_size * 2;
+    }
+    return free_frames_;
+}
+
 std::uint32_t StackDepot::intern(const void* const* frames, std::uint32_t depth) {
-    if (frames == nullptr || depth == 0 || depth > max_stack_depth) {
+    if (!is_valid_stack(frames, depth)) {
         return invalid_stack_id;
     }
     const std::uint64_t hash = hash_frames(frames, depth);
-    if (bucket_capacity_ != 0) {
-        const std::uint32_t existing_id = buckets_[find_bucket(hash, frames, depth)];
-        if (existing_id != 0) {
-            return existing_id;
-        }
+    const std::uint32_t existing_id = find_hashed(hash, frames, depth);
+    if (existing_id != invalid_stack_id) {
+        return existing_id;
     }
-    if (entry_count_ + 1 >= max_frame_count || frame_count_ + depth > max_frame_count) {
+    const std::uint32_t count = entry_count_.load(std::memory_order_relaxed);
+    const std::uint32_t id = count + 1;
+    const EntryPosition position = position_of(id);
+    if (position.chunk >= entry_chunk_count) {
         return invalid_stack_id;
     }
     // Keep bucket load factor at or below 0.5.
-    if ((entry_count_ + 1) * 2 > bucket_capacity_ && !grow_buckets()) {
+    const BucketTable* table = buckets_.load(std::memory_order_relaxed);
+    if ((table == nullptr || std::size_t{id} * 2 > table->capacity) && !grow_buckets()) {
         return invalid_stack_id;
     }
-    if (!reserve_array(allocator_, entries_, entry_count_, entry_capacity_, entry_count_ + 1) ||
-        !reserve_array(allocator_, frames_, frame_count_, frame_capacity_, frame_count_ + depth)) {
+    std::atomic<Entry*>& chunk = entry_chunks_[position.chunk];
+    if (chunk.load(std::memory_order_relaxed) == nullptr) {
+        auto* entries =
+            allocate_items<Entry>(std::size_t{1} << (first_chunk_bits + position.chunk));
+        if (entries == nullptr) {
+            return invalid_stack_id;
+        }
+        chunk.store(entries, std::memory_order_release);
+    }
+    const void** stored_frames = reserve_frames(depth);
+    if (stored_frames == nullptr) {
         return invalid_stack_id;
     }
-    std::memcpy(frames_ + frame_count_, frames, depth * sizeof(const void*));
-    entries_[entry_count_] = {hash, static_cast<std::uint32_t>(frame_count_), depth};
-    frame_count_ += depth;
-    const auto id = static_cast<std::uint32_t>(++entry_count_);
-    place_id(buckets_, bucket_capacity_, hash, id);
+    std::memcpy(stored_frames, frames, depth * sizeof(const void*));
+    free_frames_ += depth;
+    free_frame_count_ -= depth;
+    chunk.load(std::memory_order_relaxed)[position.offset] = {hash, stored_frames, depth};
+    entry_count_.store(id, std::memory_order_release);
+    table = buckets_.load(std::memory_order_relaxed);
+    place_id(table->ids, table->capacity, hash, id);
     return id;
 }
 
 StackView StackDepot::get(std::uint32_t id) const {
-    if (id == invalid_stack_id || id > entry_count_) {
+    if (id == invalid_stack_id || id > size()) {
         return {nullptr, 0};
     }
-    const Entry& entry = entries_[id - 1];
-    return {frames_ + entry.first_frame, entry.depth};
+    const Entry& entry = entry_of(id);
+    return {entry.frames, entry.depth};
 }
 
 }  // namespace mlt::core

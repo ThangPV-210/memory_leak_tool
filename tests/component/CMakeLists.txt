@@ -218,3 +218,8 @@ set_tests_properties(component.stuck_no_leak PROPERTIES TIMEOUT 30
 add_mlt_scenario(dying_threads_exit SOURCES dying_threads_exit.cpp LIBRARIES global_plugin
   PASS_REGEX "SCENARIO OK\n")
 set_tests_properties(component.dying_threads_exit PROPERTIES TIMEOUT 300)
+
+# 8 threads make 1,000,000 blocks each and one thread keeps every 1000th; the last digits are std::thread's own blocks.
+# No semicolon in the regex: CMake would split it into alternatives.
+add_mlt_scenario(threads_leak SOURCES threads_leak.cpp
+  PASS_REGEX "==== mlt: 1 leak groups, 1,000 blocks, 24,000 bytes ====${location}threads_leak.cpp[(]12[)]: warning MLT001: 24,000 bytes in 1,000 blocks [(]24 B each[)]\n    threads_leak.cpp[(]12[)] run_rounds[^\n]*\nSummary: 24,000 bytes leaked[^\n] peak about 2[34][.][0-9] KB [(]within 1[.]0 MB[)][^\n] 8,000,0[0-9][0-9] allocations\n.*SCENARIO OK")

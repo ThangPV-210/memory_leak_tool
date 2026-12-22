@@ -8,6 +8,11 @@ add_library(mlt_report_snapshot STATIC report_snapshot.cpp)
 target_include_directories(mlt_report_snapshot PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(mlt_report_snapshot PRIVATE mlt_compile_options)
 
+# Separate, so unit tests compare it with CaptureStackBackTrace.
+add_library(mlt_stack_walk STATIC stack_walk.cpp)
+target_include_directories(mlt_stack_walk PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(mlt_stack_walk PRIVATE mlt_compile_options)
+
 add_library(mlt SHARED
   api.cpp
   capture.cpp
@@ -20,7 +25,7 @@ add_library(mlt SHARED
 add_library(mlt::mlt ALIAS mlt)
 target_include_directories(mlt PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_compile_definitions(mlt PRIVATE MLT_BUILDING_DLL)
-target_link_libraries(mlt PRIVATE mlt_core mlt_iat_patch mlt_report_snapshot
+target_link_libraries(mlt PRIVATE mlt_core mlt_iat_patch mlt_report_snapshot mlt_stack_walk
   mlt_compile_options)
 
 # Linked into every exe that uses mlt, so the report runs after the user's globals die.

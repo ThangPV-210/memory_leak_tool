@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -15,7 +16,8 @@ struct StackView {
     std::uint32_t depth;
 };
 
-// Append-only store holding each distinct stack once; not thread-safe.
+// Append-only store holding each distinct stack once.
+// Calls to intern need a lock; find, get and size may run alongside them without one.
 class StackDepot {
 public:
     explicit StackDepot(RawAllocator allocator = malloc_allocator());
@@ -25,32 +27,54 @@ public:
 
     // Returns invalid_stack_id for an empty or too deep stack, or on allocation failure.
     std::uint32_t intern(const void* const* frames, std::uint32_t depth);
-    // The view stays valid until the next intern call.
+    // Returns invalid_stack_id when the stack is unknown or was interned a moment ago.
+    std::uint32_t find(const void* const* frames, std::uint32_t depth) const;
+    // The view stays valid as long as the depot.
     StackView get(std::uint32_t id) const;
-    std::uint32_t size() const { return static_cast<std::uint32_t>(entry_count_); }
+    std::uint32_t size() const { return entry_count_.load(std::memory_order_acquire); }
 
 private:
+    // Heads every allocation; nothing is freed early, so lock-free readers never dangle.
+    struct OwnedBlock {
+        OwnedBlock* next;
+    };
     struct Entry {
         std::uint64_t hash;
-        std::uint32_t first_frame;
+        const void* const* frames;
         std::uint32_t depth;
     };
+    struct BucketTable {
+        std::atomic<std::uint32_t>* ids;  // 0 marks an empty bucket, otherwise a stack id.
+        std::size_t capacity;
+    };
 
-    bool matches(const Entry& entry, std::uint64_t hash, const void* const* frames,
-                 std::uint32_t depth) const;
-    std::size_t find_bucket(std::uint64_t hash, const void* const* frames,
-                            std::uint32_t depth) const;
+    // Chunk N holds first_chunk_entries << N entries, which covers every 32-bit id.
+    static constexpr std::size_t first_chunk_bits = 6;
+    static constexpr std::size_t entry_chunk_count = 32 - first_chunk_bits;
+
+    struct EntryPosition {
+        std::size_t chunk;
+        std::size_t offset;
+    };
+
+    static EntryPosition position_of(std::uint32_t id);
+
+    template <class Item>
+    Item* allocate_items(std::size_t count);
+    const Entry& entry_of(std::uint32_t id) const;
+    std::uint32_t find_hashed(std::uint64_t hash, const void* const* frames,
+                              std::uint32_t depth) const;
     bool grow_buckets();
+    const void** reserve_frames(std::uint32_t depth);
 
     RawAllocator allocator_;
-    Entry* entries_ = nullptr;  // Stack id N lives at entries_[N - 1].
-    std::size_t entry_count_ = 0;
-    std::size_t entry_capacity_ = 0;
-    const void** frames_ = nullptr;
-    std::size_t frame_count_ = 0;
-    std::size_t frame_capacity_ = 0;
-    std::uint32_t* buckets_ = nullptr;  // 0 marks an empty bucket, otherwise a stack id.
-    std::size_t bucket_capacity_ = 0;
+    OwnedBlock* owned_blocks_ = nullptr;
+    std::atomic<Entry*> entry_chunks_[entry_chunk_count]{};
+    std::atomic<std::uint32_t> entry_count_{0};
+    std::atomic<const BucketTable*> buckets_{nullptr};
+    const void** free_frames_ = nullptr;
+    std::size_t free_frame_count_ = 0;
+    std::size_t next_frame_chunk_ = 0;
 };
 
 }  // namespace mlt::core

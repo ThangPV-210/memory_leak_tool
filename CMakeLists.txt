@@ -6,6 +6,7 @@ if(NOT MSVC)
 endif()
 
 option(MLT_BUILD_TESTS "Build mlt tests" OFF)
+option(MLT_BUILD_BENCH "Build mlt benchmarks" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,4 +25,8 @@ if(MLT_BUILD_TESTS)
   add_subdirectory(tests)
   add_subdirectory(tests/component)
   add_subdirectory(tests/manual)
+endif()
+
+if(MLT_BUILD_BENCH)
+  add_subdirectory(bench)
 endif()

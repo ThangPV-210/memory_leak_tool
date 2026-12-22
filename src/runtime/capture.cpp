@@ -7,24 +7,16 @@
 #include "core/stack_depot.h"
 #include "runtime/registry.h"
 #include "runtime/shutdown_lock.h"
+#include "runtime/stack_walk.h"
 
 namespace mlt::runtime {
 
 namespace {
 
-// Room for the hook frames that are dropped before interning.
-constexpr std::uint32_t self_frame_allowance = 8;
-
 SRWLOCK depot_lock = SRWLOCK_INIT;
 core::StackDepot* depot = nullptr;
 std::uint32_t capture_depth = 0;
-std::uintptr_t self_begin = 0;
-std::uintptr_t self_end = 0;
-
-bool is_self_frame(const void* frame) {
-    const auto address = reinterpret_cast<std::uintptr_t>(frame);
-    return address >= self_begin && address < self_end;
-}
+CodeRange self_code{};
 
 }  // namespace
 
@@ -33,8 +25,8 @@ bool init_capture(HMODULE self_module, std::uint32_t stack_depth) {
     if (!K32GetModuleInformation(GetCurrentProcess(), self_module, &self_info, sizeof(self_info))) {
         return false;
     }
-    self_begin = reinterpret_cast<std::uintptr_t>(self_info.lpBaseOfDll);
-    self_end = self_begin + self_info.SizeOfImage;
+    self_code.begin = reinterpret_cast<std::uintptr_t>(self_info.lpBaseOfDll);
+    self_code.end = self_code.begin + self_info.SizeOfImage;
     capture_depth = stack_depth < core::max_stack_depth ? stack_depth : core::max_stack_depth;
     if (capture_depth == 0) {
         return true;
@@ -45,6 +37,7 @@ bool init_capture(HMODULE self_module, std::uint32_t stack_depth) {
         return false;
     }
     depot = new (storage) core::StackDepot(allocator);
+    init_stack_walk();
     return true;
 }
 
@@ -52,22 +45,20 @@ std::uint32_t capture_stack() {
     if (capture_depth == 0) {
         return core::invalid_stack_id;
     }
-    void* frames[core::max_stack_depth + self_frame_allowance];
-    const std::uint32_t captured = CaptureStackBackTrace(
-        0, static_cast<DWORD>(capture_depth + self_frame_allowance), frames, nullptr);
-    std::uint32_t first = 0;
-    while (first < captured && is_self_frame(frames[first])) {
-        ++first;
-    }
-    const std::uint32_t available = captured - first;
-    const std::uint32_t depth = available < capture_depth ? available : capture_depth;
+    const void* frames[core::max_stack_depth];
+    const std::uint32_t depth = walk_stack(self_code, frames, capture_depth);
     if (depth == 0) {
         return core::invalid_stack_id;
+    }
+    // Almost every stack is known already, so most calls never take the lock.
+    const std::uint32_t known_id = depot->find(frames, depth);
+    if (known_id != core::invalid_stack_id) {
+        return known_id;
     }
     if (!acquire_lock(depot_lock)) {
         return core::invalid_stack_id;
     }
-    const std::uint32_t stack_id = depot->intern(frames + first, depth);
+    const std::uint32_t stack_id = depot->intern(frames, depth);
     ReleaseSRWLockExclusive(&depot_lock);
     return stack_id;
 }

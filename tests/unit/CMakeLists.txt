@@ -1,5 +1,11 @@
+enable_language(ASM_MASM)
+
+# Its own library, because the C++ warning flags mean nothing to the assembler.
+add_library(mlt_unit_asm OBJECT frame_pointer_call.asm)
+
 add_executable(mlt_unit_tests
   aggregator_test.cpp
+  fill_tracker_test.cpp
   formatter_test.cpp
   iat_patch_test.cpp
   option_parser_test.cpp
@@ -7,9 +13,21 @@ add_executable(mlt_unit_tests
   report_snapshot_test.cpp
   shutdown_lock_test.cpp
   stack_depot_test.cpp
+  stack_walk_test.cpp
   stats_test.cpp
   version_test.cpp)
 target_compile_definitions(mlt_unit_tests PRIVATE MLT_EXPECTED_VERSION="${PROJECT_VERSION}")
-target_link_libraries(mlt_unit_tests PRIVATE mlt_core mlt_iat_patch mlt_report_snapshot
-  mlt_compile_options GTest::gtest_main)
+target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_iat_patch mlt_report_snapshot
+  mlt_stack_walk mlt_compile_options GTest::gtest_main)
+
+# Two DLLs that differ in one frame size and always load at the same address.
+foreach(plugin small_frame_plugin large_frame_plugin)
+  add_library(${plugin} SHARED reused_address_plugin.cpp)
+  target_link_libraries(${plugin} PRIVATE mlt_compile_options)
+  target_link_options(${plugin} PRIVATE /BASE:0x250000000 /DYNAMICBASE:NO /INCREMENTAL:NO)
+  add_dependencies(mlt_unit_tests ${plugin})
+endforeach()
+target_compile_definitions(small_frame_plugin PRIVATE FRAME_PADDING=256)
+target_compile_definitions(large_frame_plugin PRIVATE FRAME_PADDING=1024)
+
 gtest_discover_tests(mlt_unit_tests)

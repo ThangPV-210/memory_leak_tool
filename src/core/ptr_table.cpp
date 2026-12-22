@@ -6,7 +6,7 @@ namespace mlt::core {
 
 namespace {
 
-constexpr std::size_t initial_capacity = 1024;
+constexpr std::size_t initial_capacity = 128;
 
 }  // namespace
 
@@ -53,24 +53,37 @@ bool PtrTable::grow() {
 }
 
 bool PtrTable::insert(const void* ptr, const AllocRecord& record) {
+    bool was_replaced = false;
+    AllocRecord replaced{};
+    return insert(ptr, record, was_replaced, replaced);
+}
+
+bool PtrTable::insert(const void* ptr, const AllocRecord& record, bool& was_replaced,
+                      AllocRecord& replaced) {
+    was_replaced = false;
     const auto key = reinterpret_cast<std::uintptr_t>(ptr);
     if (key == 0) {
         return false;
     }
+    std::size_t index = 0;
     if (capacity_ != 0) {
-        Slot& existing = slots_[probe(key)];
-        if (existing.key == key) {
-            existing.record = record;
+        index = probe(key);
+        if (slots_[index].key == key) {
+            was_replaced = true;
+            replaced = slots_[index].record;
+            slots_[index].record = record;
             return true;
         }
     }
     // Keep load factor at or below 0.7.
-    if ((count_ + 1) * 10 > capacity_ * 7 && !grow()) {
-        return false;
+    if ((count_ + 1) * 10 > capacity_ * 7) {
+        if (!grow()) {
+            return false;
+        }
+        index = probe(key);
     }
-    Slot& slot = slots_[probe(key)];
-    slot.key = key;
-    slot.record = record;
+    slots_[index].key = key;
+    slots_[index].record = record;
     ++count_;
     return true;
 }

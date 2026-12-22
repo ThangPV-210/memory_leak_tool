@@ -169,7 +169,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - Kịch bản 8 thread × 1 triệu lần cấp/giải phóng, 1 thread leak.
   - `bench/bench_alloc` (16 B / 256 B / 4 KB, 1–16 thread).
   - Tối ưu số shard, `alignas(64)`, độ sâu stack, reserve bằng `VirtualAlloc` để tránh grow trong hot path.
-- **DoD thêm:** `ctest -R threads --repeat until-fail:50` xanh. Overhead ≤ 3 lần với stack_depth=16. Bảng số đo đặt trong `docs/perf.md`.
+- **DoD thêm:** `ctest -R threads --repeat until-fail:50` xanh. Overhead ≤ 6 lần cho malloc/free thuần với stack_depth=16 (chủ đổi từ 3 lần ngày 22/12). Bảng số đo đặt trong `docs/perf.md`.
 - **Đọc lại:** D.5, D.6, I.4.
 
 ### Sprint 5: HeapAlloc + module nạp động. Nhánh `feat/heap-and-loader-hooks`
@@ -214,10 +214,11 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 ### Sprint 7: Hoàn thiện và phát hành v1.0. Nhánh `feat/release-v1`
 - **Việc cần làm:**
   - Đủ tùy chọn và API: `exitcode`, `min_bytes`, `break_on_alloc`, `hook_system_modules`, `quiet`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable`.
+  - `break_on_alloc` cần bộ đếm thứ tự riêng, chỉ bật khi dùng option này. Từ Sprint 4, `seq` lấy từ đồng hồ CPU (`rdtsc`) nên tăng dần nhưng không còn là 1, 2, 3.
   - Lọc false positive theo module hệ thống.
   - `install()` + `mltConfig.cmake` → `find_package(mlt)`; hỗ trợ `FetchContent`.
   - README đầy đủ, `examples/basic`, `examples/vscode`.
-  - CI: job ASan cho `mlt_core`, upload artifact zip (dll + lib + pdb + include).
+  - CI: upload artifact zip (dll + lib + pdb + include).
 - **DoD thêm:** một project tạo mới theo README, dùng `find_package(mlt)`, báo đúng leak. Bạn tag `v1.0.0` sau khi MR được merge.
 - **Đọc lại:** E.6, H.2, I.1, I.5, J.4.
 
@@ -234,6 +235,17 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 | 7 | `feat/release-v1` | v1.0.0 | 22 + ví dụ |
 
 **Backlog sau v1.0** (đề xuất, chưa chốt): báo cáo JSON/HTML, quét reachability (C.6), snapshot/diff cho chương trình chạy lâu, hỗ trợ ARM64.
+- CI: job ASan cho `mlt_core`, chuyển từ Sprint 7 (chủ quyết 22/12, CI vẫn tắt tới sau v1.0).
+
+**Việc tồn đọng từ review**:
+- `stack_walk.cpp` còn ba nhánh chưa có test, bỏ đi thì test vẫn xanh: chặn `StackBase`, bỏ qua code sinh lúc chạy, và đi theo chained info (T-3).
+- `bench_alloc` luôn đo bên không có mlt trước; nên đảo thứ tự xen kẽ theo vòng (T-5).
+
+Từ lần review lại:
+- Peak có thể sai quá 1 MB trong ca rất hiếm: đo được 1,56 MB khi có 512 thread, trong đó 32 thread chung nhóm liên tục cấp khối sát 64 KB. Hướng xử lý: giảm `max_pending_bytes` xuống 32 KB; phải đo lại tốc độ (T-1).
+- Test `LiveBytes` về hai thread chung nhóm chỉ bắt được lỗi ở nhánh `on_free` khoảng 1/3 số lần (5/15); nhánh `on_alloc` thì luôn bắt được. Muốn chắc chắn phải thêm điểm dừng chỉ dùng trong test vào `stats.cpp` (T-2).
+- Hai lỗi cố ý cài vào bộ đếm mà test vẫn xanh: `track_block` không trừ byte của bản ghi cũ bị thay (peak cao hơn thật), và shard không đếm số lần free (báo cáo chưa in số này) (T-3).
+- Chốt lại mốc overhead sau khi các nhánh đang mở đều vào `develop` (chủ quyết 22/12).
 
 ## Rủi ro chính
 | Rủi ro | Cách xử lý |
