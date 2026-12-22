@@ -27,6 +27,9 @@
 - When a thread killed by `ExitProcess` leaves an mlt lock held, the exit report falls back to a
   snapshot taken at the exe's exit point instead of being skipped; user DLL destructors that
   allocate or free no longer end the process on that lock
+- At the exe's exit point other threads are held at the hooks and in-flight CRT calls get one second
+  to finish, so unjoined threads no longer cost the exit report, even with the debug CRT; on timeout
+  the snapshot is printed at once
 - Hooks hold the reentry guard across the real CRT call and reports hold it throughout, so a hook
   nested inside the CRT only passes through; `exit` is hooked to drop the guard, so global
   destructors stay tracked when a CRT callback such as a new handler calls `exit`

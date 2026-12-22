@@ -36,13 +36,19 @@ Lần build đầu cần internet để tải GoogleTest.
   ra muộn hơn. Khối cấp mới trong lúc destructor của DLL chạy chỉ có `module+0xOFFSET`.
 - Chỉ chờ DLL dùng phần khởi động DLL của CRT (có import `_initterm`). DLL có phần đó nhưng đặt
   entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
-- Chương trình có DLL người dùng mà còn thread cấp phát lúc process thoát: nếu thread bị
-  `ExitProcess` giết khi đang giữ lock của mlt, báo cáo được thay bằng ảnh chụp lấy trước khi
-  destructor của DLL chạy, mở đầu bằng `[mlt] a terminated thread holds an mlt lock; ...`. Ảnh chụp
-  liệt kê cả khối mà destructor của DLL hoặc thread khác free sau đó, và bị cắt ở 1 MiB. Exe không có object thoát của
-  `mlt_lifetime` không có ảnh chụp, nên chỉ nhận `[mlt] exit report skipped: ...`.
-- Với debug CRT (`/MDd`), thread bị giết khi đang giữ heap lock của CRT làm Windows kết thúc process
-  trước khi DLL nào kịp detach, nên không có báo cáo nào. Hãy join mọi thread trước khi thoát.
+- Có DLL người dùng mà còn thread chạy lúc thoát: mlt giữ các thread khác ở cửa hook (tối đa 2 giây)
+  và chờ tối đa 1 giây cho các lời gọi CRT đang dở xong, để `ExitProcess` không giết thread đang giữ
+  lock của CRT hay của mlt. Nếu code thoát phải chờ một thread đang bị giữ, process thoát chậm thêm tối
+  đa 2 giây.
+- Hết 1 giây mà vẫn còn thread kẹt trong CRT, hoặc vẫn có lock của mlt bị thread đã chết giữ, thì báo
+  cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng `printing a snapshot ...`
+  ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác free sau đó, và bị cắt ở 1 MiB.
+- Cửa chặn đó không phủ module không được hook (module hệ thống, DLL nạp sau `mlt.dll`, module bị bỏ
+  qua với `could not hook`), cũng không phủ hàm CRT tự cấp phát bên trong như `fopen`. Với debug CRT
+  (`/MDd`), thread bị giết khi đang giữ heap lock từ những chỗ đó làm Windows kết thúc process mà không
+  có báo cáo nào. Hãy join mọi thread trước khi thoát.
+- Exe không có object thoát của `mlt_lifetime` không có cửa chặn lẫn ảnh chụp, nên khi còn thread cấp
+  phát lúc thoát có thể chỉ nhận `[mlt] exit report skipped: ...`, hoặc không có gì với debug CRT.
 - DLL nạp sau `mlt.dll` chưa được hook. Khối do exe cấp rồi giao cho DLL đó free trong destructor
   vẫn bị báo leak giả.
 - Code mà CRT gọi ngược từ bên trong `malloc`/`free` thật không được track: new handler khi
