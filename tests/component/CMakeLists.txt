@@ -83,6 +83,8 @@ set_tests_properties(component.dynamic_unload PROPERTIES
   PASS_REGULAR_EXPRESSION "\nerror MLT003: mismatched free of 0x[0-9a-f]+ [(]24 B from new[^\n]*, freed with delete[[][]][)]\n"
   FAIL_REGULAR_EXPRESSION "CMake Error")
 
+# Printed once per report, right after the banner, when a DLL without hooks weakens MLT003.
+set(mismatch_notice "[[]mlt[]] MLT003 is partly off: the program has loaded a DLL that mlt does not track, [^\n]*\n")
 # Under ACG the plugin's executable IAT page cannot be patched, so mlt skips it and says so.
 add_executable(scenario_acg_skip acg_skip.cpp)
 target_link_libraries(scenario_acg_skip PRIVATE mlt_compile_options)
@@ -93,8 +95,8 @@ add_test(NAME component.acg_skip
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
 # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
 set_tests_properties(component.acg_skip PROPERTIES
-  PASS_REGULAR_EXPRESSION "\n[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n"
-  FAIL_REGULAR_EXPRESSION "CMake Error;MLT00[2-9]")
+  PASS_REGULAR_EXPRESSION "\n[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n.*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}===="
+  FAIL_REGULAR_EXPRESSION "CMake Error;(double|mismatched|invalid) free")
 target_include_directories(scenario_acg_skip PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 # A plugin global frees its 48 B block in its destructor, after the exe's exit report point.
@@ -408,7 +410,7 @@ target_include_directories(scenario_mixed_layers PRIVATE ${PROJECT_SOURCE_DIR}/s
 # The leak is the false one the README warns about: the array whose address goes to no other start.
 add_library(late_plugin SHARED late_plugin.cpp)
 target_link_libraries(late_plugin PRIVATE mlt_compile_options)
-set(certain_errors "==== mlt: 1 leak groups, 1 blocks, 96 bytes ====\n.*error MLT003: mismatched free of ${address} [(]20 B from new${array}[^\n]*, freed with delete[)]\n.*error MLT003: mismatched free of ${address} [(]48 B from _aligned_malloc[^\n]*, freed with free[)]\n.*error MLT002: double free of .*error MLT004: invalid free of [^\n]*\n[^\n]*\nSummary: [^\n]* 4 errors\nSCENARIO OK")
+set(certain_errors "active: [^\n]*\n${mismatch_notice}==== mlt: 1 leak groups, 1 blocks, 96 bytes ====\n.*error MLT003: mismatched free of ${address} [(]20 B from new${array}[^\n]*, freed with delete[)]\n.*error MLT003: mismatched free of ${address} [(]48 B from _aligned_malloc[^\n]*, freed with free[)]\n.*error MLT002: double free of .*error MLT004: invalid free of [^\n]*\n[^\n]*\nSummary: [^\n]* 4 errors\nSCENARIO OK")
 add_mlt_scenario(late_dll SOURCES late_dll.cpp LIBRARIES mlt::new
   PASS_REGEX "${certain_errors}")
 add_dependencies(scenario_late_dll late_plugin)
@@ -418,6 +420,17 @@ add_test(NAME component.late_dll_no_stack COMMAND scenario_late_dll)
 set_tests_properties(component.late_dll_no_stack PROPERTIES ENVIRONMENT "MLT_OPTIONS=stack_depth=0")
 set_tests_properties(component.late_dll_unloaded component.late_dll_no_stack PROPERTIES
   PASS_REGULAR_EXPRESSION "${certain_errors}"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+# The notice is not a diagnostic, but msbuild reports need it as well.
+add_test(NAME component.late_dll_msbuild COMMAND scenario_late_dll)
+set_tests_properties(component.late_dll_msbuild PROPERTIES ENVIRONMENT "MLT_OPTIONS=report=msbuild"
+  PASS_REGULAR_EXPRESSION "\n${mismatch_notice}[A-Za-z]:[^\n]*: warning MLT001: .*SCENARIO OK\n${mismatch_notice}[A-Za-z]:"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;====")
+# The snapshot of a debug build and the late report of a release build carry the notice too.
+add_test(NAME component.stuck_late_dll COMMAND scenario_stuck_thread_exit late_dll)
+add_dependencies(scenario_stuck_thread_exit late_plugin)
+set_tests_properties(component.stuck_late_dll PROPERTIES TIMEOUT 30
+  PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] $<IF:${is_debug},a thread is still inside a CRT call after 1 second[;] printing a snapshot,exit report waits for 1 DLL>[^\n]*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}==== mlt: 0 leak groups"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
 # A hooked DLL and a Windows DLL loaded late must not silence any mismatch.
 set(dll_mismatch_regex "hooked 2 modules\n${clean_header}")

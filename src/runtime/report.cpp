@@ -476,6 +476,19 @@ void write_banner(const ReportOutput& output, const RuntimeState& state) {
     emit_line(output, line, banner);
 }
 
+// Not a warning, so MSBuild does not count it; near the top, so a cut snapshot keeps it.
+void write_mismatch_notice(const ReportOutput& output) {
+    if (!has_seen_unhooked_dll()) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put(
+        "[mlt] MLT003 is partly off: the program has loaded a DLL that mlt does not track, so some "
+        "mismatches of new, delete, malloc and free are not reported");
+    emit_line(output, line, notice);
+}
+
 void write_header(const ReportOutput& output, const core::Aggregator& aggregator) {
     char line[line_capacity];
     core::Formatter header(line, text_capacity);
@@ -545,6 +558,7 @@ void write_summary(const ReportOutput& output, const core::Aggregator& aggregato
 void write_raw_report(const RuntimeState& state) {
     const ReportOutput output{false, state.options.debugger_output};
     write_banner(output, state);
+    write_mismatch_notice(output);
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
         return;
@@ -604,6 +618,7 @@ bool write_symbolized_report(SymbolSession& symbols, ReportSnapshot* snapshot = 
     if (is_text) {
         write_banner(output, state);
     }
+    write_mismatch_notice(output);
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
         return false;

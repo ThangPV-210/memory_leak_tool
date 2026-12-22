@@ -21,13 +21,16 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
   còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
   destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
   free và invalid free vẫn được báo. DLL người dùng đặt dưới `C:\Windows`, hoặc process có trên 1024 module, thì mlt
-  không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là báo giả.
+  không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là báo giả. Khi `MLT003` bị tắt một phần
+  như vậy, mỗi báo cáo có một dòng `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`.
 - **`MLT003` có thể là báo giả khi DLL của Windows free khối của chương trình.** Ca đã gặp: `std::ctype<char>` nhận
   bảng cấp bằng `new[]` với `del=true`, `msvcp140.dll` tự `delete[]` bảng đó, rồi `free` một khối được cấp ở nơi mlt
   không thấy (ví dụ `_strdup`) trùng địa chỉ cũ bị báo `from new[], freed with free`. Khối vẫn được free đúng. Cách
   tránh: chạy với `MLT_OPTIONS=hook_system_modules=1`.
 - **Bản Debug có thể mất cả báo cáo lúc thoát** nếu lúc đó thread khác đang kết thúc hoặc đang ở trong `fopen`,
-  `fclose`, `fprintf`. Hãy join mọi thread trước khi thoát.
+  `fclose`, `fprintf`. Nguyên nhân: thread đó bị giết khi đang giữ khóa heap của debug CRT, và Windows dừng process
+  trước khi mlt kịp in. Chỉ debug CRT (`/MDd`) có khóa này; bản Release chỉ mất báo cáo rất hiếm, xem mục
+  [Giới hạn](#giới-hạn). Cách tránh: join mọi thread trước khi thoát.
 
 **Chưa có:**
 

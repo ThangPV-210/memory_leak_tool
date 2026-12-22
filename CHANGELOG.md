@@ -12,14 +12,15 @@
 - Once the process has had a user DLL without hooks, even one unloaded since, MLT003 only covers
   aligned blocks freed as plain ones, the reverse, and `delete` or `free` on a `new T[n]` array with
   destructors; other `new`/`free`, `malloc`/`delete` and `new`/`delete[]` mismatches are no longer
-  reported. MLT002 and MLT004 are not affected
+  reported. MLT002 and MLT004 are not affected. The report then says `MLT003 is partly off`
 - A user DLL below `C:\Windows`, or a process with more than 1024 modules, goes unnoticed by that
   rule, so MLT003 can then be false
 - MLT003 can be false when a Windows DLL frees a block of the program, e.g. `msvcp140.dll` deleting
   the table of a `std::ctype<char>` built with `del=true`, and `free` later gets a block mlt did not
   see allocated at that address; `MLT_OPTIONS=hook_system_modules=1` avoids it
 - Debug builds can lose the exit report when another thread is ending, or is inside `fopen`, `fclose`
-  or `fprintf`, as the process exits
+  or `fprintf`, as the process exits: killed with the debug CRT's heap lock held, it makes Windows end
+  the process before mlt can print. Join every thread before exiting
 - No detection of buffer overruns or use after free
 - `min_bytes`, `exitcode`, `break_on_alloc` and `quiet` are parsed but have no effect;
   `mlt_set_option`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable` and the
