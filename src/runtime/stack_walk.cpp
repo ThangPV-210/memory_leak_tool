@@ -22,6 +22,7 @@ constexpr std::uint64_t address_mask = (std::uint64_t{1} << address_bits) - 1;
 // Sizes count 8-byte units; the top value marks a frame whose size can change between calls.
 constexpr std::uint64_t variable_size = 0xffff;
 
+constexpr ULONG dll_loaded = 1;
 constexpr ULONG dll_unloaded = 2;
 using DllNotificationFn = void(CALLBACK*)(ULONG reason, const void* data, void* context);
 using RegisterDllNotificationFn = LONG(NTAPI*)(ULONG flags, DllNotificationFn callback,
@@ -31,13 +32,17 @@ using RegisterDllNotificationFn = LONG(NTAPI*)(ULONG flags, DllNotificationFn ca
 std::atomic<std::uint64_t> frame_cache[cache_capacity];
 bool cache_enabled = false;
 
-// Another DLL may load at the same address, so nothing survives an unload.
-void CALLBACK forget_frame_sizes(ULONG reason, const void*, void*) {
-    if (reason != dll_unloaded) {
-        return;
-    }
+void forget_frame_sizes() {
     for (std::atomic<std::uint64_t>& slot : frame_cache) {
         slot.store(0, std::memory_order_relaxed);
+    }
+}
+
+// Another DLL may load at the same address, and a late walk may refill the cache after an unload.
+void CALLBACK on_dll_change(ULONG reason, const void*, void*) {
+    // Goes first, so whatever else runs here never walks with stale sizes.
+    if (reason == dll_loaded || reason == dll_unloaded) {
+        forget_frame_sizes();
     }
 }
 
@@ -129,7 +134,7 @@ void init_stack_walk() {
         GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification"));
     void* cookie = nullptr;
     cache_enabled = register_notification != nullptr &&
-                    register_notification(0, &forget_frame_sizes, nullptr, &cookie) >= 0;
+                    register_notification(0, &on_dll_change, nullptr, &cookie) >= 0;
 }
 
 // Not inlined, so the walk can start from its own return address.

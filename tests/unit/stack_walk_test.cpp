@@ -128,6 +128,39 @@ const void* compare_in_plugin(const wchar_t* file_name, HMODULE& module, Compari
     return comparison.caller;
 }
 
+struct PluginExit {
+    HMODULE module = nullptr;
+    const void* caller = nullptr;
+};
+
+int unload_from_inside(void* context) {
+    void* frames[2];
+    CaptureStackBackTrace(0, 2, frames, nullptr);
+    auto& plugin_exit = *static_cast<PluginExit*>(context);
+    plugin_exit.caller = frames[1];
+    FreeLibraryAndExitThread(plugin_exit.module, 0);
+}
+
+// Leaves the thread with a frame of the plugin on its stack while the plugin unloads.
+DWORD WINAPI run_plugin_exit(void* context) {
+    auto& plugin_exit = *static_cast<PluginExit*>(context);
+    plugin_exit.module = LoadLibraryW(L"small_frame_plugin.dll");
+    if (plugin_exit.module == nullptr) {
+        return 1;
+    }
+    const auto call_back =
+        reinterpret_cast<CallBackFn>(GetProcAddress(plugin_exit.module, "call_back"));
+    return static_cast<DWORD>(call_back(&unload_from_inside, context));
+}
+
+// Registered after the walker's own callback, so it runs once the cache is already cleared.
+void CALLBACK walk_on_unload(ULONG reason, const void*, void* context) {
+    constexpr ULONG dll_unloaded = 2;
+    if (reason == dll_unloaded) {
+        compare_walks(context);
+    }
+}
+
 class StackWalk : public testing::Test {
 protected:
     static void SetUpTestSuite() { init_stack_walk(); }
@@ -193,6 +226,37 @@ TEST_F(StackWalk, OtherDllAtSameAddressMatches) {
     // Same return address, different frame size: a stale entry would show here.
     EXPECT_EQ(second_caller, first_caller);
     EXPECT_EQ(comparison_.compared_count, 4);
+    EXPECT_EQ(comparison_.mismatch_count, 0);
+    FreeLibrary(large_frame_dll);
+}
+
+TEST_F(StackWalk, WalkDuringUnloadLeavesNoStaleSize) {
+    using RegisterFn =
+        LONG(NTAPI*)(ULONG, void(CALLBACK*)(ULONG, const void*, void*), void*, void**);
+    using UnregisterFn = LONG(NTAPI*)(void*);
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto register_notification =
+        reinterpret_cast<RegisterFn>(GetProcAddress(ntdll, "LdrRegisterDllNotification"));
+    const auto unregister_notification =
+        reinterpret_cast<UnregisterFn>(GetProcAddress(ntdll, "LdrUnregisterDllNotification"));
+    ASSERT_NE(register_notification, nullptr);
+    ASSERT_NE(unregister_notification, nullptr);
+    Comparison during_unload;
+    void* cookie = nullptr;
+    ASSERT_GE(register_notification(0, &walk_on_unload, &during_unload, &cookie), 0);
+    PluginExit plugin_exit;
+    const HANDLE thread = CreateThread(nullptr, 0, &run_plugin_exit, &plugin_exit, 0, nullptr);
+    ASSERT_NE(thread, nullptr);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    unregister_notification(cookie);
+    ASSERT_EQ(GetModuleHandleW(L"small_frame_plugin.dll"), nullptr);
+    ASSERT_GT(during_unload.compared_count, 0);
+
+    HMODULE large_frame_dll = nullptr;
+    const void* caller = compare_in_plugin(L"large_frame_plugin.dll", large_frame_dll, comparison_);
+    ASSERT_NE(caller, nullptr);
+    EXPECT_EQ(caller, plugin_exit.caller);
     EXPECT_EQ(comparison_.mismatch_count, 0);
     FreeLibrary(large_frame_dll);
 }

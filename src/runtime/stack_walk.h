@@ -9,7 +9,7 @@ struct CodeRange {
     std::uintptr_t end;
 };
 
-// Watches DLL unloads; without this call every walk goes to CaptureStackBackTrace.
+// Watches DLL loads and unloads; without this call every walk goes to CaptureStackBackTrace.
 void init_stack_walk();
 // Same frames as CaptureStackBackTrace, minus the leading ones inside skipped.
 // Remembers the frame size of each caller; a stack with any other kind of frame is not walked here.
