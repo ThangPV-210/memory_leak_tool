@@ -38,17 +38,24 @@ Lần build đầu cần internet để tải GoogleTest.
   entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
 - Có DLL người dùng mà còn thread chạy lúc thoát: mlt giữ các thread khác ở cửa hook (tối đa 2 giây)
   và chờ tối đa 1 giây cho các lời gọi CRT đang dở xong, để `ExitProcess` không giết thread đang giữ
-  lock của CRT hay của mlt. Nếu code thoát phải chờ một thread đang bị giữ, process thoát chậm thêm tối
-  đa 2 giây.
-- Hết 1 giây mà vẫn còn thread kẹt trong CRT, hoặc vẫn có lock của mlt bị thread đã chết giữ, thì báo
-  cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng `printing a snapshot ...`
-  ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác free sau đó, và bị cắt ở 1 MiB.
+  lock của CRT hay của mlt. Thread đang giữ loader lock (đang kết thúc, đang nạp hoặc gỡ DLL) được đi
+  qua, vì `ExitProcess` cũng cần lock đó. Nếu code thoát phải chờ một thread đang bị giữ, process
+  thoát chậm thêm tối đa 2 giây.
+- Vẫn có lock của mlt bị thread đã chết giữ, hoặc với debug CRT (`/MDd`) hết 1 giây mà còn thread kẹt
+  trong CRT, thì báo cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng
+  `printing a snapshot ...` ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác
+  free sau đó, và bị cắt ở 1 MiB. Không có debug CRT thì hết 1 giây vẫn in báo cáo muộn như thường.
+- Thread chết ngay trong lời gọi CRT đã hook (`ExitThread` trong new handler, `TerminateThread`) vẫn bị
+  tính là đang dở, nên lúc thoát mlt chờ đủ 1 giây.
 - Cửa chặn đó không phủ module không được hook (module hệ thống, DLL nạp sau `mlt.dll`, module bị bỏ
-  qua với `could not hook`), cũng không phủ hàm CRT tự cấp phát bên trong như `fopen`. Với debug CRT
-  (`/MDd`), thread bị giết khi đang giữ heap lock từ những chỗ đó làm Windows kết thúc process mà không
-  có báo cáo nào. Hãy join mọi thread trước khi thoát.
-- Exe không có object thoát của `mlt_lifetime` không có cửa chặn lẫn ảnh chụp, nên khi còn thread cấp
-  phát lúc thoát có thể chỉ nhận `[mlt] exit report skipped: ...`, hoặc không có gì với debug CRT.
+  qua với `could not hook`), cũng không phủ phần CRT tự cấp phát hoặc tự khóa bên trong. Với debug CRT,
+  thread bị giết ở những chỗ đó có thể làm Windows kết thúc process mà không có báo cáo nào. Đã gặp khi
+  thread khác đang `fopen`/`fclose` (gần như luôn mất), đang kết thúc (khoảng 1/10 số lần nếu tạo
+  thread liên tục) hoặc đang `fprintf` (hiếm). Không có debug CRT thì ca thread đang kết thúc vẫn mất
+  báo cáo dưới 1% số lần. Hãy join mọi thread trước khi thoát.
+- Exe không có object thoát của `mlt_lifetime`, hoặc thoát bằng `ExitProcess`, `_exit`, `quick_exit`,
+  thì không có cửa chặn lẫn ảnh chụp. Khi còn thread cấp phát lúc thoát, exe đó có thể chỉ nhận
+  `[mlt] exit report skipped: ...`, hoặc không có gì với debug CRT.
 - DLL nạp sau `mlt.dll` chưa được hook. Khối do exe cấp rồi giao cho DLL đó free trong destructor
   vẫn bị báo leak giả.
 - Code mà CRT gọi ngược từ bên trong `malloc`/`free` thật không được track: new handler khi

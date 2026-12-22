@@ -28,8 +28,13 @@
   snapshot taken at the exe's exit point instead of being skipped; user DLL destructors that
   allocate or free no longer end the process on that lock
 - At the exe's exit point other threads are held at the hooks and in-flight CRT calls get one second
-  to finish, so unjoined threads no longer cost the exit report, even with the debug CRT; on timeout
-  the snapshot is printed at once
+  to finish, so unjoined threads that call malloc or free no longer cost the exit report; a thread
+  that owns the loader lock is let through, since `ExitProcess` waits for that lock. On timeout the
+  snapshot is printed at once if the debug CRT is loaded, otherwise the report still comes last
+- With the debug CRT the exit report can still be lost when another thread is ending, or is inside
+  `fopen`, `fclose` or `fprintf`, as the process exits
+- `report=msbuild` no longer calls the exit report skipped when the snapshot has no leaks
+- A user DLL unloaded by a live process after the exit point gets the full report, not the snapshot
 - Hooks hold the reentry guard across the real CRT call and reports hold it throughout, so a hook
   nested inside the CRT only passes through; `exit` is hooked to drop the guard, so global
   destructors stay tracked when a CRT callback such as a new handler calls `exit`

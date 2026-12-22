@@ -176,7 +176,12 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 - **Việc cần làm:**
   - Hook `HeapAlloc`, `HeapReAlloc`, `HeapFree`; bỏ qua heap riêng của mlt.
   - `hooks_loader.cpp`: `LoadLibrary{A,W,ExA,ExW}` và `GetProcAddress`.
-  - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật, và cách thử lock hiện tại có thể làm mất báo cáo (TB-A).
+  - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật. Hai việc cần cho ca này đã xong: TB-A (cửa chặn và ảnh chụp lúc thoát), và chỉ thử lấy lại lock khi process đã thật sự shutdown (scenario `delay_load_exit`).
+  - Việc tồn đọng từ review:
+    - **Kiểm cùng việc `add_pending` ở trên:** báo cáo in từ `FreeLibrary` chờ lock của DbgHelp trong khi giữ loader lock. Nếu đúng lúc đó thread khác đang trong `mlt_report()` và DbgHelp cần loader lock thì hai bên có thể chờ nhau. Tìm qua đọc code, chưa tái hiện.
+    - Cắt ảnh chụp theo nhóm và luôn giữ dòng `Summary`. Hiện cắt theo dòng, nên nhóm cuối có thể mất dòng stack.
+    - `HeapAlloc` lỗi khi chụp cũng in `snapshot cut at its size limit`, sai nguyên nhân.
+    - Chưa có test giữ `_msize` đi qua cửa chặn và tham số `caller_in_hook`.
   - Phát hiện module `/MT` và in cảnh báo.
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
   - README: sửa câu về `exit` gọi từ module không được hook. Khi đó destructor global của exe cũng chạy dưới guard nên cũng bị leak giả (probe `nh_exit_unhooked`: thêm 64 B), không chỉ global của DLL.
