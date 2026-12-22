@@ -10,6 +10,9 @@
 #include <cstdlib>
 #include <new>
 
+// Inlined by /LTCG, _ReturnAddress would name the wrong caller.
+#define MLT_NOINLINE __declspec(noinline)
+
 namespace {
 
 using mlt::NewKind;
@@ -22,16 +25,20 @@ void free_to_crt(void* ptr) { std::free(ptr); }
 
 void aligned_free_to_crt(void* ptr) { _aligned_free(ptr); }
 
+std::size_t size_in_crt(void* ptr) { return _msize(ptr); }
+
 #ifdef _DEBUG
 int is_valid_crt_pointer(const void* ptr) { return _CrtIsValidHeapPointer(ptr); }
-constexpr mlt::CrtHeap crt_heap{&free_to_crt, &aligned_free_to_crt, &is_valid_crt_pointer};
 #else
-constexpr mlt::CrtHeap crt_heap{&free_to_crt, &aligned_free_to_crt, nullptr};
+constexpr int (*is_valid_crt_pointer)(const void*) = nullptr;
 #endif
+
+constexpr mlt::CrtHeap crt_heap{mlt::new_layer_version, &allocate_from_crt, &free_to_crt,
+                                &aligned_free_to_crt,   &size_in_crt,       is_valid_crt_pointer};
 
 void* allocate(NewKind kind, std::size_t size, std::size_t alignment, const void* caller) {
     for (;;) {
-        void* const block = mlt_new_allocate(kind, size, alignment, &allocate_from_crt, caller);
+        void* const block = mlt_new_allocate(kind, size, alignment, &crt_heap, caller);
         if (block != nullptr) {
             return block;
         }
@@ -62,84 +69,90 @@ void release(NewKind kind, void* ptr, const void* caller) noexcept {
 
 }  // namespace
 
-void* operator new(std::size_t size) {
+MLT_NOINLINE void* operator new(std::size_t size) {
     return allocate(NewKind::scalar, size, 0, _ReturnAddress());
 }
 
-void* operator new[](std::size_t size) {
+MLT_NOINLINE void* operator new[](std::size_t size) {
     return allocate(NewKind::array, size, 0, _ReturnAddress());
 }
 
-void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+MLT_NOINLINE void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
     return allocate_nothrow(NewKind::scalar, size, 0, _ReturnAddress());
 }
 
-void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
+MLT_NOINLINE void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
     return allocate_nothrow(NewKind::array, size, 0, _ReturnAddress());
 }
 
-void operator delete(void* ptr) noexcept { release(NewKind::scalar, ptr, _ReturnAddress()); }
-
-void operator delete[](void* ptr) noexcept { release(NewKind::array, ptr, _ReturnAddress()); }
-
-void operator delete(void* ptr, std::size_t) noexcept {
+MLT_NOINLINE void operator delete(void* ptr) noexcept {
     release(NewKind::scalar, ptr, _ReturnAddress());
 }
 
-void operator delete[](void* ptr, std::size_t) noexcept {
+MLT_NOINLINE void operator delete[](void* ptr) noexcept {
     release(NewKind::array, ptr, _ReturnAddress());
 }
 
-void operator delete(void* ptr, const std::nothrow_t&) noexcept {
+MLT_NOINLINE void operator delete(void* ptr, std::size_t) noexcept {
     release(NewKind::scalar, ptr, _ReturnAddress());
 }
 
-void operator delete[](void* ptr, const std::nothrow_t&) noexcept {
+MLT_NOINLINE void operator delete[](void* ptr, std::size_t) noexcept {
+    release(NewKind::array, ptr, _ReturnAddress());
+}
+
+MLT_NOINLINE void operator delete(void* ptr, const std::nothrow_t&) noexcept {
+    release(NewKind::scalar, ptr, _ReturnAddress());
+}
+
+MLT_NOINLINE void operator delete[](void* ptr, const std::nothrow_t&) noexcept {
     release(NewKind::array, ptr, _ReturnAddress());
 }
 
 #ifdef __cpp_aligned_new
-void* operator new(std::size_t size, std::align_val_t alignment) {
+MLT_NOINLINE void* operator new(std::size_t size, std::align_val_t alignment) {
     return allocate(NewKind::aligned_scalar, size, static_cast<std::size_t>(alignment),
                     _ReturnAddress());
 }
 
-void* operator new[](std::size_t size, std::align_val_t alignment) {
+MLT_NOINLINE void* operator new[](std::size_t size, std::align_val_t alignment) {
     return allocate(NewKind::aligned_array, size, static_cast<std::size_t>(alignment),
                     _ReturnAddress());
 }
 
-void* operator new(std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept {
+MLT_NOINLINE void* operator new(std::size_t size, std::align_val_t alignment,
+                                const std::nothrow_t&) noexcept {
     return allocate_nothrow(NewKind::aligned_scalar, size, static_cast<std::size_t>(alignment),
                             _ReturnAddress());
 }
 
-void* operator new[](std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept {
+MLT_NOINLINE void* operator new[](std::size_t size, std::align_val_t alignment,
+                                  const std::nothrow_t&) noexcept {
     return allocate_nothrow(NewKind::aligned_array, size, static_cast<std::size_t>(alignment),
                             _ReturnAddress());
 }
 
-void operator delete(void* ptr, std::align_val_t) noexcept {
+MLT_NOINLINE void operator delete(void* ptr, std::align_val_t) noexcept {
     release(NewKind::aligned_scalar, ptr, _ReturnAddress());
 }
 
-void operator delete[](void* ptr, std::align_val_t) noexcept {
+MLT_NOINLINE void operator delete[](void* ptr, std::align_val_t) noexcept {
     release(NewKind::aligned_array, ptr, _ReturnAddress());
 }
 
-void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept {
+MLT_NOINLINE void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept {
     release(NewKind::aligned_scalar, ptr, _ReturnAddress());
 }
 
-void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept {
+MLT_NOINLINE void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept {
     release(NewKind::aligned_array, ptr, _ReturnAddress());
 }
 
-void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
+MLT_NOINLINE void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
     release(NewKind::aligned_scalar, ptr, _ReturnAddress());
 }
 
-void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
+MLT_NOINLINE void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
     release(NewKind::aligned_array, ptr, _ReturnAddress());
 }
 #endif

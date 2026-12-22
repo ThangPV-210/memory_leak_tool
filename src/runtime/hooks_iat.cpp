@@ -130,7 +130,10 @@ bool needs_check(const ReentryGuard& guard, const void* ptr) {
 
 template <std::size_t crt>
 CrtHeap crt_heap() {
-    return {real_crt[crt].free, real_crt[crt].aligned_free, real_crt[crt].is_valid_pointer};
+    const CrtFunctions& real = real_crt[crt];
+    // The hooks allocate themselves, so allocate stays null.
+    return {new_layer_version, nullptr,    real.free,
+            real.aligned_free, real.msize, real.is_valid_pointer};
 }
 
 template <std::size_t crt>
