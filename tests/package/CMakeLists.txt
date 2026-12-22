@@ -21,7 +21,8 @@ add_test(NAME package.fetch_content
 
 # Builds and installs the package, then builds and runs examples/basic against it.
 # Both work directories have "warning" in their name, which must not count as one.
-add_test(NAME package.find_package
+# It covers every config by itself, so one ctest config runs it.
+add_test(NAME package.find_package CONFIGURATIONS Debug
   COMMAND ${CMAKE_COMMAND} -Dsource_dir=${PROJECT_SOURCE_DIR}
-          -Dwork_dir=${CMAKE_CURRENT_BINARY_DIR}/find_warning_$<CONFIG>
+          -Dwork_dir=${CMAKE_CURRENT_BINARY_DIR}/find_warning
           -Dgenerator=${CMAKE_GENERATOR} -P ${CMAKE_CURRENT_SOURCE_DIR}/find_package.cmake)
