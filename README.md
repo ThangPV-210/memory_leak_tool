@@ -10,8 +10,8 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
 
 **Báo cáo có thể sai hoặc thiếu:**
 
-- **Chương trình build bằng `/MT` hoặc `/MTd` vẫn được báo `0 leak groups` dù có leak**, vì mlt không thấy cấp phát
-  nào của nó. mlt chưa in cảnh báo cho trường hợp này. Hãy build bằng `/MD` hoặc `/MDd`.
+- **Leak của module build bằng `/MT` hoặc `/MTd` không được liệt kê**, vì mlt không thấy `malloc`/`free` của nó. Báo
+  cáo in cảnh báo `MLT005` cho từng module như vậy và ghi `incomplete`. Hãy build bằng `/MD` hoặc `/MDd`.
 - **Chưa theo dõi `HeapAlloc`, và chưa theo dõi DLL nạp trong lúc chương trình đang chạy** (`LoadLibrary`, plugin).
   Leak ở đó không được báo. Khối do exe cấp rồi được DLL đó free có thể bị báo leak giả.
 - **`_aligned_free` hợp lệ có thể bị báo `MLT004` hoặc `MLT002` giả.** Khi đó mlt bỏ qua lần free, nên khối bị leak
@@ -155,8 +155,17 @@ trên máy thì thêm `-DFETCHCONTENT_SOURCE_DIR_MLT=<đường dẫn clone>`.
 ### Lưu ý khi dùng
 
 - **Chưa hỗ trợ project build `/MT` hoặc `/MTd`.** Exe `/MT` vẫn link và chạy được, nhưng mlt không thấy
-  cấp phát nào nên báo `0 leak groups` dù có leak. Dấu hiệu: cảnh báo `LNK4098` khi link và dòng
-  `hooked 0 modules` khi chạy. Hãy build bằng `/MD` hoặc `/MDd` (mặc định của CMake).
+  `malloc`/`free` của nó. Khi link có cảnh báo `LNK4098`, còn báo cáo có `MLT005` và chữ `incomplete`:
+
+  ```
+  [mlt] active: stack_depth=16, hooked 0 modules
+  mlt : warning MLT005: C:\demo\app.exe appears to link the C runtime statically (/MT or /MTd); mlt cannot see its malloc and free calls, so this report is incomplete
+  ==== mlt: 0 leak groups, 0 blocks, 0 bytes (incomplete) ====
+  Summary: 0 bytes leaked; peak about 0 B (within 1.0 MB); 0 allocations; incomplete: 1 modules not tracked
+  ```
+
+  Hãy build bằng `/MD` hoặc `/MDd` (mặc định của CMake). DLL `/MD` mà exe `/MT` nạp sẵn vẫn được theo dõi.
+  Nếu exe `/MT` link thêm `mlt::new` thì `new`/`delete` của nó được theo dõi, còn `malloc`/`free` thì không.
 - Exe thiếu PDB thì báo cáo chỉ có `module+0xOFFSET`, không có `file(line)`.
 
 Ví dụ có sẵn: [examples/basic](examples/basic) dùng được cả hai cách, [examples/vscode](examples/vscode)
@@ -181,6 +190,7 @@ target_link_libraries(app PRIVATE mlt::mlt mlt::new)
 | `MLT002` | error | Double free: khối đã được free trước đó | Bỏ qua lần free sau |
 | `MLT003` | error | Mismatch: free sai kiểu, ví dụ `new[]` với `delete`, `malloc` với `delete`, `new` với `free` | Free đúng kiểu đã cấp. Riêng `realloc` trên khối aligned trả về null và giữ nguyên khối |
 | `MLT004` | error | Invalid free: địa chỉ không phải khối heap còn sống | Bỏ qua |
+| `MLT005` | warning | Module có vẻ link CRT tĩnh (`/MT`, `/MTd`) nên không được theo dõi | Vẫn báo leak của các module khác, ghi báo cáo là `incomplete` |
 
 Gặp lỗi, chương trình vẫn chạy tiếp. mlt in ngay một dòng không có symbol, nên chương trình có crash
 sau đó thì vẫn còn dấu vết. Báo cáo sau đó in lại lỗi kèm `file(line)` và call stack:
@@ -270,7 +280,12 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   global của DLL có thể bị báo leak giả.
 - Module không hook trọn được (vượt giới hạn 1024 slot, hoặc ghi IAT lỗi, ví dụ trang IAT có quyền
   execute khi process bật ACG) bị bỏ cả module và in `[mlt] could not hook <path>`. Leak của module
-  đó không được báo, còn khối đã track mà nó free có thể bị báo leak giả.
+  đó không được báo, còn khối đã track mà nó free có thể bị báo leak giả. Dòng này cũng ra cửa sổ Debug,
+  trừ khi đặt `debugger_output=0`.
+- `MLT005` dựa vào tên hàm trong bảng import: phần khởi động của CRT tĩnh cần `GetACP`, `GetOEMCP`,
+  `GetCPInfo`, `IsValidCodePage`, còn của CRT dùng chung cần `_initterm`. Đây là suy đoán nên câu cảnh báo
+  viết `appears to`. mlt chỉ xét module người dùng đã nạp trước `mlt.dll`, kể cả DLL bên thứ ba. Exe bị nén
+  hoặc bị giấu bảng import (ví dụ UPX) không nhận ra được, nên vẫn có thể báo `0 leak groups`.
 
 ## Lưu ý
 
