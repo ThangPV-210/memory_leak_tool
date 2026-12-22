@@ -6,6 +6,7 @@ if(NOT MSVC)
 endif()
 
 option(MLT_BUILD_TESTS "Build mlt tests" OFF)
+option(MLT_INSTALL "Generate mlt install rules" ${PROJECT_IS_TOP_LEVEL})
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +21,10 @@ target_compile_options(mlt_compile_options INTERFACE /W4 /permissive-)
 
 add_subdirectory(src/core)
 add_subdirectory(src/runtime)
+
+if(MLT_INSTALL)
+  include(cmake/mlt_install.cmake)
+endif()
 
 if(MLT_BUILD_TESTS)
   enable_testing()
