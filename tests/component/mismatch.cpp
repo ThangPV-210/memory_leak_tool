@@ -40,6 +40,9 @@ int main() {
     std::free(kept);
     std::free(hidden(new WideBlock));
     std::free(hidden(_aligned_malloc(48, 64)));
+    // mlt cannot tell which module calls through a pointer, but the cookie proves the mismatch.
+    void (*volatile free_function)(void*) = &std::free;
+    free_function(new Handle[2]);
     mlt_report();
     mlt::test::check_crt_leaks(0, 0);
     return mlt::test::finish();
