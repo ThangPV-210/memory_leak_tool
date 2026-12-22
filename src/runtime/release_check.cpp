@@ -15,6 +15,8 @@ namespace {
 
 constexpr std::size_t freed_lock_count = 64;
 constexpr int max_lock_attempts = 1000;
+// The debug CRT fills the gap below an aligned block with this byte.
+constexpr std::uintptr_t debug_align_gap = 0xedededededededed;
 // Alignments MSVC may round the array cookie up to.
 constexpr std::size_t cookie_sizes[] = {8, 16, 32, 64};
 
@@ -83,23 +85,35 @@ bool find_freed(const void* ptr, core::FreedBlock& found) {
     return lock.held() && core::FreedTable(freed_slots).find(ptr, found);
 }
 
-// _aligned_malloc keeps the address of the real block just below the aligned one.
-const void* aligned_block_base(const void* ptr, const CrtHeap& heap) {
-    const auto address = reinterpret_cast<std::uintptr_t>(ptr) & ~(sizeof(void*) - 1);
+bool is_live_plain_block(const void* ptr, const CrtHeap& heap) {
+    return ptr != nullptr &&
+           (heap.is_valid_pointer != nullptr ? heap.is_valid_pointer(ptr) != 0
+                                             : HeapValidate(GetProcessHeap(), 0, ptr) != FALSE);
+}
+
+// _aligned_malloc keeps the address of its plain block just below the aligned one.
+// For a bad ptr those bytes may name a foreign live block, so ptr must also fit the layout.
+bool is_live_aligned_block(const void* ptr, const CrtHeap& heap) {
+    const auto address = reinterpret_cast<std::uintptr_t>(ptr);
+    const auto* const header =
+        reinterpret_cast<const std::uintptr_t*>(address & ~std::uintptr_t{7});
     // The debug CRT puts a guard gap in between.
-    const std::size_t distance = heap.is_valid_pointer != nullptr ? 2 : 1;
-    return reinterpret_cast<const void* const*>(address)[-static_cast<std::ptrdiff_t>(distance)];
+    const bool is_debug_crt = heap.is_valid_pointer != nullptr;
+    const std::uintptr_t base = is_debug_crt ? header[-2] : header[-1];
+    if (is_debug_crt && header[-1] != debug_align_gap) {
+        return false;
+    }
+    if (base >= address || !is_live_plain_block(reinterpret_cast<const void*>(base), heap)) {
+        return false;
+    }
+    return is_debug_crt ||
+           address - base <= HeapSize(GetProcessHeap(), 0, reinterpret_cast<const void*>(base));
 }
 
 // True for a block the CRT can free, such as one from a module that is not hooked.
 bool is_live_block(const void* ptr, bool aligned, const CrtHeap& heap) {
     __try {
-        const void* const base = aligned ? aligned_block_base(ptr, heap) : ptr;
-        if (base == nullptr) {
-            return false;
-        }
-        return heap.is_valid_pointer != nullptr ? heap.is_valid_pointer(base) != 0
-                                                : HeapValidate(GetProcessHeap(), 0, base) != FALSE;
+        return aligned ? is_live_aligned_block(ptr, heap) : is_live_plain_block(ptr, heap);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -162,8 +176,12 @@ bool has_array_cookie(const void* block, std::size_t cookie_size, std::size_t bl
         return false;
     }
     const std::size_t payload = block_size - cookie_size;
-    const std::size_t count = *static_cast<const std::size_t*>(block);
-    return count != 0 && count <= payload && payload % count == 0;
+    __try {
+        const std::size_t count = *static_cast<const std::size_t*>(block);
+        return count != 0 && count <= payload && payload % count == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 // delete or free on new T[n] gets the first element, which follows the cookie.
@@ -234,12 +252,17 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     if (untrack_block(ptr, &record)) {
         return finish_tracked(ptr, record, form, caller, stack_id);
     }
-    if (is_live_block(ptr, core::is_aligned(form), heap)) {
-        return {action_for(core::is_aligned(form)), ptr, false, record};
+    const bool aligned = core::is_aligned(form);
+    if (!aligned && is_live_block(ptr, false, heap)) {
+        return {ReleaseAction::plain_free, ptr, false, record};
     }
+    // Before the aligned check: a cookie's unused bytes may hold the header of an old block.
     void* const cookie_block = find_cookie_block(ptr, form);
     if (cookie_block != nullptr && untrack_block(cookie_block, &record)) {
         return finish_tracked(cookie_block, record, form, caller, stack_id);
+    }
+    if (aligned && is_live_block(ptr, true, heap)) {
+        return {ReleaseAction::aligned_free, ptr, false, record};
     }
     core::MemoryError error{core::ErrorCode::invalid_free,
                             record.kind,

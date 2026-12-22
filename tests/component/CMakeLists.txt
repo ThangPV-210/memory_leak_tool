@@ -178,14 +178,14 @@ add_mlt_scenario(error_no_stack SOURCES double_free.cpp LIBRARIES mlt::new
   ENVIRONMENT "MLT_OPTIONS=stack_depth=0"
   PASS_REGEX "\nmlt : error MLT002: double free of ${address} [(]4 B[)]\n    [(]unknown stack[)]\n.* 4 errors\n.*SCENARIO OK")
 
-# Stack, global, inside a block, wild and near-null addresses.
+# Stack, global, inside a block, wild and near-null addresses, and a forged aligned header.
 set(invalid_free_regex "${clean_header}")
-foreach(line RANGE 20 26)
+foreach(line 22 23 24 25 26 27 28 31)
   expect_error(invalid_free_regex invalid_free.cpp ${line}
     "MLT004: invalid free of ${address} [(]not a live heap block[)]")
 endforeach()
 add_mlt_scenario(invalid_free SOURCES invalid_free.cpp LIBRARIES mlt::new
-  PASS_REGEX "${invalid_free_regex}\nSummary: [^\n]* 7 errors\n.*SCENARIO OK")
+  PASS_REGEX "${invalid_free_regex}\nSummary: [^\n]* 8 errors\n.*SCENARIO OK")
 
 # The raw line comes first and once per place; the report counts the repeats.
 add_mlt_scenario(repeated_error SOURCES repeated_error.cpp LIBRARIES mlt::new
@@ -215,6 +215,10 @@ add_mlt_scenario(dll_boundary SOURCES dll_boundary.cpp LIBRARIES boundary_plugin
   PASS_REGEX "hooked 2 modules\n${clean_header}\nSummary: [^\n]* 2 allocations\nSCENARIO OK"
   FAIL_REGEX "MLT00")
 
+# Live blocks from calls mlt does not hook are freed as usual, without an error.
+add_mlt_scenario(untracked_free SOURCES untracked_free.cpp LIBRARIES mlt::new
+  PASS_REGEX "${clean_header}\nSummary: [^\n]* 0 allocations\n(crt: [^\n]*\n)?SCENARIO OK"
+  FAIL_REGEX "MLT00")
 add_mlt_scenario(aligned_new SOURCES aligned_new.cpp LIBRARIES mlt::new
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 128 bytes ====${location}aligned_new.cpp[(]44[)]: warning MLT001: 128 bytes in 1 blocks [(]128 B each[)]\n    aligned_new.cpp[(]44[)] main\nSummary: [^\n]* 15 allocations\nSCENARIO OK"
   FAIL_REGEX "error MLT")
