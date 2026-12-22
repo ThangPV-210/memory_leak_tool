@@ -31,9 +31,11 @@ private:
 // Clears the thread's guard before a call that never returns to the hook holding it.
 void release_reentry_guard();
 
-bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id);
+bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id,
+                 core::BlockKind kind = core::BlockKind::malloc_block);
 // Returns false for an untracked address and leaves the stats untouched.
 bool untrack_block(const void* ptr, core::AllocRecord* removed = nullptr);
+bool find_block(const void* ptr, core::AllocRecord& found);
 
 using BlockVisitor = void (*)(const void* ptr, const core::AllocRecord& record, void* context);
 // Holds each shard lock in shared mode while visiting that shard.

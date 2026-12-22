@@ -66,9 +66,9 @@ ReentryGuard::~ReentryGuard() {
 
 void release_reentry_guard() { inside_mlt = false; }
 
-bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id) {
+bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id, core::BlockKind kind) {
     const core::AllocRecord record{size, last_seq.fetch_add(1, std::memory_order_relaxed) + 1,
-                                   stack_id};
+                                   stack_id, kind};
     Shard& shard = shard_of(ptr);
     AcquireSRWLockExclusive(&shard.lock);
     // A stale entry means the old block was freed behind our back.
@@ -101,6 +101,17 @@ bool untrack_block(const void* ptr, core::AllocRecord* removed) {
         *removed = record;
     }
     return true;
+}
+
+bool find_block(const void* ptr, core::AllocRecord& found) {
+    Shard& shard = shard_of(ptr);
+    AcquireSRWLockExclusive(&shard.lock);
+    const core::AllocRecord* const record = shard.table.find(ptr);
+    if (record != nullptr) {
+        found = *record;
+    }
+    ReleaseSRWLockExclusive(&shard.lock);
+    return record != nullptr;
 }
 
 void for_each_block(BlockVisitor visit, void* context) {

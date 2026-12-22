@@ -3,6 +3,7 @@
 #include <psapi.h>
 
 #include <corecrt_startup.h>
+#include <intrin.h>
 
 #include <cstdint>
 #include <iterator>
@@ -14,6 +15,7 @@
 #include "runtime/capture.h"
 #include "runtime/iat_patch.h"
 #include "runtime/registry.h"
+#include "runtime/release_check.h"
 #include "runtime/report.h"
 
 namespace mlt::runtime {
@@ -27,6 +29,7 @@ using FreeFn = void(__cdecl*)(void*);
 using AlignedMallocFn = void*(__cdecl*)(std::size_t, std::size_t);
 using MsizeFn = std::size_t(__cdecl*)(void*);
 using FreeDbgFn = void(__cdecl*)(void*, int);
+using IsValidPointerFn = int(__cdecl*)(const void*);
 using ExecuteOnexitFn = int(__cdecl*)(_onexit_table_t*);
 using InittermFn = void(__cdecl*)(_PVFV*, _PVFV*);
 using ExitFn = void(__cdecl*)(int);
@@ -51,6 +54,8 @@ struct CrtFunctions {
     FreeDbgFn free_dbg;
     ExecuteOnexitFn execute_onexit_table;
     ExitFn exit;
+    // Never hooked; debug CRT only, checks a pointer without freeing it.
+    IsValidPointerFn is_valid_pointer;
     // Never hooked; only tells which modules use the CRT's DLL startup.
     InittermFn initterm;
 };
@@ -112,16 +117,20 @@ void finish_pending(const _onexit_table_t* table) {
 }
 
 // Hooks hold the guard across the real call too, so a hook nested inside it only passes through.
-void record_alloc(const ReentryGuard& guard, void* ptr, std::size_t size) {
+void record_alloc(const ReentryGuard& guard, void* ptr, std::size_t size,
+                  core::BlockKind kind = core::BlockKind::malloc_block) {
     if (guard.entered() && ptr != nullptr) {
-        track_block(ptr, size, capture_stack());
+        track_block(ptr, size, capture_stack(), kind);
     }
 }
 
-void record_free(const ReentryGuard& guard, void* ptr) {
-    if (guard.entered() && ptr != nullptr) {
-        untrack_block(ptr);
-    }
+bool needs_check(const ReentryGuard& guard, const void* ptr) {
+    return guard.entered() && ptr != nullptr;
+}
+
+template <std::size_t crt>
+CrtHeap crt_heap() {
+    return {real_crt[crt].free, real_crt[crt].aligned_free, real_crt[crt].is_valid_pointer};
 }
 
 template <std::size_t crt>
@@ -147,15 +156,26 @@ void* __cdecl hooked_realloc(void* ptr, std::size_t size) {
     if (!guard.entered()) {
         return real_crt[crt].realloc(ptr, size);
     }
-    core::AllocRecord old_record{};
     // Untrack first: once realloc frees the old block, another thread may reuse its address.
-    const bool was_tracked = ptr != nullptr && untrack_block(ptr, &old_record);
+    ReleaseCheck old_block{};
+    if (ptr != nullptr) {
+        old_block =
+            check_release(ptr, core::ReleaseForm::realloc_call, crt_heap<crt>(), _ReturnAddress());
+    }
+    const core::AllocRecord& old_record = old_block.record;
+    if (old_block.action != ReleaseAction::plain_free) {
+        // The CRT cannot resize this block, so fail and leave it as it was.
+        if (old_block.was_tracked) {
+            track_block(ptr, old_record.size, old_record.stack_id, old_record.kind);
+        }
+        return nullptr;
+    }
     void* moved = real_crt[crt].realloc(ptr, size);
     if (moved != nullptr) {
         track_block(moved, size, capture_stack());
-    } else if (was_tracked && size != 0) {
+    } else if (old_block.was_tracked && size != 0) {
         // A failed realloc leaves the old block alive.
-        track_block(ptr, old_record.size, old_record.stack_id);
+        track_block(ptr, old_record.size, old_record.stack_id, old_record.kind);
     }
     return moved;
 }
@@ -163,30 +183,46 @@ void* __cdecl hooked_realloc(void* ptr, std::size_t size) {
 template <std::size_t crt>
 void __cdecl hooked_free(void* ptr) {
     const ReentryGuard guard;
-    record_free(guard, ptr);
-    real_crt[crt].free(ptr);
+    if (needs_check(guard, ptr)) {
+        release_block(ptr, core::ReleaseForm::free_call, crt_heap<crt>(), _ReturnAddress());
+    } else {
+        real_crt[crt].free(ptr);
+    }
 }
 
 template <std::size_t crt>
 void* __cdecl hooked_aligned_malloc(std::size_t size, std::size_t alignment) {
     const ReentryGuard guard;
     void* ptr = real_crt[crt].aligned_malloc(size, alignment);
-    record_alloc(guard, ptr, size);
+    record_alloc(guard, ptr, size, core::BlockKind::aligned_malloc_block);
     return ptr;
 }
 
 template <std::size_t crt>
 void __cdecl hooked_aligned_free(void* ptr) {
     const ReentryGuard guard;
-    record_free(guard, ptr);
-    real_crt[crt].aligned_free(ptr);
+    if (needs_check(guard, ptr)) {
+        release_block(ptr, core::ReleaseForm::aligned_free_call, crt_heap<crt>(), _ReturnAddress());
+    } else {
+        real_crt[crt].aligned_free(ptr);
+    }
 }
 
 template <std::size_t crt>
 void __cdecl hooked_free_dbg(void* ptr, int block_type) {
     const ReentryGuard guard;
-    record_free(guard, ptr);
-    real_crt[crt].free_dbg(ptr, block_type);
+    if (!needs_check(guard, ptr)) {
+        real_crt[crt].free_dbg(ptr, block_type);
+        return;
+    }
+    const CrtHeap heap = crt_heap<crt>();
+    const ReleaseCheck check =
+        check_release(ptr, core::ReleaseForm::free_call, heap, _ReturnAddress());
+    if (check.action == ReleaseAction::plain_free) {
+        real_crt[crt].free_dbg(check.block, block_type);
+    } else if (check.action == ReleaseAction::aligned_free) {
+        heap.aligned_free(check.block);
+    }
 }
 
 // A DLL's CRT calls this on detach; returning means its global destructors have run.
@@ -255,6 +291,7 @@ void resolve_crt() {
     }
     // Debug CRT only; the debug operator delete frees through it.
     real.free_dbg = find_export<FreeDbgFn>(module, "_free_dbg");
+    real.is_valid_pointer = find_export<IsValidPointerFn>(module, "_CrtIsValidHeapPointer");
     real.execute_onexit_table = find_export<ExecuteOnexitFn>(module, "_execute_onexit_table");
     real.exit = find_export<ExitFn>(module, "exit");
     real.initterm = find_export<InittermFn>(module, "_initterm");

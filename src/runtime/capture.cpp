@@ -47,7 +47,7 @@ bool init_capture(HMODULE self_module, std::uint32_t stack_depth) {
     return true;
 }
 
-std::uint32_t capture_stack() {
+std::uint32_t capture_stack(const void* caller) {
     if (capture_depth == 0) {
         return core::invalid_stack_id;
     }
@@ -57,6 +57,12 @@ std::uint32_t capture_stack() {
     std::uint32_t first = 0;
     while (first < captured && is_self_frame(frames[first])) {
         ++first;
+    }
+    for (std::uint32_t index = first; caller != nullptr && index < captured; ++index) {
+        if (frames[index] == caller) {
+            first = index;
+            break;
+        }
     }
     const std::uint32_t available = captured - first;
     const std::uint32_t depth = available < capture_depth ? available : capture_depth;

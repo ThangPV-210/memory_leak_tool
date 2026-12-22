@@ -8,7 +8,9 @@ add_library(mlt SHARED
   capture.cpp
   dll_main.cpp
   hooks_iat.cpp
+  new_layer.cpp
   registry.cpp
+  release_check.cpp
   report.cpp
   symbols.cpp)
 add_library(mlt::mlt ALIAS mlt)
