@@ -208,6 +208,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - `quarantine_kb` để bắt UAF; `MLT_TRACK_NEW_LOCATION`; `abort_on_error`.
   - Test tầng 2: overrun, underrun, uaf.
 - **Việc tồn đọng của phần phát hiện lỗi:**
+  - Đường đăng ký callback nạp DLL thất bại (`register_dll_notification` trả về false) chưa có test, vì phải ghi đè hàm trong `ntdll.dll` hoặc thêm cửa chỉ dành cho test vào `mlt.dll`.
   - Gói cài đặt cho `find_package` chưa có target `mlt::new`.
   - Hai thread free cùng một khối gần như cùng lúc vẫn crash trong CRT. Hướng thu hẹp: đánh dấu "đang free" trong freed table, thread thứ hai chờ ngắn cho dấu này tắt rồi mới gọi `HeapValidate`; tốn thêm một lần ghi mỗi lần free, chưa thử.
   - Freed table không xóa mục khi địa chỉ được cấp lại, nên một invalid free có thể bị ghi nhãn double free.
