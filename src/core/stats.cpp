@@ -60,6 +60,13 @@ void LiveBytes::share_pending(Stripe& stripe) {
 void LiveBytes::on_alloc(std::size_t size) {
     const auto added_bytes = static_cast<std::int64_t>(size);
     Stripe& stripe = stripes_[thread_stripe()];
+    // A thread sharing the stripe could count a large pending block twice, so those skip it.
+    if (added_bytes >= max_pending_bytes) {
+        const std::int64_t shared_bytes =
+            shared_bytes_.fetch_add(added_bytes, relaxed) + added_bytes;
+        raise_peak(stripe, shared_bytes + stripe.pending_bytes.load(relaxed));
+        return;
+    }
     const std::int64_t pending_bytes =
         stripe.pending_bytes.fetch_add(added_bytes, relaxed) + added_bytes;
     raise_peak(stripe, shared_bytes_.load(relaxed) + pending_bytes);
@@ -70,6 +77,10 @@ void LiveBytes::on_alloc(std::size_t size) {
 
 void LiveBytes::on_free(std::size_t size) {
     const auto removed_bytes = static_cast<std::int64_t>(size);
+    if (removed_bytes >= max_pending_bytes) {
+        shared_bytes_.fetch_sub(removed_bytes, relaxed);
+        return;
+    }
     Stripe& stripe = stripes_[thread_stripe()];
     const std::int64_t pending_bytes =
         stripe.pending_bytes.fetch_sub(removed_bytes, relaxed) - removed_bytes;

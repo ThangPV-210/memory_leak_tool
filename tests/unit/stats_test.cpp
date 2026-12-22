@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <thread>
 #include <vector>
@@ -90,10 +92,12 @@ TEST(LiveBytes, OneThreadGetsExactPeak) {
     EXPECT_EQ(snapshot_of(live_bytes).peak_bytes, large_size + 300);
 }
 
+// More threads than stripes, so some of them share one.
 TEST(LiveBytes, BlocksFreedByOtherThreadsStayExact) {
-    constexpr int thread_count = 8;
+    constexpr int thread_count = 40;
     constexpr int blocks_per_thread = 50000;
-    constexpr std::size_t block_size = 100;
+    // Every fourth block shares the pending bytes.
+    constexpr std::size_t block_size = LiveBytes::max_pending_bytes / 4;
     LiveBytes live_bytes;
     const auto allocate = [&](int) {
         for (int block = 0; block < blocks_per_thread; ++block) {
@@ -113,4 +117,42 @@ TEST(LiveBytes, BlocksFreedByOtherThreadsStayExact) {
     EXPECT_EQ(snapshot_of(live_bytes).live_bytes, 0u);
     EXPECT_GE(snapshot_of(live_bytes).peak_bytes, total_bytes - LiveBytes::peak_error_limit);
     EXPECT_LE(snapshot_of(live_bytes).peak_bytes, total_bytes + LiveBytes::peak_error_limit);
+}
+
+TEST(LiveBytes, LargeBlockCountsOnceWhenThreadsShareStripe) {
+    constexpr int thread_count = static_cast<int>(LiveBytes::stripe_count) + 1;
+    constexpr std::size_t large_size = std::size_t{64} * 1024 * 1024;
+    constexpr std::size_t small_size = 16;
+    constexpr auto run_time = std::chrono::milliseconds(500);
+    LiveBytes live_bytes;
+    std::atomic<int> next_index{0};
+    std::atomic<bool> stopped{false};
+    // Stripes go round by first use, so the first and the last thread share one.
+    run_on_threads(thread_count, [&](int index) {
+        while (next_index != index) {
+            std::this_thread::yield();
+        }
+        live_bytes.on_alloc(small_size);
+        live_bytes.on_free(small_size);
+        ++next_index;
+        while (next_index != thread_count) {
+            std::this_thread::yield();
+        }
+        if (index == 0) {
+            const auto deadline = std::chrono::steady_clock::now() + run_time;
+            while (std::chrono::steady_clock::now() < deadline) {
+                live_bytes.on_alloc(large_size);
+                live_bytes.on_free(large_size);
+            }
+            stopped = true;
+        } else if (index == thread_count - 1) {
+            while (!stopped) {
+                live_bytes.on_alloc(small_size);
+                live_bytes.on_free(small_size);
+            }
+        }
+    });
+    EXPECT_EQ(snapshot_of(live_bytes).live_bytes, 0u);
+    EXPECT_GE(snapshot_of(live_bytes).peak_bytes, large_size);
+    EXPECT_LE(snapshot_of(live_bytes).peak_bytes, large_size + LiveBytes::peak_error_limit);
 }
