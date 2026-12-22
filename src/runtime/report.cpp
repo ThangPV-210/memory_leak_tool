@@ -341,7 +341,7 @@ void put_place(core::Formatter& out, SymbolSession* symbols, std::uint32_t stack
 }
 
 void put_error_code(core::Formatter& out, core::ErrorCode code) {
-    out.put("error MLT00");
+    out.put("MLT00");
     out.put_decimal(static_cast<std::uint64_t>(code));
 }
 
@@ -402,6 +402,7 @@ void write_error(const ReportOutput& output, SymbolSession* symbols, const core:
         put_location(diagnostic, stack);
     }
     put_style(diagnostic, output, style_error);
+    diagnostic.put("error ");
     put_error_code(diagnostic, error.code);
     put_style(diagnostic, output, style_reset);
     diagnostic.put(": ");
@@ -566,8 +567,9 @@ void write_error_notice(const core::MemoryError& error) {
     char line[line_capacity];
     core::Formatter notice(line, text_capacity);
     notice.put("[mlt] ");
+    // Without "error MLT00x:", or MSBuild would count this line as a second error.
     put_error_code(notice, error.code);
-    notice.put(": ");
+    notice.put(' ');
     put_error_title(notice, error);
     notice.put(" at ");
     put_frame(notice, error.caller);
