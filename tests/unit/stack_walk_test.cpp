@@ -161,6 +161,16 @@ void CALLBACK walk_on_unload(ULONG reason, const void*, void* context) {
     }
 }
 
+void CALLBACK compare_in_apc(ULONG_PTR context) { compare_walks(reinterpret_cast<void*>(context)); }
+
+__declspec(noinline) int run_apc_at_offset(std::size_t size, Comparison& comparison) {
+    volatile char* block = static_cast<volatile char*>(_alloca(size));
+    block[0] = 0;
+    QueueUserAPC(&compare_in_apc, GetCurrentThread(), reinterpret_cast<ULONG_PTR>(&comparison));
+    SleepEx(0, TRUE);
+    return block[0];
+}
+
 class StackWalk : public testing::Test {
 protected:
     static void SetUpTestSuite() { init_stack_walk(); }
@@ -208,6 +218,15 @@ TEST_F(StackWalk, CppExceptionMatches) {
         compare_in_catch(depth, comparison_);
     }
     EXPECT_EQ(comparison_.compared_count, 40);
+    EXPECT_EQ(comparison_.mismatch_count, 0);
+}
+
+// Windows interrupts the thread to run an APC, which leaves a machine frame on the stack.
+TEST_F(StackWalk, ApcMatches) {
+    for (const std::size_t size : {16, 512, 32, 2048, 80}) {
+        run_apc_at_offset(size, comparison_);
+    }
+    EXPECT_EQ(comparison_.compared_count, 10);
     EXPECT_EQ(comparison_.mismatch_count, 0);
 }
 
