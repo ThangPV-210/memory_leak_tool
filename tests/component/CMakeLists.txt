@@ -134,3 +134,23 @@ add_mlt_scenario(nested_crt_free SOURCES nested_crt_free.cpp CONFIGURATIONS Debu
 add_mlt_scenario(new_handler_exit SOURCES new_handler_exit.cpp LIBRARIES global_plugin
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[(]s[)] to finish their destructors\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.cpp[(]19[)] plugin_leak_block <- new_handler_exit.cpp[(]28[)] main${location}new_handler_exit.cpp[(]30[)]: warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]\n    new_handler_exit.cpp[(]30[)] main\nSummary: "
   FAIL_REGEX "48 bytes" "64 bytes in" "report has no symbols")
+
+# ExitProcess kills a worker that holds an mlt lock, so the snapshot replaces the exit report.
+# The plugin prints SCENARIO OK after its destructor malloced and freed through the orphaned lock.
+add_library(orphan_lock_plugin SHARED orphan_lock_plugin.cpp)
+target_link_libraries(orphan_lock_plugin PRIVATE mlt_compile_options)
+keep_pdb(orphan_lock_plugin)
+add_executable(scenario_orphan_lock_exit orphan_lock_exit.cpp)
+target_link_libraries(scenario_orphan_lock_exit PRIVATE orphan_lock_plugin mlt::mlt
+  mlt_compile_options)
+keep_pdb(scenario_orphan_lock_exit)
+foreach(lock depot shard)
+  add_test(NAME component.orphan_${lock}_lock_exit
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_orphan_lock_exit>
+            -Dscenario_argument=${lock}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+  # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
+  set_tests_properties(component.orphan_${lock}_lock_exit PROPERTIES
+    PASS_REGULAR_EXPRESSION "^[[]mlt[]] a terminated thread holds an mlt lock; printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: .*${location}orphan_lock_plugin.cpp[(]36[)]: warning MLT001: 40 bytes in 1 blocks .*${location}orphan_lock_exit.cpp[(]113[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n"
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report skipped;exit report waits")
+endforeach()

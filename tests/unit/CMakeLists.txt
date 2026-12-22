@@ -4,6 +4,7 @@ add_executable(mlt_unit_tests
   iat_patch_test.cpp
   option_parser_test.cpp
   ptr_table_test.cpp
+  shutdown_lock_test.cpp
   stack_depot_test.cpp
   stats_test.cpp
   version_test.cpp)
