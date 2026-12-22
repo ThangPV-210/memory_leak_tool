@@ -1,108 +1,41 @@
 #include <windows.h>
 
-#include <psapi.h>
-
-#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
+#include "lock_holder.h"
 #include "scenario.h"
 
 extern "C" __declspec(dllimport) void plugin_fill_blocks();
 
 namespace {
 
-// Enough blocks to reach every registry shard.
-constexpr int probe_block_count = 256;
-constexpr DWORD blocked_timeout_ms = 300;
-constexpr ULONGLONG search_timeout_ms = 20000;
+// 4096 call paths make a report of more than 1 MiB.
+constexpr int path_length = 12;
+constexpr unsigned path_count = 1u << path_length;
 
-bool want_shard_lock = false;
-HANDLE worker = nullptr;
-HANDLE worker_started = nullptr;
-HANDLE probe_start = nullptr;
-HANDLE frees_done = nullptr;
-HANDLE mallocs_done = nullptr;
-void* volatile probe_blocks[probe_block_count] = {};
+volatile unsigned odd_steps = 0;
+volatile unsigned even_steps = 0;
 
-DWORD WINAPI churn_blocks(void*) {
-    SetEvent(worker_started);
-    for (;;) {
-        void* volatile block = std::malloc(16);
-        std::free(block);
+// Every path returns through its own mix of the two calls, so it leaks from its own stack.
+__declspec(noinline) void leak_at_path(int steps_left, unsigned path) {
+    if (steps_left == 0) {
+        mlt::test::keep(std::malloc(8));
+    } else if (path % 2 != 0) {
+        leak_at_path(steps_left - 1, path / 2);
+        odd_steps = odd_steps + 1;
+    } else {
+        leak_at_path(steps_left - 1, path / 2);
+        even_steps = even_steps + 1;
     }
 }
 
-// free takes only a shard lock; malloc takes the depot lock first.
-DWORD WINAPI probe_locks(void*) {
-    for (;;) {
-        WaitForSingleObject(probe_start, INFINITE);
-        for (void* volatile& block : probe_blocks) {
-            std::free(block);
-        }
-        SetEvent(frees_done);
-        for (void* volatile& block : probe_blocks) {
-            block = std::malloc(16);
-        }
-        SetEvent(mallocs_done);
-    }
-}
-
-bool is_blocked(HANDLE done) {
-    return WaitForSingleObject(done, blocked_timeout_ms) != WAIT_OBJECT_0;
-}
-
-// Suspends the worker; a thread stopped in mlt.dll code holds no CRT or Windows lock.
-bool suspend_inside(const MODULEINFO& mlt) {
-    SuspendThread(worker);
-    CONTEXT context{};
-    context.ContextFlags = CONTEXT_CONTROL;
-    // Also waits until the suspension has taken effect.
-    GetThreadContext(worker, &context);
-    const auto base = reinterpret_cast<std::uintptr_t>(mlt.lpBaseOfDll);
-    if (context.Rip >= base && context.Rip < base + mlt.SizeOfImage) {
-        return true;
-    }
-    ResumeThread(worker);
-    return false;
-}
-
-// Leaves the worker suspended while it holds the wanted mlt lock.
-bool suspend_lock_holder() {
-    MODULEINFO mlt{};
-    K32GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(L"mlt.dll"), &mlt, sizeof(mlt));
-    // The first round waits until the exit gate lets the probe through.
-    SetEvent(probe_start);
-    WaitForSingleObject(frees_done, INFINITE);
-    WaitForSingleObject(mallocs_done, INFINITE);
-    const ULONGLONG deadline = GetTickCount64() + search_timeout_ms;
-    while (GetTickCount64() < deadline) {
-        if (!suspend_inside(mlt)) {
-            continue;
-        }
-        SetEvent(probe_start);
-        const bool holds_shard = is_blocked(frees_done);
-        const bool holds_depot = !holds_shard && is_blocked(mallocs_done);
-        if (want_shard_lock ? holds_shard : holds_depot) {
-            return true;
-        }
-        ResumeThread(worker);
-        if (holds_shard) {
-            WaitForSingleObject(frees_done, INFINITE);
-        }
-        if (holds_shard || holds_depot) {
-            WaitForSingleObject(mallocs_done, INFINITE);
-        }
-    }
-    return false;
-}
-
-// Built before the mlt lifetime object, so destroyed after it: the exit point has passed
-// and the other threads are still alive.
+// Built before the mlt lifetime object, so destroyed past the exit point with the threads alive.
 struct OrphanLock {
     ~OrphanLock() {
-        if (worker != nullptr) {
-            mlt::test::check(suspend_lock_holder(), "worker caught holding the mlt lock");
+        if (mlt::test::worker != nullptr) {
+            mlt::test::check(mlt::test::suspend_lock_holder(),
+                             "worker caught holding the mlt lock");
         }
     }
 };
@@ -114,15 +47,13 @@ OrphanLock orphan_lock;
 }  // namespace
 
 int main(int argc, char** argv) {
-    want_shard_lock = argc > 1 && std::strcmp(argv[1], "shard") == 0;
+    mlt::test::want_shard_lock = argc > 1 && std::strcmp(argv[1], "shard") == 0;
+    const bool wants_large_report = argc > 1 && std::strcmp(argv[1], "large_report") == 0;
+    for (unsigned path = 0; wants_large_report && path < path_count; ++path) {
+        leak_at_path(path_length, path);
+    }
     plugin_fill_blocks();
     mlt::test::keep(std::malloc(24));
-    worker_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    probe_start = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    frees_done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    mallocs_done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    CreateThread(nullptr, 0, &probe_locks, nullptr, 0, nullptr);
-    worker = CreateThread(nullptr, 0, &churn_blocks, nullptr, 0, nullptr);
-    WaitForSingleObject(worker_started, INFINITE);
+    mlt::test::start_lock_workers();
     return 0;
 }

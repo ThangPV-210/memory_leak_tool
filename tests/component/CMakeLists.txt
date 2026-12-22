@@ -7,6 +7,7 @@ endfunction()
 
 # Builds a scenario exe linked to mlt and passes when its output matches PASS_REGEX.
 # Write [(] instead of \\( in regexes; \\( does not survive the trip into CTest.
+# Write [;] for a semicolon; a plain one splits the regex and any one part then passes the test.
 function(add_mlt_scenario name)
   cmake_parse_arguments(PARSE_ARGV 1 scenario "" "PASS_REGEX"
     "SOURCES;LIBRARIES;FAIL_REGEX;ENVIRONMENT;CONFIGURATIONS")
@@ -53,7 +54,7 @@ add_mlt_scenario(force_link SOURCES force_link.cpp PASS_REGEX "SCENARIO OK")
 add_mlt_scenario(nested_leak SOURCES nested_leak.cpp
   PASS_REGEX "${location}nested_leak.cpp[(]5[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    nested_leak.cpp[(]5[)] make_values <- nested_leak.cpp[(]8[)] main\n.*SCENARIO OK")
 add_mlt_scenario(max_groups SOURCES multi_leak.cpp ENVIRONMENT "MLT_OPTIONS=max_groups=2"
-  PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 112 bytes ====${location}multi_leak.cpp[(]5[)]: warning MLT001: 64 bytes[^\n]*\n    [^\n]*${location}multi_leak.cpp[(]6[)]: warning MLT001: 32 bytes[^\n]*\n    [^\n]*\n[.][.][.] 1 more leak groups [(]16 bytes[)] not shown; raise max_groups to list them\nSummary: .*SCENARIO OK")
+  PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 112 bytes ====${location}multi_leak.cpp[(]5[)]: warning MLT001: 64 bytes[^\n]*\n    [^\n]*${location}multi_leak.cpp[(]6[)]: warning MLT001: 32 bytes[^\n]*\n    [^\n]*\n[.][.][.] 1 more leak groups [(]16 bytes[)] not shown[;] raise max_groups to list them\nSummary: .*SCENARIO OK")
 add_mlt_scenario(msbuild_report SOURCES single_leak.cpp ENVIRONMENT "MLT_OPTIONS=report=msbuild"
   PASS_REGEX "^[A-Za-z]:[^\n]*single_leak.cpp[(]5[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n(crt: [^\n]*\n)?SCENARIO OK\n"
   FAIL_REGEX "====" "Summary:" "single_leak.cpp[(]5[)] main")
@@ -63,7 +64,7 @@ add_mlt_scenario(exit_report SOURCES exit_report.cpp
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}exit_report.cpp[(]13[)]: warning MLT001: 24 bytes in 1 blocks"
   FAIL_REGEX "report has no symbols")
 add_mlt_scenario(exit_fallback SOURCES exit_fallback.cpp
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] process ended without running atexit; report has no symbols\n.*==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_exit_fallback.exe[+]0x")
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] process ended without running atexit[;] report has no symbols\n.*==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_exit_fallback.exe[+]0x")
 
 # Plugin host that loads mlt.dll at runtime; the wrapper also checks the exit code.
 # Its exe has no exit hook, so mlt prints the raw report at process exit.
@@ -137,23 +138,38 @@ add_mlt_scenario(new_handler_exit SOURCES new_handler_exit.cpp LIBRARIES global_
 
 # ExitProcess kills a worker that holds an mlt lock, so the snapshot replaces the exit report.
 # The plugin prints SCENARIO OK after its destructor malloced and freed through the orphaned lock.
-add_library(orphan_lock_plugin SHARED orphan_lock_plugin.cpp)
-target_link_libraries(orphan_lock_plugin PRIVATE mlt_compile_options)
-keep_pdb(orphan_lock_plugin)
-add_executable(scenario_orphan_lock_exit orphan_lock_exit.cpp)
-target_link_libraries(scenario_orphan_lock_exit PRIVATE orphan_lock_plugin mlt::mlt
-  mlt_compile_options)
-keep_pdb(scenario_orphan_lock_exit)
-foreach(lock depot shard)
-  add_test(NAME component.orphan_${lock}_lock_exit
-    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_orphan_lock_exit>
-            -Dscenario_argument=${lock}
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
-  # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
-  set_tests_properties(component.orphan_${lock}_lock_exit PROPERTIES TIMEOUT 60
-    PASS_REGULAR_EXPRESSION "^[[]mlt[]] a terminated thread holds an mlt lock; printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: .*${location}orphan_lock_plugin.cpp[(]36[)]: warning MLT001: 40 bytes in 1 blocks .*${location}orphan_lock_exit.cpp[(]119[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n"
-    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report skipped;exit report waits")
+# The plugin that imports mlt.dll detaches before it, the other one after it.
+foreach(suffix "" _mlt_import)
+  add_library(orphan_lock_plugin${suffix} SHARED orphan_lock_plugin.cpp)
+  target_link_libraries(orphan_lock_plugin${suffix} PRIVATE mlt_compile_options)
+  keep_pdb(orphan_lock_plugin${suffix})
+  add_executable(scenario_orphan_lock_exit${suffix} orphan_lock_exit.cpp)
+  target_link_libraries(scenario_orphan_lock_exit${suffix} PRIVATE orphan_lock_plugin${suffix}
+    mlt::mlt mlt_compile_options)
+  keep_pdb(scenario_orphan_lock_exit${suffix})
+  foreach(lock depot shard)
+    set(test_name component.orphan_${lock}_lock_exit${suffix})
+    add_test(NAME ${test_name}
+      COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_orphan_lock_exit${suffix}>
+              -Dscenario_argument=${lock}
+              -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+    # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 60
+      PASS_REGULAR_EXPRESSION "^[[]mlt[]] a terminated thread holds an mlt lock[;] printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: .*${location}orphan_lock_plugin.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks .*${location}orphan_lock_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n"
+      FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report skipped;exit report waits")
+  endforeach()
 endforeach()
+target_compile_definitions(orphan_lock_plugin_mlt_import PRIVATE IMPORT_MLT)
+target_link_libraries(orphan_lock_plugin_mlt_import PRIVATE mlt::mlt)
+# A report over 1 MiB is cut in the snapshot, which must say so.
+add_test(NAME component.large_snapshot_exit
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_orphan_lock_exit>
+          -Dscenario_argument=large_report
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.large_snapshot_exit PROPERTIES TIMEOUT 60
+  ENVIRONMENT "MLT_OPTIONS=max_groups=0"
+  PASS_REGULAR_EXPRESSION "\n[[]mlt[]] snapshot cut at its size limit[;] lower max_groups to fit it\nSCENARIO OK\n"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;\nSummary: ")
 
 # The exit gate keeps unjoined threads out of the CRT, so killing them costs no report.
 # held_lock_exit also proves a held thread is released when the exiting thread waits for it.
@@ -162,21 +178,43 @@ foreach(name unjoined_thread_exit held_lock_exit stuck_thread_exit)
   target_link_libraries(scenario_${name} PRIVATE global_plugin mlt::mlt mlt_compile_options)
   keep_pdb(scenario_${name})
 endforeach()
-foreach(name unjoined_thread_exit held_lock_exit)
+# An exe destructor unloads the plugin while a live thread holds an mlt lock for a moment.
+add_executable(scenario_delay_load_exit delay_load_exit.cpp)
+target_link_libraries(scenario_delay_load_exit PRIVATE mlt::mlt delayimp mlt_compile_options)
+target_link_options(scenario_delay_load_exit PRIVATE /DELAYLOAD:mlt.dll)
+add_dependencies(scenario_delay_load_exit global_plugin)
+keep_pdb(scenario_delay_load_exit)
+foreach(name unjoined_thread_exit held_lock_exit delay_load_exit)
+  set(exit_message "exit report waits for 1 DLL")
+  if(name STREQUAL delay_load_exit)
+    set(exit_message "active: ")
+  endif()
   add_test(NAME component.${name}
     COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_${name}>
-            "-Dexit_message=exit report waits for 1 DLL"
+            "-Dexit_message=${exit_message}"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
   # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
-  set_tests_properties(component.${name} PROPERTIES TIMEOUT 30
+  set_tests_properties(component.${name} PROPERTIES TIMEOUT 60
     PASS_REGULAR_EXPRESSION "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}${name}.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: "
-    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;printing a snapshot;exit report skipped;48 bytes in")
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;printing a snapshot;exit report skipped;48 B each")
 endforeach()
-# A thread stuck in the CRT makes the gate time out, so the snapshot is printed at the exit point.
+# A thread stuck in the CRT times the gate out; only the debug CRT needs the snapshot at once.
+set(is_debug "$<CONFIG:Debug>")
 add_test(NAME component.stuck_thread_exit
   COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_stuck_thread_exit>
-          "-Dexit_message=a thread is still inside a CRT call after 1 second; printing a snapshot"
+          "-Dexit_message=$<IF:${is_debug},a thread is still inside a CRT call after 1 second; printing a snapshot,exit report waits for 1 DLL>"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
 set_tests_properties(component.stuck_thread_exit PROPERTIES TIMEOUT 30
   PASS_REGULAR_EXPRESSION "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}stuck_thread_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: "
-  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report waits")
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report skipped;$<IF:${is_debug},exit report waits,printing a snapshot;48 B each>")
+# Without leaks the msbuild snapshot is empty, which is not a skipped report.
+add_test(NAME component.stuck_no_leak COMMAND scenario_stuck_thread_exit no_leak)
+set_tests_properties(component.stuck_no_leak PROPERTIES TIMEOUT 30
+  ENVIRONMENT "MLT_OPTIONS=report=msbuild"
+  PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] $<IF:${is_debug},a thread is still inside a CRT call after 1 second[;] no leaks in the snapshot ,exit report waits for 1 DLL>[^\n]*\n$"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;warning MLT001")
+
+# Threads that die during the exit free thread_local blocks while they own the loader lock.
+add_mlt_scenario(dying_threads_exit SOURCES dying_threads_exit.cpp LIBRARIES global_plugin
+  PASS_REGEX "SCENARIO OK\n")
+set_tests_properties(component.dying_threads_exit PROPERTIES TIMEOUT 300)

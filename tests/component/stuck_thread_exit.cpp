@@ -7,6 +7,7 @@
 
 #include "scenario.h"
 
+extern "C" __declspec(dllimport) void plugin_keep_block();
 extern "C" __declspec(dllimport) void plugin_leak_block();
 
 namespace {
@@ -27,9 +28,13 @@ DWORD WINAPI enter_new_handler(void*) {
 
 }  // namespace
 
-int main() {
-    plugin_leak_block();
-    mlt::test::keep(std::malloc(24));
+// Any argument leaves out the leaks.
+int main(int argc, char**) {
+    if (argc == 1) {
+        plugin_keep_block();
+        plugin_leak_block();
+        mlt::test::keep(std::malloc(24));
+    }
     handler_entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     _set_new_mode(1);
     _set_new_handler(&block_forever);

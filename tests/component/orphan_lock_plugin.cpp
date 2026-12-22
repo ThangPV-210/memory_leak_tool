@@ -2,6 +2,10 @@
 
 #include <cstdlib>
 
+#ifdef IMPORT_MLT
+#include <mlt/mlt.h>
+#endif
+
 namespace {
 
 // Enough blocks to reach every registry shard.
@@ -33,6 +37,10 @@ GlobalBlocks::~GlobalBlocks() {
 }  // namespace
 
 extern "C" __declspec(dllexport) void plugin_fill_blocks() {
+#ifdef IMPORT_MLT
+    // An import of mlt.dll makes this DLL detach before it.
+    mlt_version();
+#endif
     leaked_block = std::malloc(40);
     for (void* volatile& block : global_blocks.blocks) {
         block = std::malloc(48);

@@ -24,8 +24,7 @@ DWORD WINAPI churn_under_lock(void*) {
     return 0;
 }
 
-// Built before the mlt lifetime object, so destroyed after the exit gate closed.
-// It needs a lock owned by a thread the gate holds, which must not hang the exit.
+// Destroyed after the exit gate closed, it needs a lock owned by a thread the gate holds.
 struct LateLockUser {
     ~LateLockUser() {
         stop_requested = true;
