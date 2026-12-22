@@ -177,7 +177,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - Hook `HeapAlloc`, `HeapReAlloc`, `HeapFree`; bỏ qua heap riêng của mlt.
   - `hooks_loader.cpp`: `LoadLibrary{A,W,ExA,ExW}` và `GetProcAddress`.
   - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật, và cách thử lock hiện tại có thể làm mất báo cáo (TB-A).
-  - Phát hiện module `/MT` và in cảnh báo.
+  - Phát hiện module `/MT` và in cảnh báo. **Bắt buộc xong trước khi tag `v1.0.0`:** hiện exe `/MT` có leak vẫn báo `0 leak groups`, README chỉ mới ghi là chưa hỗ trợ.
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
   - README: sửa câu về `exit` gọi từ module không được hook. Khi đó destructor global của exe cũng chạy dưới guard nên cũng bị leak giả (probe `nh_exit_unhooked`: thêm 64 B), không chỉ global của DLL.
   - Thêm `[[noreturn]]` cho `hooked_exit`.
@@ -211,9 +211,10 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - Đủ tùy chọn và API: `exitcode`, `min_bytes`, `break_on_alloc`, `hook_system_modules`, `quiet`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable`.
   - Lọc false positive theo module hệ thống.
   - `install()` + `mltConfig.cmake` → `find_package(mlt)`; hỗ trợ `FetchContent`.
+  - Khi ra 1.0: đổi quy tắc phiên bản trong `cmake/mlt_install.cmake` từ `SameMinorVersion` sang `SameMajorVersion`, nếu không `find_package(mlt 1.0)` sẽ từ chối 1.1. Sửa câu tương ứng trong README.
   - README đầy đủ, `examples/basic`, `examples/vscode`.
   - CI: job ASan cho `mlt_core`, upload artifact zip (dll + lib + pdb + include).
-- **DoD thêm:** một project tạo mới theo README, dùng `find_package(mlt)`, báo đúng leak. Bạn tag `v1.0.0` sau khi MR được merge.
+- **DoD thêm:** một project tạo mới theo README, dùng `find_package(mlt)`, báo đúng leak. Cảnh báo `/MT` lúc chạy (Sprint 5) phải có trước khi tag. Bạn tag `v1.0.0` sau khi MR được merge.
 - **Đọc lại:** E.6, H.2, I.1, I.5, J.4.
 
 ### Tổng quan
