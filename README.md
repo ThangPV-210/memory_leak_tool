@@ -75,8 +75,17 @@ cmake --install build-package --config Release --prefix C:/libs/mlt
 ```
 
 DLL nằm ở `bin/Debug` và `bin/Release`, file `.lib` ở `lib/Debug` và `lib/Release`. Cài xong có thể xóa
-hoặc dời thư mục build. `mlt.pdb` chỉ cần khi debug vào trong `mlt.dll`; thêm `--component mlt` vào lệnh
-`cmake --install` để bỏ nó ra.
+hoặc dời thư mục build. Project có cấu hình khác, như `RelWithDebInfo` hay `Profile`, dùng bản Release.
+
+`mlt.pdb` chỉ cần khi debug vào trong `mlt.dll`. File này chứa đường dẫn của máy build, có thể có cả tên tài
+khoản Windows. Muốn đưa gói cho người khác thì cài vào một thư mục trống với `--component mlt` để bỏ nó ra:
+
+```bash
+cmake --install build-package --config Debug --prefix C:/libs/mlt-share --component mlt
+cmake --install build-package --config Release --prefix C:/libs/mlt-share --component mlt
+```
+
+`mlt_lifetime.lib` vẫn chứa đường dẫn thư mục build, nên hãy build gói đó ở một thư mục không có tên riêng.
 
 `CMakeLists.txt` của bạn:
 
@@ -116,8 +125,10 @@ Build và chạy:
 ```bash
 cmake -S . -B build -A x64 -DCMAKE_PREFIX_PATH=C:/libs/mlt
 cmake --build build --config Debug
-build\Debug\app.exe
+./build/Debug/app.exe
 ```
+
+Dòng cuối chạy trong Git Bash và PowerShell; trong cmd thì gõ `build\Debug\app.exe`.
 
 ```
 [mlt] active: stack_depth=16, hooked 1 modules
@@ -146,17 +157,22 @@ Rồi configure không cần `CMAKE_PREFIX_PATH`:
 ```bash
 cmake -S . -B build -A x64
 cmake --build build --config Debug
-build\Debug\app.exe
+./build/Debug/app.exe
 ```
 
 mlt không thêm test, cờ biên dịch hay luật cài đặt nào vào project của bạn. Muốn dùng bản clone có sẵn
 trên máy thì thêm `-DFETCHCONTENT_SOURCE_DIR_MLT=<đường dẫn clone>`.
 
+Nếu project của bạn là thư viện, link `mlt::mlt` và có `install(EXPORT)`, thì configure báo lỗi
+`requires target "mlt" that is not in any export set`. Thêm `-DMLT_INSTALL=ON` khi configure; khi đó
+`cmake --install` của bạn cài luôn cả mlt.
+
 ### Lưu ý khi dùng
 
 - **Chưa hỗ trợ project build `/MT` hoặc `/MTd`.** Exe `/MT` vẫn link và chạy được, nhưng mlt không thấy
-  cấp phát nào nên báo `0 leak groups` dù có leak. Dấu hiệu: cảnh báo `LNK4098` khi link và dòng
-  `hooked 0 modules` khi chạy. Hãy build bằng `/MD` hoặc `/MDd` (mặc định của CMake).
+  cấp phát nào nên báo `0 leak groups` dù có leak. Dấu hiệu: dòng `hooked 0 modules` khi chạy. Cảnh báo
+  `LNK4098` khi link chỉ có với gói đã cài, không có khi dùng `FetchContent`. Hãy build bằng `/MD`
+  hoặc `/MDd` (mặc định của CMake).
 - Exe thiếu PDB thì báo cáo chỉ có `module+0xOFFSET`, không có `file(line)`.
 
 Ví dụ có sẵn: [examples/basic](examples/basic) dùng được cả hai cách, [examples/vscode](examples/vscode)
@@ -174,6 +190,9 @@ target_link_libraries(app PRIVATE mlt::mlt mlt::new)
 `mlt::new` chỉ có khi lấy mlt bằng `FetchContent`; gói cài cho `find_package` chưa có target này. Nó biên dịch
 `src/new/mlt_new.cpp` vào chính target đó để thay mọi biến thể của
 `operator new`/`operator delete`. Đừng link nó nếu target đã tự thay các operator này.
+
+File đó được biên dịch bằng cờ của target. `/W4 /WX` thì qua, nhưng `/Wall /WX` (cảnh báo C4820) và tắt exception
+kèm `/WX` (cảnh báo C4530) thì không. Khi đó hãy bỏ `/WX` cho target này.
 
 | Mã | Mức | Ý nghĩa | mlt làm gì |
 |---|---|---|---|

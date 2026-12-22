@@ -231,6 +231,11 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - README đầy đủ, `examples/basic`, `examples/vscode`.
   - CI: upload artifact zip (dll + lib + pdb + include).
 - **Còn lại sau 1.0.0:** các option và API ở mục đầu (trừ `hook_system_modules`), lọc false positive, zip từ CI.
+- **Đóng gói, để sau 1.0.0:**
+  - Thêm `mlt::new` vào gói cài đặt: cài kèm `mlt_new.cpp` và `new_layer.h`, tách `BUILD_INTERFACE` với `INSTALL_INTERFACE`, thêm test.
+  - Thêm file `.rc` để `mlt.dll` có thông tin phiên bản.
+  - Bỏ đường dẫn máy build khỏi `mlt_lifetime.lib` bằng `/experimental:deterministic` và `/pathmap`. Đã thử được, nhưng đây là cờ thử nghiệm.
+  - Zip phát hành chỉ lấy `--component mlt`, vì `mlt.pdb` chứa đường dẫn máy build.
 - **DoD thêm:** một project tạo mới theo README, dùng `find_package(mlt)`, báo đúng leak.
 - **Đọc lại:** E.6, H.2, I.1, I.5, J.4.
 
