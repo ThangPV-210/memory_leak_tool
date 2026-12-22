@@ -38,6 +38,8 @@ std::atomic<bool> detach_passed{false};
 
 // Taken at the exit point, in case a killed thread leaves an mlt lock held. Never freed.
 ReportSnapshot exit_snapshot{heap_allocator()};
+// Tells an empty snapshot without leaks from one that was never taken.
+std::atomic<bool> exit_snapshot_taken{false};
 
 struct ReportOutput {
     bool use_color;
@@ -428,11 +430,12 @@ void write_stderr(std::string_view text) {
 
 namespace {
 
-void write_symbolized_report(bool cache_only, ReportSnapshot* snapshot = nullptr) {
+// Returns false when the blocks could not be listed.
+bool write_symbolized_report(bool cache_only, ReportSnapshot* snapshot = nullptr) {
     const RuntimeState& state = runtime_state();
     if (!state.is_active) {
         write_stderr("[mlt] inactive, nothing tracked\n");
-        return;
+        return false;
     }
     // Held for the whole report, so concurrent reports never interleave their lines.
     SymbolSession symbols(cache_only);
@@ -444,7 +447,7 @@ void write_symbolized_report(bool cache_only, ReportSnapshot* snapshot = nullptr
     }
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
-        return;
+        return false;
     }
     if (is_text) {
         write_header(output, aggregator);
@@ -457,6 +460,7 @@ void write_symbolized_report(bool cache_only, ReportSnapshot* snapshot = nullptr
     if (is_text) {
         write_summary(output, aggregator);
     }
+    return true;
 }
 
 // Resolves every live stack outside the loader lock, so the deferred report needs no DbgHelp.
@@ -485,17 +489,22 @@ bool reclaim_exit_locks(bool needs_symbols) {
 // Takes no mlt lock and allocates nothing, so orphaned locks cannot stop it.
 void write_exit_snapshot(std::string_view reason) {
     std::string_view text = exit_snapshot.text();
+    const bool is_skipped = !exit_snapshot_taken || (text.empty() && exit_snapshot.truncated());
     char notice[line_capacity];
     core::Formatter notice_out(notice, text_capacity);
-    notice_out.put(text.empty() ? "[mlt] exit report skipped: " : "[mlt] ");
+    notice_out.put(is_skipped ? "[mlt] exit report skipped: " : "[mlt] ");
     notice_out.put(reason);
-    if (!text.empty()) {
-        notice_out.put(
-            "; printing a snapshot from before DLL destructors ran, so blocks they or other "
-            "threads free are listed too");
+    if (!is_skipped) {
+        notice_out.put(text.empty()
+                           ? "; no leaks in the snapshot from before DLL destructors ran"
+                           : "; printing a snapshot from before DLL destructors ran, so blocks "
+                             "they or other threads free are listed too");
     }
     notice_out.put('\n');
     write_stderr({notice, notice_out.length()});
+    if (is_skipped) {
+        return;
+    }
     const RuntimeState& state = runtime_state();
     const ConsoleColor color(state.options.color);
     const ReportOutput output{color.enabled(), state.options.debugger_output};
@@ -518,13 +527,16 @@ void write_fallback_reason() {
                      : "[mlt] no exit hook in the exe; report has no symbols\n");
 }
 
+bool is_debug_crt_loaded() { return GetModuleHandleW(L"ucrtbased.dll") != nullptr; }
+
 // Prints the deferred report or its snapshot; safe under the loader lock.
 void finish_exit_report() {
     if (exit_report_done.exchange(true)) {
         return;
     }
     const bool has_symbols = exit_point_passed;
-    if (!reclaim_exit_locks(has_symbols)) {
+    // FreeLibrary gets here too, with every thread alive to release its lock.
+    if (process_is_exiting() && !reclaim_exit_locks(has_symbols)) {
         write_exit_snapshot("a terminated thread holds an mlt lock");
         return;
     }
@@ -564,10 +576,10 @@ void write_exit_report() {
     if (pending_dll_count() != 0) {
         // DLL destructors may still free blocks, so print after the last one.
         cache_live_symbols();
-        write_symbolized_report(true, &exit_snapshot);
+        exit_snapshot_taken = write_symbolized_report(true, &exit_snapshot);
         // The symbols are cached first, since loading them may outlast the gate.
-        if (!close_exit_gate(!guard.entered())) {
-            // The stuck thread may hold the CRT heap lock, which would end the process silently.
+        if (!close_exit_gate(!guard.entered()) && is_debug_crt_loaded()) {
+            // A stuck thread killed with the debug heap lock would end the process silently.
             if (!exit_report_done.exchange(true)) {
                 write_exit_snapshot("a thread is still inside a CRT call after 1 second");
             }
