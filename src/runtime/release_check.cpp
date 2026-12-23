@@ -307,9 +307,12 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     if (untrack_block(ptr, &record)) {
         // The release CRT uses the process heap, so it can free HeapAlloc blocks from there.
         if (record.kind == core::BlockKind::heap_block) {
-            return is_live_block(ptr, aligned, heap)
-                       ? finish_tracked(ptr, record, form, caller, stack_id, false)
-                       : refuse_release(ptr, record, form, caller, stack_id);
+            if (!is_live_block(ptr, aligned, heap)) {
+                return refuse_release(ptr, record, form, caller, stack_id);
+            }
+            // HeapAlloc never makes an aligned block, so this one reused the address unseen.
+            return aligned ? ReleaseCheck{ReleaseAction::aligned_free, ptr, false, {}}
+                           : finish_tracked(ptr, record, form, caller, stack_id, false);
         }
         // A block that fits the call but not its record was freed behind our back and reused.
         if (core::is_aligned(record.kind) != aligned && fits_alignment(ptr, aligned, heap)) {

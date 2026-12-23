@@ -105,7 +105,9 @@ void* WINAPI hooked_heap_realloc(HANDLE heap, DWORD flags, void* ptr, SIZE_T siz
         // Untrack first: once the old block is freed, another thread may reuse its address.
         old_block = begin_heap_release(call, ptr, core::ReleaseForm::heap_realloc_call, heap, flags,
                                        caller);
-        if (old_block.action != ReleaseAction::skip) {
+        if (old_block.action == ReleaseAction::skip) {
+            SetLastError(ERROR_INVALID_PARAMETER);
+        } else {
             moved = real_realloc(heap, flags, ptr, size);
         }
         // A block that was not tracked may belong to code that frees it unseen.
@@ -155,11 +157,19 @@ bool was_destroyed(std::uintptr_t result) {
 
 template <std::size_t provider>
 std::uintptr_t WINAPI hooked_heap_destroy(HANDLE heap) {
-    const HookGuard guard;
+    const HookCall call = open_hook();
     const bool is_retired = begin_heap_destroy(heap);
-    const std::uintptr_t result = real_heap[provider].destroy(heap);
-    if (is_retired) {
-        end_heap_destroy(heap, was_destroyed<provider>(result));
+    bool destroyed = false;
+    std::uintptr_t result = 0;
+    __try {
+        // Raises for a handle that is no heap or no longer one.
+        result = real_heap[provider].destroy(heap);
+        destroyed = was_destroyed<provider>(result);
+    } __finally {
+        if (is_retired) {
+            end_heap_destroy(heap, destroyed);
+        }
+        close_hook(call);
     }
     return result;
 }

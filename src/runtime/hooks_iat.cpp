@@ -659,10 +659,6 @@ bool module_imports(HMODULE module, const void* function) {
                                  [function](void** slot) { return *slot != function; });
 }
 
-std::size_t static_crt_module_count() { return static_crt_count; }
-
-std::string_view static_crt_module_path(std::size_t index) { return static_crt_paths[index]; }
-
 bool uses_shared_exit(HMODULE module) {
     AcquireSRWLockShared(&patch_lock);
     bool found = false;
@@ -695,6 +691,10 @@ bool is_running_exit_handlers() {
     } while (count == std::size(frames));
     return false;
 }
+
+std::size_t static_crt_module_count() { return static_crt_count; }
+
+std::string_view static_crt_module_path(std::size_t index) { return static_crt_paths[index]; }
 
 bool has_seen_unhooked_dll() { return unhooked_dll_seen; }
 

@@ -484,6 +484,19 @@ void write_banner(const ReportOutput& output, const RuntimeState& state) {
     emit_line(output, line, banner);
 }
 
+// Not a warning, so MSBuild does not count it; near the top, so a cut snapshot keeps it.
+void write_mismatch_notice(const ReportOutput& output) {
+    if (!has_seen_unhooked_dll()) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put(
+        "[mlt] MLT003 is partly off: the program has loaded a DLL that mlt does not track, so some "
+        "mismatches of new, delete, malloc and free are not reported");
+    emit_line(output, line, notice);
+}
+
 // One diagnostic per module in every report format, so an empty leak list never looks clean.
 void write_static_crt_warnings(const ReportOutput& output) {
     for (std::size_t index = 0; index < static_crt_module_count(); ++index) {
@@ -500,19 +513,6 @@ void write_static_crt_warnings(const ReportOutput& output) {
             "and free calls, so this report is incomplete");
         emit_line(output, line, warning);
     }
-}
-
-// Not a warning, so MSBuild does not count it; near the top, so a cut snapshot keeps it.
-void write_mismatch_notice(const ReportOutput& output) {
-    if (!has_seen_unhooked_dll()) {
-        return;
-    }
-    char line[line_capacity];
-    core::Formatter notice(line, text_capacity);
-    notice.put(
-        "[mlt] MLT003 is partly off: the program has loaded a DLL that mlt does not track, so some "
-        "mismatches of new, delete, malloc and free are not reported");
-    emit_line(output, line, notice);
 }
 
 void write_header(const ReportOutput& output, const core::Aggregator& aggregator) {
@@ -601,8 +601,8 @@ void write_summary(const ReportOutput& output, const core::Aggregator& aggregato
 void write_raw_report(const RuntimeState& state) {
     const ReportOutput output{false, state.options.debugger_output};
     write_banner(output, state);
-    write_static_crt_warnings(output);
     write_mismatch_notice(output);
+    write_static_crt_warnings(output);
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
         return;
@@ -663,8 +663,8 @@ bool write_symbolized_report(SymbolSession& symbols, ReportSnapshot* snapshot = 
     if (is_text) {
         write_banner(output, state);
     }
-    write_static_crt_warnings(output);
     write_mismatch_notice(output);
+    write_static_crt_warnings(output);
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
         return false;
