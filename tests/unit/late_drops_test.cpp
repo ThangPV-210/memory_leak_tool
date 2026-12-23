@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -174,6 +175,85 @@ TEST_F(LateDropLogTest, FullLogSaysSoAndKeepsWhatItHas) {
     log.apply(records, nullptr);
     EXPECT_EQ(records.blocks.size(), 1u);
     expect_block(fake_ptr(9), 90, 9);
+}
+
+TEST_F(LateDropLogTest, UnfinishedEntriesCanBeDroppedOnce) {
+    track(fake_ptr(1), 10, 1);
+    ASSERT_NE(log.begin_resize(fake_ptr(1)), nullptr);
+    log.apply(records, nullptr);
+    EXPECT_TRUE(log.has_open());
+    log.drop_unfinished();
+    EXPECT_FALSE(log.has_open());
+    expect_block(fake_ptr(1), 10, 1);
+    log.add_free(fake_ptr(1));
+    EXPECT_TRUE(log.has_open());
+    log.apply(records, nullptr);
+    EXPECT_FALSE(log.has_open());
+    EXPECT_TRUE(records.blocks.empty());
+}
+
+TEST_F(LateDropLogTest, SeveralResizesMayFinishInAnyOrder) {
+    LateDrop* drops[3] = {};
+    for (std::size_t index = 0; index < 3; ++index) {
+        track(fake_ptr(index + 1), 10, static_cast<std::uint32_t>(index + 1));
+        drops[index] = log.begin_resize(fake_ptr(index + 1));
+    }
+    log.apply(records, nullptr);
+    for (const std::size_t index : {1, 2, 0}) {
+        log.end_resize(*drops[index], fake_ptr(index + 11), 50);
+        log.apply(records, nullptr);
+        expect_block(fake_ptr(index + 11), 50, static_cast<std::uint32_t>(index + 1));
+    }
+    EXPECT_FALSE(log.has_open());
+    EXPECT_EQ(records.blocks.size(), 3u);
+}
+
+// Reading the finished entries again would take 20 billion steps in the first two tests.
+class LateDropCostTest : public ::testing::Test {
+protected:
+    static constexpr std::size_t entry_count = 200'000;
+
+    LateDropCostTest() : slots_(entry_count + 101) {
+        log.init(slots_.data(), slots_.size());
+        log.begin_resize(fake_ptr(1));
+        start_ = std::chrono::steady_clock::now();
+    }
+
+    ~LateDropCostTest() override {
+        EXPECT_LT(std::chrono::steady_clock::now() - start_, std::chrono::seconds(4));
+    }
+
+    LateDropLog log;
+    FakeRecords records;
+
+private:
+    std::vector<LateDrop> slots_;
+    std::chrono::steady_clock::time_point start_;
+};
+
+TEST_F(LateDropCostTest, UnfinishedEntryDoesNotSlowDownEachCall) {
+    for (std::size_t count = 0; count < entry_count; ++count) {
+        log.add_free(fake_ptr(2));
+        log.apply(records, nullptr);
+    }
+}
+
+TEST_F(LateDropCostTest, UnfinishedEntryDoesNotSlowDownOneLongCall) {
+    for (std::size_t count = 0; count < entry_count; ++count) {
+        log.add_free(fake_ptr(2));
+    }
+    log.apply(records, nullptr);
+}
+
+// One for each thread that is inside a resize at the same time.
+TEST_F(LateDropCostTest, ManyUnfinishedEntriesCostOneStepEach) {
+    for (std::size_t index = 0; index < 100; ++index) {
+        log.begin_resize(fake_ptr(index + 10));
+    }
+    for (std::size_t count = 0; count < entry_count / 2; ++count) {
+        log.add_free(fake_ptr(2));
+        log.apply(records, nullptr);
+    }
 }
 
 TEST(LateDropLog, WithoutMemoryEveryChangeIsMissed) {

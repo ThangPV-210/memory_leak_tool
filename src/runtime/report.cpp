@@ -592,9 +592,14 @@ void write_missed_drops(const ReportOutput& output) {
     }
     char line[line_capacity];
     core::Formatter notice(line, text_capacity);
-    notice.put("[mlt] other threads freed more than ");
-    notice.put_thousands(late_drop_capacity);
-    notice.put(" blocks while the process was exiting; some leaks listed here may be false");
+    if (is_late_drop_lock_stuck()) {
+        notice.put("[mlt] a stopped thread holds an mlt lock, so mlt missed some frees");
+    } else {
+        notice.put("[mlt] other threads freed more than ");
+        notice.put_thousands(late_drop_capacity);
+        notice.put(" blocks");
+    }
+    notice.put(" while the process was exiting; some leaks listed here may be false");
     emit_line(output, line, notice);
 }
 
@@ -780,8 +785,11 @@ void cache_live_symbols() {
 
 // ExitProcess has already killed the other threads; a lock one of them held stays held.
 bool reclaim_exit_locks(bool needs_symbols) {
-    return reclaim_late_drop_lock() && reclaim_registry_locks() && reclaim_depot_lock() &&
-           (!needs_symbols || reclaim_symbol_lock());
+    if (!reclaim_late_drop_lock() || !reclaim_registry_locks() || !reclaim_depot_lock()) {
+        return false;
+    }
+    finish_late_drops();
+    return !needs_symbols || reclaim_symbol_lock();
 }
 
 template <class Visitor>
@@ -1081,8 +1089,8 @@ void arm_exit_trap() {
         return;
     }
     const ULONGLONG deadline = GetTickCount64() + longest_lock_wait_ms;
-    if (!exit_report_done && !exit_snapshot_taken && wait_for_registry_locks(deadline) &&
-        wait_for_depot_lock(deadline)) {
+    if (!exit_report_done && !exit_snapshot_taken && wait_for_late_drop_lock(deadline) &&
+        wait_for_registry_locks(deadline) && wait_for_depot_lock(deadline)) {
         take_exit_snapshot([] { return format_raw_report({false, false, &exit_snapshot}); });
     }
     set_report_trap();

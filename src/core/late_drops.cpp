@@ -59,8 +59,8 @@ LateDrop* LateDropLog::claim() {
 }
 
 void LateDropLog::publish(LateDrop& drop, LateDropState state) {
-    drop.state.store(state, std::memory_order_release);
     open_count_.fetch_add(1, std::memory_order_acq_rel);
+    drop.state.store(state, std::memory_order_release);
 }
 
 }  // namespace mlt::core
