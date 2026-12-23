@@ -202,7 +202,7 @@ add_custom_command(TARGET app POST_BUILD
   [mlt] active: stack_depth=16, hooked 0 modules
   mlt : warning MLT005: C:\demo\app.exe appears to link the C runtime statically (/MT or /MTd); mlt cannot see its malloc and free calls, so this report is incomplete
   ==== mlt: 0 leak groups, 0 blocks, 0 bytes (incomplete) ====
-  Summary: 0 bytes leaked; peak about 0 B (within 1.0 MB); 0 allocations; incomplete: 1 modules not tracked
+  Summary: 0 bytes leaked; peak about 0 B (usually within 1.0 MB); 0 allocations; incomplete: 1 modules not tracked
   ```
 
   Hãy build bằng `/MD` hoặc `/MDd` (mặc định của CMake). DLL `/MD` mà exe `/MT` nạp sẵn vẫn được theo dõi.
