@@ -42,6 +42,9 @@ std::atomic<bool> exit_point_passed{false};
 // The symbols of the exit report were loaded before exit took the CRT's exit lock.
 std::atomic<bool> exit_symbols_ready{false};
 std::atomic<bool> exit_symbols_missed{false};
+// Why no symbols were loaded; a hooked exit that cannot load them changes it.
+enum class MissedSymbols { no_hooked_exit, in_exit_handler, in_dll_main };
+std::atomic<MissedSymbols> missed_symbols{MissedSymbols::no_hooked_exit};
 // mlt.dll detached while user DLL destructors were pending.
 std::atomic<bool> detach_passed{false};
 
@@ -839,9 +842,22 @@ void write_exit_snapshot(std::string_view reason) {
 
 void write_fallback_reason() {
     if (exit_symbols_missed) {
-        write_stderr(
-            "[mlt] exit was not called through mlt's hook, or came from DllMain during mlt_report; "
-            "loading symbols now could hang, so the report has no symbols\n");
+        char line[line_capacity];
+        core::Formatter notice(line, text_capacity);
+        notice.put("[mlt] ");
+        switch (missed_symbols) {
+            case MissedSymbols::no_hooked_exit:
+                notice.put("the exit handlers run without a call to exit that mlt hooks");
+                break;
+            case MissedSymbols::in_exit_handler:
+                notice.put("exit was called while exit handlers were running");
+                break;
+            case MissedSymbols::in_dll_main:
+                notice.put("exit was called from DllMain during mlt_report");
+                break;
+        }
+        notice.put("; loading symbols now could hang, so the report has no symbols\n");
+        write_stderr({line, notice.length()});
         return;
     }
     write_stderr(exe_has_exit_hook()
@@ -998,12 +1014,17 @@ void prepare_exit_symbols() {
     const bool owns_loader_lock = holds_loader_lock();
     // Another thread that owns the loader lock may be waiting for the exit lock.
     if (!owns_loader_lock && is_running_exit_handlers()) {
+        missed_symbols = MissedSymbols::in_exit_handler;
         return;
     }
     // In DllMain, the report that holds the symbols may be waiting for this thread.
     SymbolSession symbols(false, owns_loader_lock ? SymbolWait::never : SymbolWait::until_free);
+    if (!symbols.is_open()) {
+        missed_symbols = MissedSymbols::in_dll_main;
+        return;
+    }
     // Another thread that called exit may have loaded them while this one waited.
-    if (!symbols.is_open() || exit_symbols_ready) {
+    if (exit_symbols_ready) {
         return;
     }
     visit_live_frames([&symbols](const void* frame) { symbols.load_module(frame); });

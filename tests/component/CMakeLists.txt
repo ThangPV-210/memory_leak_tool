@@ -303,7 +303,9 @@ endforeach()
 add_mlt_scenario(gate_holds_calls SOURCES gate_holds_calls.cpp LIBRARIES global_plugin mlt::new
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL.*\nSummary: "
   FAIL_REGEX "printing a snapshot")
-set(no_symbols_notice "[[]mlt[]] exit was not called through mlt's hook, or came from DllMain during mlt_report[;] loading symbols now could hang, so the report has no symbols\n")
+set(no_symbols_end "[;] loading symbols now could hang, so the report has no symbols\n")
+set(no_symbols_notice "[[]mlt[]] the exit handlers run without a call to exit that mlt hooks${no_symbols_end}")
+set(in_handler_notice "[[]mlt[]] exit was called while exit handlers were running${no_symbols_end}")
 # The gate must not wait for the exiting thread's own hook, which an unhooked exit leaves open.
 add_mlt_scenario(unhooked_exit_in_hook SOURCES unhooked_exit_in_hook.cpp LIBRARIES global_plugin
   PASS_REGEX "SCENARIO OK\n${no_symbols_notice}[[]mlt[]] exit report waits for 1 DLL.*\nSummary: "
@@ -638,15 +640,31 @@ set_tests_properties(component.exit_in_crt_callback PROPERTIES
 add_test(NAME component.unhooked_exit COMMAND scenario_loader_lock_exit unhooked)
 # The second exit has a hook, but it runs while the CRT holds its exit lock for the first.
 add_test(NAME component.exit_in_atexit COMMAND scenario_loader_lock_exit nested)
-set_tests_properties(component.unhooked_exit component.exit_in_atexit PROPERTIES
-  PASS_REGULAR_EXPRESSION "^${no_symbols_notice}[[]mlt[]] active: .*\n40 bytes in 1 blocks [(]40 B each[)]\n    scenario_loader_lock_exit.exe[+]0x.*\nSummary: [^\n]*\nSCENARIO OK\n"
+set(loader_lock_raw_report "[[]mlt[]] active: .*\n40 bytes in 1 blocks [(]40 B each[)]\n    scenario_loader_lock_exit.exe[+]0x.*\nSummary: [^\n]*\nSCENARIO OK\n")
+set_tests_properties(component.unhooked_exit PROPERTIES
+  PASS_REGULAR_EXPRESSION "^${no_symbols_notice}${loader_lock_raw_report}"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+set_tests_properties(component.exit_in_atexit PROPERTIES
+  PASS_REGULAR_EXPRESSION "^${in_handler_notice}${loader_lock_raw_report}"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+# The program runs exit handlers without exit; the notice names the way it did that.
+add_executable(scenario_exit_handlers exit_handlers.cpp)
+target_link_libraries(scenario_exit_handlers PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_exit_handlers)
+set(exit_handlers_notice_own_table "${in_handler_notice}")
+set(exit_handlers_notice_quick_exit "${in_handler_notice}")
+set(exit_handlers_notice_cexit "${no_symbols_notice}")
+foreach(way own_table quick_exit cexit)
+  add_test(NAME component.exit_handlers_${way} COMMAND scenario_exit_handlers ${way})
+  set_tests_properties(component.exit_handlers_${way} PROPERTIES TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${exit_handlers_notice_${way}}[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [^\n]*\n    scenario_exit_handlers.exe[+]0x[^\n]*\nSummary: [^\n]*\n$")
+endforeach()
 add_mlt_scenario(unload_loop_exit SOURCES unload_loop_exit.cpp
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*${location}unload_loop_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: ")
 add_mlt_scenario(dll_main_alloc_exit SOURCES dll_main_alloc_exit.cpp
   PASS_REGEX "SCENARIO OK\n.*${location}dll_main_alloc_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: .*\nSummary: ")
 add_mlt_scenario(dll_main_exit SOURCES dll_main_exit.cpp
-  PASS_REGEX "^SCENARIO OK\n${no_symbols_notice}[[]mlt[]] active: .*\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_main_exit.exe[+]0x.*\nSummary: ")
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] exit was called from DllMain during mlt_report${no_symbols_end}[[]mlt[]] active: .*\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_main_exit.exe[+]0x.*\nSummary: ")
 add_mlt_scenario(double_exit SOURCES double_exit.cpp
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}double_exit.cpp[(][0-9]+[)]: warning MLT001: [^\n]*\n[^\n]*\nSummary: [^\n]*\n$")
 # Windows can fail to list the modules while another thread loads a DLL, so mlt tries 20 times.
