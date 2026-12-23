@@ -250,6 +250,8 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
   build khác, thì mlt không coi khối nào là chắc chắn của CRT: báo cáo có `MLT005` cho module đó, và chương trình dùng
   nhiều phần của CRT có thể có hàng trăm khối kèm ghi chú. CI chạy bản Release nên giữ PDB. Bản `/MTd` không cần PDB
   cho việc này, vì khối của debug CRT có ghi sẵn chủ của nó.
+- Ở bản `/MTd`, leak cấp trong lúc chương trình tắt `_CRTDBG_ALLOC_MEM_DF` vẫn được liệt kê. Khối đã free mà debug CRT còn
+  giữ lại vì `_CRTDBG_DELAY_FREE_MEM_DF` thì tính vào phần của CRT, không thành leak.
 - Không có PDB thì global đặt trong `init_seg(compiler)` hoặc `init_seg(lib)` chạy trước mốc mà mlt dùng, nên leak của nó
   nằm trong dòng `come from before the global constructors ran`, không được liệt kê.
 - `FILE*` quên `fclose` nằm trong phần của CRT, không thành leak. Ở bản `/MTd`, `_locale_t` quên `_free_locale` cũng vậy.

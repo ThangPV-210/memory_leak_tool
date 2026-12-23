@@ -616,6 +616,22 @@ by_config(pairs_report
 add_mlt_scenario(static_crt_pairs SOURCES static_crt_pairs.cpp LIBRARIES mlt::new STATIC_CRT
   PASS_REGEX "==== mlt: ${pairs_report}.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
 
+# The debug heap's flags change how it marks blocks: a leak must not pass for one of the CRT, nor a
+# freed block that the CRT keeps for a leak.
+add_executable(scenario_static_crt_debug_flags static_crt_debug_flags.cpp)
+target_link_libraries(scenario_static_crt_debug_flags PRIVATE mlt::mlt mlt_compile_options)
+use_static_crt(scenario_static_crt_debug_flags)
+keep_pdb(scenario_static_crt_debug_flags)
+set(flags_report_untracked "1 leak groups, 1 blocks, 100 bytes ====${location}static_crt_debug_flags.cpp[(]20[)]: ")
+set(flags_report_delayed_free "0 leak groups, 0 blocks, 0 bytes ====\n")
+foreach(flags untracked delayed_free)
+  add_test(NAME component.static_crt_${flags} COMMAND scenario_static_crt_debug_flags ${flags}
+    CONFIGURATIONS Debug)
+  set_tests_properties(component.static_crt_${flags} PROPERTIES
+    PASS_REGULAR_EXPRESSION "SCENARIO OK\n.*==== mlt: ${flags_report_${flags}}"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
+endforeach()
+
 # Under ACG the DLL's import table cannot be patched, so its leaks are missing.
 add_library(static_unload_plugin SHARED unload_plugin.cpp)
 target_link_libraries(static_unload_plugin PRIVATE mlt_compile_options)

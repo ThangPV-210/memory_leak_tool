@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <crtdbg.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -28,7 +30,7 @@ constexpr std::size_t data_offset = 48;
 // A block of 24 bytes as the debug heap lays it out.
 class DebugImage {
 public:
-    explicit DebugImage(std::uint32_t block_use) {
+    explicit DebugImage(int block_use) {
         bytes_.fill(0xCD);
         write(use_offset, block_use);
         write(size_offset, data_size);
@@ -84,15 +86,14 @@ BlockOwner owner_of(std::initializer_list<CodeFrame> frames, std::size_t lost_at
 }  // namespace
 
 TEST(DebugBlock, ReadsOwnerAndUserSize) {
-    // _NORMAL_BLOCK, _CLIENT_BLOCK with a subtype, and _IGNORE_BLOCK.
-    for (const std::uint32_t block_use : {1u, 0x70004u, 0u}) {
+    constexpr int subtype = 7 << 16;
+    for (const int block_use : {_NORMAL_BLOCK, _CLIENT_BLOCK | subtype, _IGNORE_BLOCK}) {
         DebugBlock parsed{};
         ASSERT_TRUE(DebugImage(block_use).parse(parsed));
         EXPECT_EQ(parsed.user_size, DebugImage::data_size);
         EXPECT_EQ(parsed.owner, BlockOwner::user);
     }
-    // _CRT_BLOCK, also with a subtype, and _FREE_BLOCK.
-    for (const std::uint32_t block_use : {2u, 0x10002u, 3u}) {
+    for (const int block_use : {_CRT_BLOCK, _CRT_BLOCK | subtype, _FREE_BLOCK}) {
         DebugBlock parsed{};
         ASSERT_TRUE(DebugImage(block_use).parse(parsed));
         EXPECT_EQ(parsed.owner, BlockOwner::crt);
@@ -101,13 +102,13 @@ TEST(DebugBlock, ReadsOwnerAndUserSize) {
 
 TEST(DebugBlock, RejectsOtherContents) {
     DebugBlock parsed{};
-    DebugImage wrong_size(2);
+    DebugImage wrong_size(_CRT_BLOCK);
     wrong_size.write(size_offset, DebugImage::data_size + 1);
     EXPECT_FALSE(wrong_size.parse(parsed));
-    DebugImage wrong_guard(2);
+    DebugImage wrong_guard(_CRT_BLOCK);
     wrong_guard.write(guard_offset, std::uint8_t{0});
     EXPECT_FALSE(wrong_guard.parse(parsed));
-    DebugImage wrong_tail(2);
+    DebugImage wrong_tail(_CRT_BLOCK);
     wrong_tail.write(data_offset + DebugImage::data_size + 3, std::uint8_t{0});
     EXPECT_FALSE(wrong_tail.parse(parsed));
     EXPECT_FALSE(parse_debug_block(wrong_tail.data(), debug_block_overhead - 1, parsed));

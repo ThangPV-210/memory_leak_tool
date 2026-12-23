@@ -1,5 +1,7 @@
 #include "core/crt_owner.h"
 
+#include <crtdbg.h>
+
 #include <cstring>
 
 namespace mlt::core {
@@ -20,9 +22,6 @@ struct DebugHeader {
 static_assert(sizeof(DebugHeader) + sizeof(DebugHeader::guard) == debug_block_overhead);
 
 constexpr unsigned char guard_byte = 0xFD;
-// _FREE_BLOCK: the program freed it, but _CRTDBG_DELAY_FREE_MEM_DF keeps the memory.
-constexpr int freed_use = 3;
-constexpr int crt_use = 2;
 
 constexpr std::string_view allocator_sources[] = {
     "\\ucrt\\src\\appcrt\\heap\\", "\\vcstartup\\src\\heap\\", "\\corecrt_internal_win32_buffer.h",
@@ -193,8 +192,9 @@ bool parse_debug_block(const void* block, std::size_t size, DebugBlock& parsed) 
             return false;
         }
     }
-    const int block_use = header.block_use & 0xFFFF;
-    const bool is_held = block_use == crt_use || block_use == freed_use;
+    const int block_type = _BLOCK_TYPE(header.block_use);
+    // _IGNORE_BLOCK is the program's: the debug heap never marks the CRT's own blocks with it.
+    const bool is_held = block_type == _CRT_BLOCK || block_type == _FREE_BLOCK;
     parsed = {header.data_size, is_held ? BlockOwner::crt : BlockOwner::user};
     return true;
 }
