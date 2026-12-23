@@ -33,6 +33,7 @@ struct Probe {
 inline bool want_shard_lock = false;
 inline HANDLE worker = nullptr;
 inline HANDLE worker_started = nullptr;
+inline std::atomic<unsigned> worker_rounds{0};
 inline Probe shard_probe;
 inline Probe depot_probe;
 inline void* depot_probe_block = nullptr;
@@ -83,6 +84,7 @@ inline DWORD WINAPI churn_blocks(void*) {
         const bool needs_depot_lock = search_started && !want_shard_lock;
         void* volatile block = needs_depot_lock ? malloc_from_new_stack() : std::malloc(16);
         std::free(block);
+        ++worker_rounds;
     }
 }
 
@@ -206,6 +208,15 @@ inline bool worker_holds_wanted_lock() {
     return !is_blocked(shard_probe) && is_done(shard_probe);
 }
 
+// On a busy PC, a worker stopped again too early would never leave its place.
+inline void let_worker_run() {
+    const unsigned stopped_round = worker_rounds;
+    ResumeThread(worker);
+    while (worker_rounds == stopped_round) {
+        Sleep(1);
+    }
+}
+
 // Suspends the worker; a thread stopped in mlt.dll code holds no CRT or Windows lock.
 inline bool suspend_inside(const MODULEINFO& mlt) {
     SuspendThread(worker);
@@ -217,7 +228,7 @@ inline bool suspend_inside(const MODULEINFO& mlt) {
     if (context.Rip >= base && context.Rip < base + mlt.SizeOfImage) {
         return true;
     }
-    ResumeThread(worker);
+    let_worker_run();
     return false;
 }
 
@@ -238,7 +249,7 @@ inline bool suspend_lock_holder() {
         }
         caught = worker_holds_wanted_lock();
         if (!caught) {
-            ResumeThread(worker);
+            let_worker_run();
             finish_probes();
         }
     }
