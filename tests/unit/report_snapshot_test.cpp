@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <string>
 
+#include "test_allocator.h"
+
 using mlt::runtime::max_snapshot_size;
 using mlt::runtime::ReportSnapshot;
 
@@ -45,6 +47,26 @@ TEST_F(ReportSnapshotTest, FillsUpToOneMebibyte) {
     snapshot.append(make_line(max_snapshot_size - snapshot.text().size()));
     EXPECT_EQ(snapshot.text().size(), std::size_t{1024 * 1024});
     EXPECT_FALSE(snapshot.truncated());
+}
+
+TEST(ReportSnapshot, WithoutALimitKeepsMoreThanOneMebibyte) {
+    ReportSnapshot snapshot(mlt::core::malloc_allocator(), SIZE_MAX);
+    const std::string line = make_line(line_size);
+    for (std::size_t index = 0; index < 3 * max_snapshot_size / line_size; ++index) {
+        snapshot.append(line);
+    }
+    EXPECT_FALSE(snapshot.truncated());
+    EXPECT_EQ(snapshot.text().size(), 3 * max_snapshot_size / line_size * line_size);
+    std::free(const_cast<char*>(snapshot.text().data()));
+}
+
+TEST(ReportSnapshot, SaysThatItRanOutOfMemory) {
+    mlt::test::CountingAllocator allocator;
+    allocator.should_fail = true;
+    ReportSnapshot snapshot(allocator.raw(), SIZE_MAX);
+    snapshot.append("line\n");
+    EXPECT_TRUE(snapshot.truncated());
+    EXPECT_TRUE(snapshot.text().empty());
 }
 
 TEST_F(ReportSnapshotTest, DropsTheWholeLinePastTheLimitAndEverythingAfter) {

@@ -12,8 +12,12 @@ void write_stderr(std::string_view text);
 void write_error_notice(const core::MemoryError& error);
 // Prints live blocks grouped by stack with source lines; never call under the loader lock.
 void write_report();
-// Loads what the exit report needs from DbgHelp, before exit takes the CRT's exit lock.
-void prepare_exit_symbols();
+// Runs before main, on the exe's first thread.
+void prepare_at_start();
+// Runs before exit takes the CRT's exit lock.
+void on_exit_called();
+// Keeps a report to print in case Windows ends the process for a lock that a killed thread held.
+void arm_exit_trap();
 // Runs once from the exe's lifetime object; defers printing while user DLL destructors are pending.
 void write_exit_report();
 // DLL_PROCESS_DETACH fallback when the exit report never ran: module+0xOFFSET frames, no DbgHelp.

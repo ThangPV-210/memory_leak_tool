@@ -14,4 +14,24 @@ inline bool reclaim_lock(SRWLOCK& lock) {
     return true;
 }
 
+// For a lock that a suspended thread may hold forever; false when it is still held at the deadline.
+inline bool try_lock_until(SRWLOCK& lock, ULONGLONG deadline) {
+    while (!TryAcquireSRWLockExclusive(&lock)) {
+        if (GetTickCount64() >= deadline) {
+            return false;
+        }
+        Sleep(1);
+    }
+    return true;
+}
+
+// False when the lock never got free before the deadline.
+inline bool wait_until_free(SRWLOCK& lock, ULONGLONG deadline) {
+    if (!try_lock_until(lock, deadline)) {
+        return false;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    return true;
+}
+
 }  // namespace mlt::runtime

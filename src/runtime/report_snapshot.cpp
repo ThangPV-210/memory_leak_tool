@@ -5,7 +5,7 @@
 namespace mlt::runtime {
 
 void ReportSnapshot::append(std::string_view line) {
-    if (truncated_ || length_ + line.size() > max_snapshot_size) {
+    if (truncated_ || length_ + line.size() > max_size_) {
         truncated_ = true;
         return;
     }

@@ -18,10 +18,23 @@ add_library(mlt_stack_walk STATIC stack_walk.cpp)
 target_include_directories(mlt_stack_walk PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(mlt_stack_walk PRIVATE mlt_compile_options)
 
+# Kept out of the DLL sources so unit tests can link them.
+add_library(mlt_stub_patch STATIC stub_patch.cpp)
+target_include_directories(mlt_stub_patch PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(mlt_stub_patch PRIVATE mlt_compile_options)
+add_library(mlt_pipe_write STATIC pipe_write.cpp)
+target_include_directories(mlt_pipe_write PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(mlt_pipe_write PRIVATE mlt_compile_options PUBLIC ntdll)
+
+# Its own library, because the C++ flags, also those of a parent project, mean nothing to MASM.
+add_library(mlt_exit_trap_asm OBJECT exit_trap_relay.asm)
+set_target_properties(mlt_exit_trap_asm PROPERTIES COMPILE_OPTIONS "")
+
 add_library(mlt SHARED
   api.cpp
   capture.cpp
   dll_main.cpp
+  exit_trap.cpp
   heap_hooks.cpp
   heap_ids.cpp
   hooks_iat.cpp
@@ -34,8 +47,8 @@ add_library(mlt SHARED
 add_library(mlt::mlt ALIAS mlt)
 target_include_directories(mlt PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_compile_definitions(mlt PRIVATE MLT_BUILDING_DLL)
-target_link_libraries(mlt PRIVATE mlt_core mlt_exit_gate mlt_iat_patch mlt_report_snapshot
-  mlt_stack_walk mlt_compile_options)
+target_link_libraries(mlt PRIVATE mlt_core mlt_exit_gate mlt_exit_trap_asm mlt_iat_patch
+  mlt_pipe_write mlt_report_snapshot mlt_stack_walk mlt_stub_patch mlt_compile_options)
 # Keeps the build machine's directory out of mlt.dll.
 target_link_options(mlt PRIVATE /PDBALTPATH:$<TARGET_PDB_FILE_NAME:mlt>)
 

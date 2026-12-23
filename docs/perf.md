@@ -9,6 +9,8 @@ Thời gian của một cặp `malloc`/`free` khi không có mlt và khi có mlt
 - Mỗi vòng đo không có mlt rồi có mlt ngay sau đó, nên việc khác trên máy ảnh hưởng cả hai như nhau.
 - **Số chính thức của 1.0.0:** đo ngày 22/12/2026 trên bản đã gộp cả bốn phần (báo cáo lúc thoát, tối ưu đa luồng,
   phát hiện lỗi `new`/`delete`, gói CMake). Ba lượt liên tiếp, mỗi lượt 15 vòng.
+- Bảng số được ghi ở commit `72672ba`. Từ đó develop đã sửa báo giả lúc free (#4), báo cáo lúc thoát (#6) và thêm hook
+  `HeapAlloc` (#5), nhưng chưa đo lại. Số của bản hiện tại có thể khác.
 - Không có build hay test nào chạy cùng lúc. CPU nền đo ngay trước và sau từng lượt là 1% đến 11%.
 
 ```bash

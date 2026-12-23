@@ -1,6 +1,6 @@
 # DLLs without the CRT startup, which the Debug runtime checks need; only a directory drops those.
 string(REGEX REPLACE "/RTC[^ ]*" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
-foreach(plugin no_crt_plugin indirect_crt_plugin own_startup_plugin)
+foreach(plugin no_crt_plugin indirect_crt_plugin own_startup_plugin late_detach_plugin)
   add_library(${plugin} SHARED ${plugin}.cpp)
   target_compile_options(${plugin} PRIVATE /GS-)
   target_link_libraries(${plugin} PRIVATE mlt_compile_options)

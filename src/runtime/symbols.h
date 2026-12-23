@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 namespace mlt::runtime {
 
@@ -30,6 +31,8 @@ public:
 
     // False only when another session held the lock and this one must never wait.
     bool is_open() const { return is_open_; }
+    // The Windows error that left DbgHelp without some modules, or without all of them.
+    std::optional<std::uint32_t> error() const;
     ResolvedFrame resolve(const void* frame);
     // Resolves one frame per module; that loads its PDB, so later lookups there load no DLL.
     void load_module(const void* frame);
@@ -40,6 +43,9 @@ private:
     bool is_open_;
     bool cache_only_;
 };
+
+// Loads the DLLs DbgHelp needs before another thread can hold a CRT lock that they wait for.
+void preload_dbghelp_imports();
 
 // See reclaim_lock; false when a killed thread left the DbgHelp lock held.
 bool reclaim_symbol_lock();
