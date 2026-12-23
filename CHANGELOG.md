@@ -4,8 +4,11 @@
 
 ### Known limitations
 
-- Programs built with `/MT` or `/MTd` are reported as `0 leak groups` even when they leak; there is
-  no warning yet
+- Leaks of modules built with `/MT` or `/MTd` are not listed; the report only warns with MLT005.
+  Blocks such a module takes straight from `HeapAlloc` are not listed either, as its CRT uses the same
+  import
+- Modules that use an older shared CRT (`msvcrt.dll`, `msvcr120.dll` and other `msvcr*.dll`) are not
+  tracked and there is no warning yet, so the report can still say `0 leak groups` when they leak
 - DLLs loaded while the program runs are not tracked
 - `HeapAlloc` and `HeapFree` obtained through `GetProcAddress` are not seen; `LocalAlloc`,
   `GlobalAlloc` and `VirtualAlloc` are not tracked
@@ -105,5 +108,8 @@
 - `FetchContent` support: mlt leaves the parent project's settings, tests and install rules alone,
   and `mlt.dll` names its PDB without the build directory
 - `examples/basic`, plus VS Code tasks that build and run it
+- MLT005 names each user module that appears to link the CRT statically (`/MT`, `/MTd`). It is printed
+  in every report format, and the text report's header and summary say `incomplete`
+- `[mlt] could not hook <path>` also goes to the debugger, unless `debugger_output=0`
 - `HeapAlloc`, `HeapReAlloc`, `HeapFree` and `HeapDestroy` are tracked on every heap; a block given back to
   the wrong heap is reported as MLT003 and the call is skipped
