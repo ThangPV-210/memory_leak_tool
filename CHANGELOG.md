@@ -40,13 +40,14 @@
 - MLT003 and leaks can be false when a Windows DLL loaded after `mlt.dll` frees a block of the program;
   frees in Windows DLLs loaded before it are seen
 - While the process exits, mlt keeps up to 65,536 releases that other threads make inside Windows DLLs
-  and `/MT` modules. Past that, blocks they free are still listed as leaks and the report says so
+  and `/MT` modules. Past that, blocks they free are still listed as leaks and the report says so. The
+  same holds when a suspended thread keeps the lock of that log
 - Programs with a user DLL get a provisional exit report, taken before DLL destructors ran, when a thread
   killed at exit held a lock of the CRT or of Windows that a DLL destructor waits for. The report is still
-  lost when the process ends where mlt cannot see it: `_exit`, `quick_exit` or `ExitProcess` called by a
-  DLL loaded after mlt.dll or through `GetProcAddress`, `RtlExitUserProcess` called directly, or in an
-  exe without the `mlt_lifetime` object also `exit`. It is also lost when `NtTerminateProcess` has
-  unknown code or Windows does not let mlt patch it; a line says so. Join every thread before exiting
+  lost when the process ends where mlt cannot see it: `ExitProcess` called by a DLL loaded after mlt.dll or
+  through `GetProcAddress`, `RtlExitUserProcess` called directly, or an exit through a CRT that mlt has not
+  hooked. It is also lost when `NtTerminateProcess` has unknown code or Windows does not let mlt patch it;
+  a line says so. Join every thread before exiting
 - The exit report has only `module+0xOFFSET`, and a line says why, when the exit handlers run without a
   call to `exit` that mlt hooks (`exit` from a DLL loaded after mlt.dll, `_cexit`), when `exit` is called
   while exit handlers run, or from `DllMain` during another thread's `mlt_report()`
@@ -78,7 +79,8 @@
 - Component test harness: `add_mlt_scenario` builds a scenario exe and checks its output in CTest
 - mlt.dll: IAT hooks for malloc, calloc, realloc, free, _aligned_malloc, _aligned_free, _msize
   (plus _free_dbg of the debug CRT); mlt.dll is skipped, and system modules only get hooks that drop
-  or move the records of blocks they release
+  or move the records of blocks they release, also with _recalloc, _expand, _aligned_realloc and
+  _realloc_dbg
 - mlt.dll pins itself on load and never unhooks, so `FreeLibrary` cannot unload it
 - Sharded block registry on a private heap; allocation stacks interned in StackDepot
 - `mlt_report()` prints a raw report with `module+0xOFFSET` frames

@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "scenario.h"
+#include "windows_plugin.h"
 
 namespace {
 
@@ -26,9 +27,10 @@ DWORD WINAPI destroy_heap(void* heap) { return HeapDestroy(heap) != FALSE ? 1 : 
 }  // namespace
 
 // The argument tells which handle HeapDestroy gets: garbage, dead, or unseen when mlt missed its
-// end.
+// end. A second argument makes the call come from a Windows DLL.
 int main(int argument_count, char** arguments) {
     const std::string_view kind = argument_count > 1 ? arguments[1] : "garbage";
+    const HeapDestroyFn hooked_destroy = argument_count > 2 ? &windows_heap_destroy : &HeapDestroy;
     const auto system_destroy = reinterpret_cast<HeapDestroyFn>(
         GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapDestroy"));
     // mlt also hooks the imports of kernel32 and kernelbase.
@@ -47,7 +49,7 @@ int main(int argument_count, char** arguments) {
 
     const DWORD expected_code = catch_destroy(system_destroy, heap);
     mlt::test::check(expected_code != 0, "Windows raises an exception");
-    mlt::test::check(catch_destroy(&HeapDestroy, heap) == expected_code,
+    mlt::test::check(catch_destroy(hooked_destroy, heap) == expected_code,
                      "the program gets the same exception");
 
     // Both only work when the hook let go of the thread and of its lock.

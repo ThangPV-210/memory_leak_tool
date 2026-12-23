@@ -90,22 +90,28 @@ std::uintptr_t WINAPI heap_destroy_dropping_records(HANDLE heap) {
     bool is_retired = false;
     if (slot != nullptr) {
         is_retired = begin_heap_destroy(heap);
-        leave_hook(*slot);
+        leave_record_hook(*slot);
     } else if (heap != GetProcessHeap()) {
         // Windows refuses to destroy the process heap, so its blocks stay.
         late_drops.add_heap(heap, core::LateDropState::heap_dying);
     }
-    const std::uintptr_t result = real_heap[provider].destroy(heap);
-    if (is_retired) {
-        const bool destroyed = was_destroyed<provider>(result);
-        // The gate may have closed during the real call.
-        slot = try_enter_hook();
-        if (slot == nullptr) {
-            late_drops.add_heap(heap, destroyed ? core::LateDropState::heap_destroyed
-                                                : core::LateDropState::heap_kept);
-        } else {
-            end_heap_destroy(heap, destroyed);
-            leave_hook(*slot);
+    bool destroyed = false;
+    std::uintptr_t result = 0;
+    __try {
+        // Raises for a handle that is no heap or no longer one.
+        result = real_heap[provider].destroy(heap);
+        destroyed = was_destroyed<provider>(result);
+    } __finally {
+        if (is_retired) {
+            // The gate may have closed during the real call.
+            slot = try_enter_hook();
+            if (slot == nullptr) {
+                late_drops.add_heap(heap, destroyed ? core::LateDropState::heap_destroyed
+                                                    : core::LateDropState::heap_kept);
+            } else {
+                end_heap_destroy(heap, destroyed);
+                leave_record_hook(*slot);
+            }
         }
     }
     return result;
@@ -142,6 +148,15 @@ bool open_heap_hook(HookCall& call) {
     }
 }
 
+template <GateMode mode>
+void close_heap_hook(const HookCall& call) {
+    if constexpr (mode == GateMode::pass) {
+        close_passing_hook(call);
+    } else {
+        close_hook(call);
+    }
+}
+
 template <std::size_t provider, GateMode mode>
 void* WINAPI hooked_heap_alloc(HANDLE heap, DWORD flags, SIZE_T size) {
     const HeapAllocFn real_alloc = real_heap[provider].allocate;
@@ -162,7 +177,7 @@ void* WINAPI hooked_heap_alloc(HANDLE heap, DWORD flags, SIZE_T size) {
             track_block(ptr, size, capture_stack(), core::BlockKind::heap_block, heap_id_of(heap));
         }
     } __finally {
-        close_hook(call);
+        close_heap_hook<mode>(call);
     }
     return ptr;
 }
@@ -217,7 +232,7 @@ void* WINAPI hooked_heap_realloc(HANDLE heap, DWORD flags, void* ptr, SIZE_T siz
             const core::AllocRecord& record = old_block.record;
             track_block(ptr, record.size, record.stack_id, record.kind, record.heap_id);
         }
-        close_hook(call);
+        close_heap_hook<mode>(call);
     }
     return moved;
 }
@@ -243,7 +258,7 @@ BOOL WINAPI hooked_heap_free(HANDLE heap, DWORD flags, void* ptr) {
             freed = real_free(heap, flags, ptr);
         }
     } __finally {
-        close_hook(call);
+        close_heap_hook<mode>(call);
     }
     return freed;
 }
@@ -265,7 +280,7 @@ std::uintptr_t WINAPI hooked_heap_destroy(HANDLE heap) {
         if (is_retired) {
             end_heap_destroy(heap, destroyed);
         }
-        close_hook(call);
+        close_heap_hook<mode>(call);
     }
     return result;
 }
@@ -334,6 +349,8 @@ std::size_t add_heap_hooks(Replacement* out, std::size_t& release_count) {
 }
 
 }  // namespace
+
+thread_local bool inside_passing_hook = false;
 
 std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
                                std::size_t& release_count, GateMode mode) {

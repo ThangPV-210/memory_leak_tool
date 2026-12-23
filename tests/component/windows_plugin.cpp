@@ -24,6 +24,20 @@ DWORD WINAPI fake_module_file_name(HMODULE module, wchar_t* path, DWORD capacity
         swprintf_s(path, capacity, L"%s\\System32\\windows_plugin.dll", windows_dir));
 }
 
+#ifdef LOCKED_IMPORTS
+// Refuses to make the imports of this DLL writable.
+BOOL WINAPI guarded_virtual_protect(void* address, SIZE_T size, DWORD protect, DWORD* old_protect) {
+    const auto* const base = reinterpret_cast<const unsigned char*>(self_module);
+    const auto* const headers = reinterpret_cast<const IMAGE_NT_HEADERS64*>(
+        base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    if (address >= base && address < base + headers->OptionalHeader.SizeOfImage) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    return VirtualProtect(address, size, protect, old_protect);
+}
+#endif
+
 void replace_import(HMODULE module, const char* name, void* replacement) {
     auto* const base = reinterpret_cast<unsigned char*>(module);
     const auto* const headers = reinterpret_cast<const IMAGE_NT_HEADERS64*>(
@@ -60,6 +74,19 @@ WINDOWS_PLUGIN_API void windows_free_dbg(void* block) { _free_dbg(block, _NORMAL
 WINDOWS_PLUGIN_API void* windows_realloc(void* block, std::size_t size) {
     return std::realloc(block, size);
 }
+WINDOWS_PLUGIN_API void* windows_recalloc(void* block, std::size_t count, std::size_t size) {
+    return _recalloc(block, count, size);
+}
+WINDOWS_PLUGIN_API void* windows_expand(void* block, std::size_t size) {
+    return _expand(block, size);
+}
+WINDOWS_PLUGIN_API void* windows_aligned_realloc(void* block, std::size_t size,
+                                                 std::size_t alignment) {
+    return _aligned_realloc(block, size, alignment);
+}
+WINDOWS_PLUGIN_API void* windows_realloc_dbg(void* block, std::size_t size) {
+    return _realloc_dbg(block, size, _NORMAL_BLOCK, nullptr, 0);
+}
 WINDOWS_PLUGIN_API void* windows_heap_alloc(HANDLE heap, SIZE_T size) {
     return HeapAlloc(heap, 0, size);
 }
@@ -81,6 +108,10 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void*) {
         // mlt.dll is mapped already, but starts after this DLL.
         replace_import(GetModuleHandleW(L"mlt.dll"), "GetModuleFileNameW",
                        reinterpret_cast<void*>(&fake_module_file_name));
+#ifdef LOCKED_IMPORTS
+        replace_import(GetModuleHandleW(L"mlt.dll"), "VirtualProtect",
+                       reinterpret_cast<void*>(&guarded_virtual_protect));
+#endif
     }
     return TRUE;
 }

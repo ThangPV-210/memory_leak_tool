@@ -669,9 +669,14 @@ void write_missed_drops(const ReportOutput& output) {
     }
     char line[line_capacity];
     core::Formatter notice(line, text_capacity);
-    notice.put("[mlt] other threads freed more than ");
-    notice.put_thousands(late_drop_capacity);
-    notice.put(" blocks while the process was exiting; some leaks listed here may be false");
+    if (is_late_drop_lock_stuck()) {
+        notice.put("[mlt] a stopped thread held an mlt lock, so mlt missed some frees");
+    } else {
+        notice.put("[mlt] other threads freed more than ");
+        notice.put_thousands(late_drop_capacity);
+        notice.put(" blocks");
+    }
+    notice.put(" while the process was exiting; some leaks listed here may be false");
     emit_line(output, line, notice);
 }
 
@@ -900,8 +905,11 @@ void cache_live_symbols() {
 
 // ExitProcess has already killed the other threads; a lock one of them held stays held.
 bool reclaim_exit_locks(bool needs_symbols) {
-    return reclaim_late_drop_lock() && reclaim_registry_locks() && reclaim_depot_lock() &&
-           (!needs_symbols || reclaim_symbol_lock());
+    if (!reclaim_late_drop_lock() || !reclaim_registry_locks() || !reclaim_depot_lock()) {
+        return false;
+    }
+    finish_late_drops();
+    return !needs_symbols || reclaim_symbol_lock();
 }
 
 template <class Visitor>
@@ -1180,6 +1188,22 @@ void prepare_exit_symbols() {
 // mlt.dll unless it was loaded first.
 bool must_wait_for_dlls() { return pending_dll_count() != 0 || is_static_dll_loaded(); }
 
+void arm_exit_trap_until(ULONGLONG deadline) {
+    const ReentryGuard guard;
+    if (exit_report_state == ExitReportState::printed || !runtime_state().is_active ||
+        process_is_exiting()) {
+        return;
+    }
+    // An exe without the exit object gets here in exit and once more when the CRT ends the process.
+    static std::atomic<bool> has_waited{false};
+    if (!exit_report_done && !exit_snapshot_taken && !has_waited.exchange(true) &&
+        wait_for_late_drop_lock(deadline) && wait_for_registry_locks(deadline) &&
+        wait_for_depot_lock(deadline)) {
+        take_exit_snapshot([] { return format_raw_report({false, false, &exit_snapshot}); });
+    }
+    set_report_trap();
+}
+
 }  // namespace
 
 void prepare_at_start() {
@@ -1199,18 +1223,21 @@ void on_exit_called() {
     }
 }
 
-void arm_exit_trap() {
-    const ReentryGuard guard;
-    if (exit_report_state == ExitReportState::printed || !runtime_state().is_active ||
-        process_is_exiting()) {
+void arm_exit_trap() { arm_exit_trap_until(GetTickCount64() + longest_lock_wait_ms); }
+
+void prepare_process_end() {
+    static std::atomic<DWORD> prepared_thread_id{0};
+    const DWORD thread_id = GetCurrentThreadId();
+    // exit gets here after it closed the gate, and _exit gets here twice.
+    if (exiting_thread_id == thread_id || prepared_thread_id.exchange(thread_id) == thread_id) {
         return;
     }
     const ULONGLONG deadline = GetTickCount64() + longest_lock_wait_ms;
-    if (!exit_report_done && !exit_snapshot_taken && wait_for_registry_locks(deadline) &&
-        wait_for_depot_lock(deadline)) {
-        take_exit_snapshot([] { return format_raw_report({false, false, &exit_snapshot}); });
+    arm_exit_trap_until(deadline);
+    // Not before the snapshot: a thread that applies the log could be killed with its lock.
+    if (runtime_state().is_active && !process_is_exiting()) {
+        close_record_gate(deadline);
     }
-    set_report_trap();
 }
 
 void write_exit_report() {

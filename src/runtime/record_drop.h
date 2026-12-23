@@ -1,5 +1,7 @@
 #pragma once
 
+#include <windows.h>
+
 #include <cstddef>
 
 #include "core/late_drops.h"
@@ -43,8 +45,14 @@ inline void apply_late_drops(const void* tracked_ptr = nullptr) {
 }
 // See reclaim_lock.
 bool reclaim_late_drop_lock();
+// Call only once every other thread is gone and the mlt locks are reclaimed.
+void finish_late_drops();
+// See wait_until_free.
+bool wait_for_late_drop_lock(ULONGLONG deadline);
+// True once a thread held the lock for so long that mlt gave the log up.
+bool is_late_drop_lock_stuck();
 
-// True once a record may have outlived its block because the log was full.
-inline bool has_missed_drop() { return late_drops.is_full(); }
+// True when a record may have outlived its block.
+inline bool has_missed_drop() { return late_drops.is_full() || is_late_drop_lock_stuck(); }
 
 }  // namespace mlt::runtime

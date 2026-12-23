@@ -30,12 +30,16 @@ struct HookCall {
     HookSlot* slot;
 };
 
+// True inside a hook that try_open_hook opened, so its slot counts a record call.
+extern thread_local bool inside_passing_hook;
+
 inline HookCall open_hook() {
     const bool entered = enter_reentry_guard();
     return {entered, entered ? &enter_hook() : nullptr};
 }
 
 // open_hook with try_enter_hook: false, with nothing to close, once another thread is exiting.
+// Unlike the hooks in Windows DLLs, the real heap call runs inside it.
 inline bool try_open_hook(HookCall& call) {
     call = {enter_reentry_guard(), nullptr};
     if (!call.entered) {
@@ -46,6 +50,7 @@ inline bool try_open_hook(HookCall& call) {
         release_reentry_guard();
         return false;
     }
+    inside_passing_hook = true;
     return true;
 }
 
@@ -53,6 +58,28 @@ inline void close_hook(const HookCall& call) {
     if (call.entered) {
         leave_hook(*call.slot);
         release_reentry_guard();
+    }
+}
+
+// For a call that try_open_hook opened.
+inline void close_passing_hook(const HookCall& call) {
+    if (call.entered) {
+        inside_passing_hook = false;
+        leave_record_hook(*call.slot);
+        release_reentry_guard();
+    }
+}
+
+// For a call that ends the process inside a hook, which then never closes.
+inline void leave_running_hook() {
+    if (!release_reentry_guard()) {
+        return;
+    }
+    if (inside_passing_hook) {
+        inside_passing_hook = false;
+        leave_record_hook(current_hook_slot());
+    } else {
+        leave_hook(current_hook_slot());
     }
 }
 
