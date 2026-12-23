@@ -481,6 +481,14 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
     return hooked_count;
 }
 
+const void* function_start(const void* address) {
+    DWORD64 image_base = 0;
+    const RUNTIME_FUNCTION* const function =
+        RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(address), &image_base, nullptr);
+    return function == nullptr ? nullptr
+                               : reinterpret_cast<const void*>(image_base + function->BeginAddress);
+}
+
 }  // namespace
 
 std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
@@ -523,6 +531,27 @@ bool uses_shared_exit(HMODULE module) {
     }
     ReleaseSRWLockShared(&patch_lock);
     return found;
+}
+
+bool is_running_exit_handlers() {
+    void* frames[64];
+    DWORD skipped = 0;
+    USHORT count = 0;
+    do {
+        count =
+            CaptureStackBackTrace(skipped, static_cast<DWORD>(std::size(frames)), frames, nullptr);
+        for (USHORT index = 0; index < count; ++index) {
+            const void* const start = function_start(frames[index]);
+            for (const CrtFunctions& real : real_crt) {
+                if (start != nullptr &&
+                    start == reinterpret_cast<const void*>(real.execute_onexit_table)) {
+                    return true;
+                }
+            }
+        }
+        skipped += count;
+    } while (count == std::size(frames));
+    return false;
 }
 
 bool has_seen_unhooked_dll() { return unhooked_dll_seen; }

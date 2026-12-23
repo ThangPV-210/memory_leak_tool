@@ -25,7 +25,9 @@
   process before mlt can print. Join every thread before exiting
 - When `exit` is not called through mlt's hook, e.g. by a DLL loaded after mlt.dll, or comes from
   `DllMain` during another thread's `mlt_report()`, the exit report has only `module+0xOFFSET` and no
-  snapshot to fall back on; a line says why
+  snapshot to fall back on; a line says why. If an `atexit` handler then calls `exit` again while another
+  thread unloads a DLL, the CRT hangs after the report, with or without mlt; from a `thread_local`
+  destructor, it hangs before the report
 - Blocks allocated after `exit` has started, in a DLL that had no live block or error before, show only
   `module+0xOFFSET`
 - The summary's peak is usually within 1 MB, but can be further off with more than 16 threads: 0.66 MB

@@ -314,7 +314,9 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - Báo cáo lúc thoát nạp ký hiệu ngay trước khi gọi `exit` thật, vì nạp muộn hơn có thể treo với thread đang nạp
   hoặc gỡ DLL. Nếu lời gọi `exit` không qua hook của mlt (ví dụ từ DLL nạp sau `mlt.dll`), hoặc đến từ `DllMain`
   trong lúc thread khác đang `mlt_report()`, thì báo cáo chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao, và không
-  có ảnh chụp để dùng khi một lock của mlt bị thread đã chết giữ.
+  có ảnh chụp để dùng khi một lock của mlt bị thread đã chết giữ. Nếu trong lúc đó một handler `atexit` lại gọi
+  `exit` khi thread khác đang gỡ DLL, thì CRT tự treo sau báo cáo, dù có mlt hay không; gọi từ destructor của biến
+  `thread_local` thì treo trước khi có báo cáo.
 - Khối cấp sau khi `exit` bắt đầu, trong DLL mà trước đó chưa có khối nào còn sống hay lỗi nào, chỉ có
   `module+0xOFFSET` vì PDB của DLL đó chưa được nạp.
 - Exe không có object thoát của `mlt_lifetime`, hoặc thoát bằng `ExitProcess`, `_exit`, `quick_exit`,

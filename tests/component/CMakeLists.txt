@@ -452,11 +452,18 @@ add_mlt_scenario(reserve_handler SOURCES reserve_handler.cpp LIBRARIES mlt::new
 # symbols before it takes that lock.
 add_library(dll_main_plugin SHARED dll_main_plugin.cpp)
 target_link_libraries(dll_main_plugin PRIVATE mlt_compile_options)
+set(loader_lock_exit_report "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====${location}loader_lock_exit.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n")
 add_mlt_scenario(loader_lock_exit SOURCES loader_lock_exit.cpp
-  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====${location}loader_lock_exit.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n"
-  FAIL_REGEX "report has no symbols")
+  PASS_REGEX "${loader_lock_exit_report}" FAIL_REGEX "report has no symbols")
+# CRT frames below exit do not mean that the CRT holds its exit lock.
+add_test(NAME component.exit_in_crt_callback COMMAND scenario_loader_lock_exit crt_callbacks)
+set_tests_properties(component.exit_in_crt_callback PROPERTIES
+  PASS_REGULAR_EXPRESSION "${loader_lock_exit_report}"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;report has no symbols")
 add_test(NAME component.unhooked_exit COMMAND scenario_loader_lock_exit unhooked)
-set_tests_properties(component.unhooked_exit PROPERTIES
+# The second exit has a hook, but it runs while the CRT holds its exit lock for the first.
+add_test(NAME component.exit_in_atexit COMMAND scenario_loader_lock_exit nested)
+set_tests_properties(component.unhooked_exit component.exit_in_atexit PROPERTIES
   PASS_REGULAR_EXPRESSION "^${no_symbols_notice}[[]mlt[]] active: .*\n40 bytes in 1 blocks [(]40 B each[)]\n    scenario_loader_lock_exit.exe[+]0x.*\nSummary: [^\n]*\nSCENARIO OK\n"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
 add_mlt_scenario(unload_loop_exit SOURCES unload_loop_exit.cpp
@@ -489,6 +496,7 @@ target_link_options(scenario_static_crt_exit PRIVATE
 foreach(name loader_lock_exit unload_loop_exit dll_main_alloc_exit dll_main_exit static_crt_exit)
   add_dependencies(scenario_${name} dll_main_plugin)
 endforeach()
-set_tests_properties(component.loader_lock_exit component.unhooked_exit component.unload_loop_exit
+set_tests_properties(component.loader_lock_exit component.exit_in_crt_callback
+  component.unhooked_exit component.exit_in_atexit component.unload_loop_exit
   component.dll_main_alloc_exit component.dll_main_exit component.double_exit
   component.reused_base_exit component.static_crt_exit PROPERTIES TIMEOUT 30)

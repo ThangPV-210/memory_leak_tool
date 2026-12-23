@@ -791,8 +791,13 @@ void prepare_exit_symbols() {
     if (exit_symbols_ready || exit_report_done || !runtime_state().is_active) {
         return;
     }
+    const bool owns_loader_lock = holds_loader_lock();
+    // Another thread that owns the loader lock may be waiting for the exit lock.
+    if (!owns_loader_lock && is_running_exit_handlers()) {
+        return;
+    }
     // In DllMain, the report that holds the symbols may be waiting for this thread.
-    SymbolSession symbols(false, holds_loader_lock() ? SymbolWait::never : SymbolWait::until_free);
+    SymbolSession symbols(false, owns_loader_lock ? SymbolWait::never : SymbolWait::until_free);
     if (!symbols.is_open()) {
         return;
     }
