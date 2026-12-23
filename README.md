@@ -12,8 +12,11 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
 
 - **Chương trình build bằng `/MT` hoặc `/MTd` vẫn được báo `0 leak groups` dù có leak**, vì mlt không thấy cấp phát
   nào của nó. mlt chưa in cảnh báo cho trường hợp này. Hãy build bằng `/MD` hoặc `/MDd`.
-- **Chưa theo dõi `HeapAlloc`, và chưa theo dõi DLL nạp trong lúc chương trình đang chạy** (`LoadLibrary`, plugin).
+- **Chưa theo dõi DLL nạp trong lúc chương trình đang chạy** (`LoadLibrary`, plugin).
   Leak ở đó không được báo. Khối do exe cấp rồi được DLL đó free có thể bị báo leak giả.
+- **Chưa thấy `HeapAlloc` và `HeapFree` lấy qua `GetProcAddress`**, chỉ thấy khi gọi qua bảng import. Khối cấp bằng
+  `HeapAlloc` thường rồi trả bằng `HeapFree` lấy kiểu đó bị báo leak giả. `LocalAlloc`, `GlobalAlloc` và `VirtualAlloc`
+  không được theo dõi.
 - **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
   lại cho một khối `malloc` còn sống, mlt không phân biệt được và để CRT free khối đó, giống khi không có mlt.
 - **`MLT003` báo thiếu khi chương trình từng có DLL người dùng không được hook** (nạp sau `mlt.dll`, hoặc bị bỏ qua với
@@ -219,6 +222,7 @@ kèm `/WX` (cảnh báo C4530) thì không. Khi đó hãy bỏ `/WX` cho target 
 | `MLT001` | warning | Khối chưa được free | Báo leak |
 | `MLT002` | error | Double free: khối đã được free trước đó | Bỏ qua lần free sau |
 | `MLT003` | error | Mismatch: free sai kiểu, ví dụ `new[]` với `delete`, `malloc` với `delete`, `new` với `free` | Free đúng kiểu đã cấp. Riêng `realloc` trên khối aligned trả về null và giữ nguyên khối |
+| `MLT003` | error | Sai heap (`on a heap that does not own it`): `HeapFree`, `HeapReAlloc` nhận khối của heap khác, hoặc `free`, `realloc`, `delete` nhận khối `HeapAlloc` của heap khác heap của CRT | Bỏ qua lời gọi và giữ nguyên khối: `HeapFree` trả về `FALSE` với `ERROR_INVALID_PARAMETER`, `HeapReAlloc` và `realloc` trả về null |
 | `MLT004` | error | Invalid free: địa chỉ không phải khối heap còn sống | Bỏ qua |
 
 Gặp lỗi, chương trình vẫn chạy tiếp. mlt in ngay một dòng không có symbol, nên chương trình có crash
@@ -255,6 +259,9 @@ Giới hạn:
   là `malloc`/`free`. Từ lúc đó mlt không báo `new` với `free` và `malloc` với `delete` nữa, kể cả ở module đúng
   phiên bản.
 - Hai thread free cùng một khối gần như cùng lúc vẫn có thể lọt qua kiểm tra và làm hỏng heap.
+- Lỗi sai heap chỉ được báo khi `HeapValidate` cũng nói khối không thuộc heap đó. Ở bản Debug, `HeapFree` khối `malloc`
+  trên heap của process qua được phép kiểm này, nên mlt im lặng và chương trình crash như khi không có mlt.
+- `HeapFree` một địa chỉ mlt không theo dõi, kể cả `HeapFree` hai lần, không bị báo lỗi và đi thẳng tới Windows.
 
 ## Hiệu năng
 
@@ -262,6 +269,11 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 
 ## Giới hạn
 
+- `HeapAlloc`, `HeapReAlloc`, `HeapFree` và `HeapDestroy` được theo dõi trên mọi heap, trừ heap riêng của mlt.
+  `HeapDestroy` bỏ mọi khối của heap đó khỏi báo cáo. `HeapReAlloc` một khối mlt chưa theo dõi thì khối mới cũng không
+  được theo dõi, vì chủ của nó có thể trả nó ở chỗ mlt không thấy.
+- `HeapAlloc` gọi từ một CRT (DLL có export `_initterm`) hoặc từ DLL của Windows (khi `hook_system_modules=1`) không
+  được theo dõi: đó là khối nội bộ của chúng, hoặc khối của `malloc` đã được ghi rồi.
 - Số `peak about ...` ở dòng `Summary` là số gần đúng, sai tối đa 1 MB: mỗi thread gom thay đổi rồi
   mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Chương trình một thread có
   peak chính xác. Số khối và số byte leak luôn chính xác.

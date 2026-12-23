@@ -6,7 +6,10 @@
 
 - Programs built with `/MT` or `/MTd` are reported as `0 leak groups` even when they leak; there is
   no warning yet
-- `HeapAlloc` and DLLs loaded while the program runs are not tracked
+- DLLs loaded while the program runs are not tracked
+- `HeapAlloc` and `HeapFree` obtained through `GetProcAddress` are not seen; `LocalAlloc`,
+  `GlobalAlloc` and `VirtualAlloc` are not tracked
+- In debug builds `HeapFree` of a `malloc` block on the process heap is not reported and still crashes
 - A second `_aligned_free` of a block can free another live `malloc` block that got the same memory,
   as it would without mlt
 - Once the process has had a user DLL without hooks, even one unloaded since, MLT003 only covers
@@ -100,3 +103,5 @@
 - `FetchContent` support: mlt leaves the parent project's settings, tests and install rules alone,
   and `mlt.dll` names its PDB without the build directory
 - `examples/basic`, plus VS Code tasks that build and run it
+- `HeapAlloc`, `HeapReAlloc`, `HeapFree` and `HeapDestroy` are tracked on every heap; a block given back to
+  the wrong heap is reported as MLT003 and the call is skipped
