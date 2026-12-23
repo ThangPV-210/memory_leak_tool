@@ -880,6 +880,9 @@ set_tests_properties(component.windows_dll_exit PROPERTIES TIMEOUT 60)
 add_mlt_scenario(windows_dll_destroy SOURCES windows_dll_destroy.cpp LIBRARIES windows_plugin
   PASS_REGEX "==== mlt: 1 leak groups, 2 blocks, 130 bytes ====${location}windows_dll_destroy.cpp[(]24[)]: warning MLT001: 130 bytes in 2 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
 set_tests_properties(component.windows_dll_destroy PROPERTIES TIMEOUT 60)
+add_mlt_scenario(windows_dll_destroy_again SOURCES windows_dll_destroy_again.cpp
+  LIBRARIES windows_plugin
+  PASS_REGEX "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====\nSummary: [^\n]*\nSCENARIO OK")
 set(late_header "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: ")
 set(plugin_leak "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*\n")
 set(late_errors "MLT00[2-9]" "printing a snapshot" "exit report skipped")
