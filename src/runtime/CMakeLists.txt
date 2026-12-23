@@ -3,6 +3,11 @@ add_library(mlt_iat_patch STATIC iat_patch.cpp)
 target_include_directories(mlt_iat_patch PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(mlt_iat_patch PRIVATE mlt_compile_options)
 
+# Separate, so unit tests can close the gate without ending the process.
+add_library(mlt_exit_gate STATIC exit_gate.cpp)
+target_include_directories(mlt_exit_gate PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(mlt_exit_gate PRIVATE mlt_compile_options)
+
 # Kept out of the DLL sources so unit tests can link it.
 add_library(mlt_report_snapshot STATIC report_snapshot.cpp)
 target_include_directories(mlt_report_snapshot PUBLIC ${PROJECT_SOURCE_DIR}/src)
@@ -17,11 +22,11 @@ add_library(mlt SHARED
   api.cpp
   capture.cpp
   dll_main.cpp
-  exit_gate.cpp
   heap_hooks.cpp
   heap_ids.cpp
   hooks_iat.cpp
   new_layer.cpp
+  record_drop.cpp
   registry.cpp
   release_check.cpp
   report.cpp
@@ -29,8 +34,8 @@ add_library(mlt SHARED
 add_library(mlt::mlt ALIAS mlt)
 target_include_directories(mlt PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_compile_definitions(mlt PRIVATE MLT_BUILDING_DLL)
-target_link_libraries(mlt PRIVATE mlt_core mlt_iat_patch mlt_report_snapshot mlt_stack_walk
-  mlt_compile_options)
+target_link_libraries(mlt PRIVATE mlt_core mlt_exit_gate mlt_iat_patch mlt_report_snapshot
+  mlt_stack_walk mlt_compile_options)
 # Keeps the build machine's directory out of mlt.dll.
 target_link_options(mlt PRIVATE /PDBALTPATH:$<TARGET_PDB_FILE_NAME:mlt>)
 

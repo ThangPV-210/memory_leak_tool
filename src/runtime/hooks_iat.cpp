@@ -19,6 +19,7 @@
 #include "runtime/heap_hooks.h"
 #include "runtime/hook_guard.h"
 #include "runtime/iat_patch.h"
+#include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
 #include "runtime/report.h"
@@ -45,6 +46,8 @@ constexpr std::size_t crt_count = std::size(crt_module_names);
 constexpr std::size_t hooks_per_crt = 10;
 constexpr std::size_t max_crt_replacements = crt_count * hooks_per_crt;
 constexpr std::size_t max_replacements = max_crt_replacements + max_heap_replacements;
+constexpr std::size_t record_drops_per_crt = 4;
+constexpr std::size_t max_record_drops = crt_count * record_drops_per_crt + max_heap_record_drops;
 constexpr std::size_t max_patched_slots = 1024;
 constexpr DWORD max_module_count = 1024;
 constexpr DWORD max_path_length = 1024;
@@ -74,6 +77,9 @@ Replacement replacements[max_replacements];
 std::size_t replacement_count = 0;
 // How many come before the HeapAlloc hooks, which not every module gets.
 std::size_t shared_replacement_count = 0;
+// The hooks of Windows DLLs, which only keep the records right.
+Replacement record_drops[max_record_drops];
+std::size_t record_drop_count = 0;
 std::size_t patched_slot_count = 0;
 HMODULE loaded_modules[max_module_count];
 
@@ -284,6 +290,37 @@ std::size_t __cdecl hooked_msize(void* ptr) {
     return real_crt[crt].msize(ptr);
 }
 
+template <std::size_t crt>
+void __cdecl free_dropping_record(void* ptr) {
+    drop_record(ptr);
+    real_crt[crt].free(ptr);
+}
+
+template <std::size_t crt>
+void __cdecl aligned_free_dropping_record(void* ptr) {
+    drop_record(ptr);
+    real_crt[crt].aligned_free(ptr);
+}
+
+template <std::size_t crt>
+void __cdecl free_dbg_dropping_record(void* ptr, int block_type) {
+    drop_record(ptr);
+    real_crt[crt].free_dbg(ptr, block_type);
+}
+
+template <std::size_t crt>
+void* __cdecl realloc_moving_record(void* ptr, std::size_t size) {
+    const DroppedRecord old_block = drop_record(ptr);
+    void* const moved = real_crt[crt].realloc(ptr, size);
+    if (moved != nullptr) {
+        put_back_record(moved, size, old_block);
+    } else if (size != 0) {
+        // A failed realloc leaves the old block alive.
+        put_back_record(ptr, old_block.record.size, old_block);
+    }
+    return moved;
+}
+
 template <class Function>
 Function find_export(HMODULE module, const char* name) {
     return reinterpret_cast<Function>(GetProcAddress(module, name));
@@ -296,11 +333,12 @@ Replacement make_replacement(Function original, Function hook, CrtHook crt_hook)
 }
 
 // Skips exports the module lacks, such as _free_dbg in the release CRT.
-template <std::size_t count>
-void add_replacements(const Replacement (&entries)[count]) {
+template <std::size_t count, std::size_t capacity>
+void add_replacements(const Replacement (&entries)[count], Replacement (&table)[capacity],
+                      std::size_t& table_count) {
     for (const Replacement& entry : entries) {
-        if (entry.original != nullptr && replacement_count < max_replacements) {
-            replacements[replacement_count++] = entry;
+        if (entry.original != nullptr && table_count < capacity) {
+            table[table_count++] = entry;
         }
     }
 }
@@ -345,12 +383,22 @@ void resolve_crt() {
         make_replacement(real.exit, &hooked_exit<crt>, CrtHook::exit),
     };
     static_assert(std::extent_v<decltype(crt_replacements)> == hooks_per_crt);
-    add_replacements(crt_replacements);
+    add_replacements(crt_replacements, replacements, replacement_count);
+    const Replacement crt_record_drops[] = {
+        make_replacement(real.realloc, &realloc_moving_record<crt>, CrtHook::realloc),
+        make_replacement(real.free, &free_dropping_record<crt>, CrtHook::free),
+        make_replacement(real.aligned_free, &aligned_free_dropping_record<crt>,
+                         CrtHook::aligned_free),
+        make_replacement(real.free_dbg, &free_dbg_dropping_record<crt>, CrtHook::free_dbg),
+    };
+    static_assert(std::extent_v<decltype(crt_record_drops)> == record_drops_per_crt);
+    add_replacements(crt_record_drops, record_drops, record_drop_count);
 }
 
 template <std::size_t... crt>
 void resolve_crts(std::index_sequence<crt...>) {
     replacement_count = 0;
+    record_drop_count = 0;
     (resolve_crt<crt>(), ...);
 }
 
@@ -361,6 +409,11 @@ void add_heap_replacements() {
     shared_replacement_count = replacement_count + release_count;
     for (std::size_t index = 0; index < count; ++index) {
         replacements[replacement_count++] = heap_replacements[index];
+    }
+    Replacement heap_record_drops[max_heap_record_drops];
+    const std::size_t drop_count = resolve_heap_record_drops(heap_record_drops);
+    for (std::size_t index = 0; index < drop_count; ++index) {
+        record_drops[record_drop_count++] = heap_record_drops[index];
     }
 }
 
@@ -444,6 +497,13 @@ std::size_t patch_module(HMODULE module, bool is_system, bool& patched_onexit) {
     return result.heap_slot_count;
 }
 
+// Not limited, counted or reported: such a module adds no records, and mlt keeps nothing per slot.
+void patch_record_drops(HMODULE module) {
+    const SlotWriter writer{&write_slot, nullptr};
+    patch_image(reinterpret_cast<unsigned char*>(module), record_drops, record_drop_count, SIZE_MAX,
+                writer);
+}
+
 bool is_system_path(const wchar_t* path, std::size_t path_length) {
     return path_length > windows_dir_length && path[windows_dir_length] == L'\\' &&
            CompareStringOrdinal(path, static_cast<int>(windows_dir_length), windows_dir,
@@ -490,6 +550,7 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
         }
         const bool is_system = is_system_module(module);
         if (!hook_system_modules && is_system) {
+            patch_record_drops(module);
             continue;
         }
         bool patched_onexit = false;

@@ -8,6 +8,7 @@
 #include "runtime/capture.h"
 #include "runtime/heap_ids.h"
 #include "runtime/hooks_iat.h"
+#include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/report.h"
 
@@ -170,10 +171,14 @@ bool is_raw_side_certain(const core::AllocRecord& record, const void* caller) {
     return has_new_layer(raw_caller) && is_direct_hook_call(raw_caller);
 }
 
-// An unhooked DLL can free a tracked block and reuse its address, so the record may be stale.
-// Only aligned against plain is still certain: there the block itself tells how it was made.
+// An unhooked DLL can free a tracked block and reuse its address. At exit another thread can too,
+// as the closed gate keeps the hooks of Windows DLLs from dropping records.
+bool may_have_stale_records() { return has_seen_unhooked_dll() || has_missed_drop(); }
+
+// With stale records only aligned against plain is still certain: there the block itself tells
+// how it was made.
 bool is_kind_certain(core::BlockKind kind, core::ReleaseForm form) {
-    return core::is_aligned(kind) != core::is_aligned(form) || !has_seen_unhooked_dll();
+    return core::is_aligned(kind) != core::is_aligned(form) || !may_have_stale_records();
 }
 
 bool is_mismatch(const core::AllocRecord& record, core::ReleaseForm form, const void* caller) {
@@ -317,7 +322,7 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
         return {ReleaseAction::plain_free, ptr, false, record};
     }
     // The array record below may be stale too, so a block that fits the call goes first.
-    if (aligned && has_seen_unhooked_dll() && is_live_block(ptr, true, heap)) {
+    if (aligned && may_have_stale_records() && is_live_block(ptr, true, heap)) {
         return {ReleaseAction::aligned_free, ptr, false, record};
     }
     // Before the aligned check: a cookie's unused bytes may hold the header of an old block.
@@ -368,6 +373,7 @@ ReleaseCheck check_heap_release(void* ptr, core::ReleaseForm form, HANDLE heap, 
 void release_block(void* ptr, core::ReleaseForm form, const CrtHeap& heap, const void* caller) {
     const ReleaseCheck check = check_release(ptr, form, heap, caller);
     if (check.action == ReleaseAction::plain_free) {
+        const ReleaseInProgress release(check.block);
         heap.free(check.block);
     } else if (check.action == ReleaseAction::aligned_free) {
         heap.aligned_free(check.block);

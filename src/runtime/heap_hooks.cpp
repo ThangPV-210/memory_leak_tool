@@ -10,6 +10,7 @@
 #include "runtime/capture.h"
 #include "runtime/heap_ids.h"
 #include "runtime/hook_guard.h"
+#include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
 
@@ -48,6 +49,7 @@ struct HeapFunctions {
 };
 
 HeapFunctions real_heap[heap_provider_count];
+bool heap_functions_resolved = false;
 
 template <std::size_t provider>
 void* WINAPI hooked_heap_alloc(HANDLE heap, DWORD flags, SIZE_T size) {
@@ -143,9 +145,8 @@ BOOL WINAPI hooked_heap_free(HANDLE heap, DWORD flags, void* ptr) {
 }
 
 template <std::size_t provider>
-std::uintptr_t WINAPI hooked_heap_destroy(HANDLE heap) {
+std::uintptr_t destroy_and_untrack(HANDLE heap) {
     const HeapDestroyFn real_destroy = real_heap[provider].destroy;
-    const HookGuard guard;
     if (!begin_heap_destroy(heap)) {
         return real_destroy(heap);
     }
@@ -154,6 +155,54 @@ std::uintptr_t WINAPI hooked_heap_destroy(HANDLE heap) {
     const bool destroyed =
         providers[provider].destroy_returns_null ? result == 0 : static_cast<BOOL>(result) != FALSE;
     end_heap_destroy(heap, destroyed);
+    return result;
+}
+
+template <std::size_t provider>
+std::uintptr_t WINAPI hooked_heap_destroy(HANDLE heap) {
+    const HookGuard guard;
+    return destroy_and_untrack<provider>(heap);
+}
+
+template <std::size_t provider>
+BOOL WINAPI heap_free_dropping_record(HANDLE heap, DWORD flags, void* ptr) {
+    // Checked first: mlt frees its own blocks while it holds its locks.
+    if (!is_private_heap(heap)) {
+        drop_record(ptr);
+    }
+    return real_heap[provider].free(heap, flags, ptr);
+}
+
+template <std::size_t provider>
+void* WINAPI heap_realloc_moving_record(HANDLE heap, DWORD flags, void* ptr, SIZE_T size) {
+    const HeapReAllocFn real_realloc = real_heap[provider].reallocate;
+    if (is_private_heap(heap)) {
+        return real_realloc(heap, flags, ptr, size);
+    }
+    const DroppedRecord old_block = drop_record(ptr);
+    void* moved = nullptr;
+    __try {
+        moved = real_realloc(heap, flags, ptr, size);
+    } __finally {
+        // The old block survives a call that failed or raised.
+        if (moved != nullptr) {
+            put_back_record(moved, size, old_block);
+        } else {
+            put_back_record(ptr, old_block.record.size, old_block);
+        }
+    }
+    return moved;
+}
+
+template <std::size_t provider>
+std::uintptr_t WINAPI heap_destroy_dropping_records(HANDLE heap) {
+    HookSlot* const slot = try_enter_hook();
+    if (slot == nullptr) {
+        note_missed_drop();
+        return real_heap[provider].destroy(heap);
+    }
+    const std::uintptr_t result = destroy_and_untrack<provider>(heap);
+    leave_hook(*slot);
     return result;
 }
 
@@ -190,6 +239,17 @@ void add_release_hooks(Replacement* out, std::size_t& count) {
 }
 
 template <std::size_t provider>
+void add_record_drops(Replacement* out, std::size_t& count) {
+    const HeapFunctions& real = real_heap[provider];
+    out[count++] = make_replacement(real.reallocate, &heap_realloc_moving_record<provider>,
+                                    HookKind::heap_api_release);
+    out[count++] = make_replacement(real.free, &heap_free_dropping_record<provider>,
+                                    HookKind::heap_api_release);
+    out[count++] = make_replacement(real.destroy, &heap_destroy_dropping_records<provider>,
+                                    HookKind::heap_api_release);
+}
+
+template <std::size_t provider>
 void add_allocate_hook(Replacement* out, std::size_t& count) {
     out[count++] = make_replacement(real_heap[provider].allocate, &hooked_heap_alloc<provider>,
                                     HookKind::heap_api_allocate);
@@ -205,6 +265,7 @@ std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
     if (!resolve_provider<0>() || !resolve_provider<1>() || !resolve_provider<2>()) {
         return 0;
     }
+    heap_functions_resolved = true;
     add_release_hooks<0>(out, count);
     add_release_hooks<1>(out, count);
     add_release_hooks<2>(out, count);
@@ -212,6 +273,16 @@ std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
     add_allocate_hook<0>(out, count);
     add_allocate_hook<1>(out, count);
     add_allocate_hook<2>(out, count);
+    return count;
+}
+
+std::size_t resolve_heap_record_drops(Replacement (&out)[max_heap_record_drops]) {
+    std::size_t count = 0;
+    if (heap_functions_resolved) {
+        add_record_drops<0>(out, count);
+        add_record_drops<1>(out, count);
+        add_record_drops<2>(out, count);
+    }
     return count;
 }
 

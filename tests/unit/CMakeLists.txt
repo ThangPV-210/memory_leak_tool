@@ -7,6 +7,7 @@ add_executable(mlt_unit_tests
   aggregator_test.cpp
   block_kind_test.cpp
   error_log_test.cpp
+  exit_gate_test.cpp
   fill_tracker_test.cpp
   formatter_test.cpp
   freed_table_test.cpp
@@ -21,8 +22,8 @@ add_executable(mlt_unit_tests
   stats_test.cpp
   version_test.cpp)
 target_compile_definitions(mlt_unit_tests PRIVATE MLT_EXPECTED_VERSION="${PROJECT_VERSION}")
-target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_iat_patch mlt_report_snapshot
-  mlt_stack_walk mlt_compile_options GTest::gtest_main)
+target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_exit_gate mlt_iat_patch
+  mlt_report_snapshot mlt_stack_walk mlt_compile_options GTest::gtest_main)
 
 # Two DLLs that differ in one frame size and always load at the same address.
 foreach(plugin small_frame_plugin large_frame_plugin)

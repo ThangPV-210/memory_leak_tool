@@ -472,3 +472,31 @@ add_mlt_scenario(heap_release_only SOURCES heap_release_only.cpp LIBRARIES relea
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 300,000 bytes ====${location}release_only_plugin.cpp[(]15[)]: warning MLT001: 300,000 bytes in 1 blocks .*SCENARIO OK")
 add_mlt_scenario(heap_stale_record SOURCES heap_stale_record.cpp
   PASS_REGEX "${clean_header}\nSummary: [^\n]*\nSCENARIO OK" FAIL_REGEX "MLT00")
+
+# Windows DLLs only keep the records right. This one frees the table of a std::ctype.
+set(msvcp_free_regex "hooked 1 modules\n${clean_header}")
+expect_error(msvcp_free_regex msvcp_free.cpp 38
+  "MLT003: mismatched free of ${address} [(]24 B from new${array} at msvcp_free.cpp[(]37[)], freed with free[)]")
+add_mlt_scenario(msvcp_free SOURCES msvcp_free.cpp LIBRARIES mlt::new
+  PASS_REGEX "${msvcp_free_regex}\nSummary: [^\n]* 1 errors\nSCENARIO OK")
+# mlt takes this DLL for one below the Windows directory.
+add_library(windows_plugin SHARED windows_plugin.cpp)
+target_link_libraries(windows_plugin PRIVATE mlt_compile_options)
+keep_pdb(windows_plugin)
+# Resized blocks keep their first stack; blocks and errors of the DLL itself are never listed.
+set(windows_release_regex "hooked 1 modules\n==== mlt: 6 leak groups, 6 blocks, 600,343 bytes ====")
+foreach(entry "42;300,001" "22;300,000" "45;91" "25;90" "49;81" "27;80")
+  list(GET entry 0 line)
+  list(GET entry 1 size)
+  string(APPEND windows_release_regex
+    "${location}windows_dll_release.cpp[(]${line}[)]: warning MLT001: ${size} bytes in 1 blocks [^\n]*\n[^\n]*")
+endforeach()
+add_mlt_scenario(windows_dll_release SOURCES windows_dll_release.cpp
+  LIBRARIES windows_plugin mlt::new
+  PASS_REGEX "${windows_release_regex}\nSummary: [^\n]*\n.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]" "could not hook")
+# The threads inside the DLL run on past the exit gate, and cost neither time nor a false MLT003.
+add_mlt_scenario(windows_dll_exit SOURCES windows_dll_exit.cpp
+  LIBRARIES windows_plugin global_plugin mlt::new
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}windows_dll_exit.cpp[(]85[)]: warning MLT001: 24 bytes in 1 blocks "
+  FAIL_REGEX "MLT00[2-9]" "printing a snapshot" "exit report skipped")
+set_tests_properties(component.windows_dll_exit PROPERTIES TIMEOUT 60)
