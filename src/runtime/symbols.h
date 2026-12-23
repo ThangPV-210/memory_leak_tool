@@ -41,6 +41,9 @@ private:
     bool cache_only_;
 };
 
+// Loads the DLLs DbgHelp needs before another thread can hold a CRT lock that they wait for.
+void preload_dbghelp_imports();
+
 // See reclaim_lock; false when a killed thread left the DbgHelp lock held.
 bool reclaim_symbol_lock();
 

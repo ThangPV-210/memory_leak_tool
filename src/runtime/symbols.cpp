@@ -12,6 +12,8 @@
 
 #include "core/hash.h"
 #include "core/raw_allocator.h"
+#include "runtime/exit_gate.h"
+#include "runtime/iat_patch.h"
 #include "runtime/registry.h"
 #include "runtime/shutdown_lock.h"
 
@@ -77,8 +79,20 @@ bool load_function(HMODULE module, const char* name, Function& function) {
     return function != nullptr;
 }
 
+// By full path, since the bare name gives the copy that the program may have loaded.
+HMODULE load_system_dbghelp() {
+    constexpr std::wstring_view file_name = L"\\dbghelp.dll";
+    wchar_t path[MAX_PATH];
+    const UINT length = GetSystemDirectoryW(path, MAX_PATH);
+    if (length == 0 || length + file_name.size() >= MAX_PATH) {
+        return nullptr;
+    }
+    path[length + file_name.copy(path + length, file_name.size())] = L'\0';
+    return LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+
 bool load_dbghelp() {
-    const HMODULE module = LoadLibraryExW(L"dbghelp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const HMODULE module = load_system_dbghelp();
     return module != nullptr && load_function(module, "SymGetOptions", dbghelp.get_options) &&
            load_function(module, "SymSetOptions", dbghelp.set_options) &&
            load_function(module, "SymInitializeW", dbghelp.initialize) &&
@@ -384,6 +398,28 @@ void SymbolSession::stop_loading() {
                     headers.OptionalHeader.AddressOfEntryPoint + 1);
     }
     loading_stopped = true;
+}
+
+void preload_dbghelp_imports() {
+    if (holds_loader_lock()) {
+        return;
+    }
+    const HMODULE module = load_system_dbghelp();
+    if (module == nullptr) {
+        return;
+    }
+    const auto* const base = reinterpret_cast<const unsigned char*>(module);
+    for (auto* import = find_import_descriptors(base); import != nullptr && import->Name != 0;
+         ++import) {
+        const auto* const name = reinterpret_cast<const char*>(base + import->Name);
+        HMODULE kept = nullptr;
+        // A program with its own dbghelp.dll often brings its own dbgcore.dll too.
+        if (_stricmp(name, "dbgcore.dll") != 0) {
+            GetModuleHandleExA(0, name, &kept);
+        }
+    }
+    // Kept loaded, it would answer the program's own LoadLibrary("dbghelp.dll").
+    FreeLibrary(module);
 }
 
 bool reclaim_symbol_lock() { return reclaim_lock(symbol_lock); }

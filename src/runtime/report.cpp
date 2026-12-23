@@ -971,6 +971,13 @@ void prepare_exit_symbols() {
 
 }  // namespace
 
+void prepare_at_start() {
+    const ReentryGuard guard;
+    if (runtime_state().is_active) {
+        preload_dbghelp_imports();
+    }
+}
+
 void on_exit_called() {
     if (exe_has_exit_hook()) {
         prepare_exit_symbols();

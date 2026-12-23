@@ -603,4 +603,32 @@ set_property(TEST component.trapped_in_report PROPERTY
 add_mlt_scenario(interrupted_exit SOURCES interrupted_exit.cpp
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}==== [^\n]*\n\n[[]mlt[]] Windows ended the process while mlt was printing: a terminated thread holds a lock[;] the report above is not complete\n$")
 add_dependencies(scenario_interrupted_exit lock_waiting_plugin)
-set_tests_properties(component.interrupted_exit PROPERTIES TIMEOUT 30)
+
+# Without the DLLs mlt loads at start, DbgHelp would wait forever for the locale lock.
+foreach(name held_locale_exit held_locale_exit_static_crt)
+  add_mlt_scenario(${name} SOURCES held_locale_exit.cpp
+    PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*\nSummary: ")
+endforeach()
+set_target_properties(scenario_held_locale_exit_static_crt PROPERTIES
+  MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+target_link_options(scenario_held_locale_exit_static_crt PRIVATE
+  /NODEFAULTLIB:$<IF:$<CONFIG:Debug>,msvcrtd,msvcrt>)
+
+# In a directory of its own, since the DLL names would mislead the other scenarios.
+set(own_dbghelp_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/own_dbghelp")
+add_mlt_scenario(own_dbghelp_exit SOURCES own_dbghelp_exit.cpp
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: .*${location}own_dbghelp_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks ")
+foreach(file dbghelp dbgcore)
+  add_library(own_${file} SHARED own_dbghelp.cpp)
+  target_link_libraries(own_${file} PRIVATE mlt_compile_options)
+  set_target_properties(own_${file} PROPERTIES OUTPUT_NAME ${file}
+    RUNTIME_OUTPUT_DIRECTORY "${own_dbghelp_dir}" ARCHIVE_OUTPUT_DIRECTORY "${own_dbghelp_dir}")
+  add_dependencies(scenario_own_dbghelp_exit own_${file})
+endforeach()
+set_target_properties(scenario_own_dbghelp_exit PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${own_dbghelp_dir}")
+set_tests_properties(component.own_dbghelp_exit PROPERTIES
+  ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:mlt>")
+set_tests_properties(component.interrupted_exit
+  component.held_locale_exit component.held_locale_exit_static_crt component.own_dbghelp_exit
+  PROPERTIES TIMEOUT 30)
