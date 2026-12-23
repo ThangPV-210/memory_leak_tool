@@ -93,14 +93,16 @@ MLT_API void mlt_enable(int is_enabled);
 
 ## Định dạng báo cáo
 ```
-[mlt] active: stack_depth=16, hooked 7 modules (1 skipped: plugin.dll is /MT)
-==== mlt: 3 leak groups, 1,004 blocks, 35,120 bytes ====
+[mlt] active: stack_depth=16, hooked 7 modules
+mlt : warning MLT005: D:\Prj\demo\plugin.dll appears to link the C runtime statically (/MT or /MTd); mlt cannot see its malloc and free calls, so this report is incomplete
+==== mlt: 3 leak groups, 1,004 blocks, 35,120 bytes (incomplete) ====
 D:\Prj\demo\parser.cpp(42): warning MLT001: 32,000 bytes in 1,000 blocks (32 B each)
     parser.cpp(42) parse_line <- parser.cpp(88) parse_file <- main.cpp(15) main
     data: 70 61 72 73 65 64 00 cd ...  parsed..
 D:\Prj\demo\x.cpp(9): error MLT002: double free of 0x... (freed earlier at y.cpp(3))
-Summary: 35,120 bytes leaked; peak 2.4 MB; 182,003 allocations
+Summary: 35,120 bytes leaked; peak 2.4 MB; 182,003 allocations; incomplete: 1 modules not tracked
 ```
+Dòng `MLT005` và chữ `incomplete` chỉ có khi có module link CRT tĩnh.
 Dòng `data:` (hex dump đầu khối) không thuộc Sprint 3, dời sang sprint sau. Báo cáo của Sprint 3 chưa có dòng này.
 
 ---
@@ -181,23 +183,29 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
     - Cắt ảnh chụp theo nhóm và luôn giữ dòng `Summary`. Hiện cắt theo dòng, nên nhóm cuối có thể mất dòng stack.
     - `HeapAlloc` lỗi khi chụp cũng in `snapshot cut at its size limit`, sai nguyên nhân.
     - Chưa có test giữ `_msize` đi qua cửa chặn và tham số `caller_in_hook`.
-  - Phát hiện module `/MT` và in cảnh báo. 1.0.0 phát hành khi chưa có cảnh báo này: exe `/MT` có leak vẫn báo `0 leak groups`, README và CHANGELOG ghi rõ. **Làm sớm nhất ở bản 1.x tiếp theo.**
+  - **Xong (nhánh `fix/static-crt-warning`, điều kiện bắt buộc trước 1.0):** phát hiện module `/MT` và in cảnh báo MLT005 ở mọi định dạng báo cáo, ra cả stderr lẫn cửa sổ Debug.
+    - Cách nhận biết: module import đủ `GetACP`, `GetOEMCP`, `GetCPInfo`, `IsValidCodePage` và không import `_initterm`. Không dùng luật "không import CRT nào", vì luật đó báo thừa với DLL chỉ chứa tài nguyên, DLL không dùng CRT và DLL dùng CRT qua một DLL khác.
+    - Bỏ qua module hệ thống, và bản CRT dùng chung đặt cạnh exe (module tự export `_initterm`).
+    - Bỏ qua cả module đã hook được lời gọi heap, vì module đó dùng CRT chung.
+    - Để sau 1.0: cảnh báo riêng cho module import hàm heap từ CRT dùng chung đời cũ (`msvcrt.dll`, `msvcr*.dll`). Cần câu chữ khác, vì "/MT" không đúng cho ca này; rủi ro chính là nhiều cảnh báo cho DLL bên thứ ba.
+    - Còn lại: khi có `hooks_loader.cpp` thì DLL nạp lúc đang chạy cũng phải được xét. Exe bị nén hoặc giấu bảng import không nhận ra được.
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
   - README: sửa câu về `exit` gọi từ module không được hook. Khi đó destructor global của exe cũng chạy dưới guard nên cũng bị leak giả (probe `nh_exit_unhooked`: thêm 64 B), không chỉ global của DLL.
   - Thêm `[[noreturn]]` cho `hooked_exit`.
   - Cân nhắc tạm tắt guard quanh lời gọi thật trong `hooked_execute_onexit_table`, để phủ phần destructor của DLL khi `_exit`, `quick_exit`, `ExitProcess` được gọi từ trong callback. Việc này thêm API cho guard, nên khi bắt tay làm phải trình chủ quyết trước.
   - Test phía `_free_dbg`, ví dụ `delete` trong alloc hook của debug CRT. Hiện bỏ guard ở `hooked_free_dbg` thì không test nào đỏ.
   - Slot `exit` cũng tính vào giới hạn 1024 slot (`max_patched_slots`, M2), mỗi module thêm tối đa 1 slot: gộp vào đợt sửa M2.
-  - Làm riêng, sau: gửi cả dòng `[mlt] could not hook <path>` ra debugger qua `OutputDebugStringA`, theo option `debugger_output` như báo cáo leak. App GUI chạy trong IDE không có console thì hiện không thấy cảnh báo này.
+  - **Xong (nhánh `fix/static-crt-warning`):** dòng `[mlt] could not hook <path>` cũng ra debugger qua `OutputDebugStringA`, theo option `debugger_output`.
   - Việc tồn đọng của phần hook module. **Làm hai mục "Sớm nhất" trước**, các mục còn lại làm khi chạm tới phần liên quan:
-    - **Sớm nhất:** thêm một scenario chạy với `MLT_OPTIONS=hook_system_modules=1` và `FAIL_REGULAR_EXPRESSION "could not hook"`, để bắt cảnh báo in thừa (in cả khi module không import hàm CRT nào, hoặc in hai lần). Hiện hai mutant này sống.
+    - **Sớm nhất:** đã có scenario `shared_crt_kinds_system_1` chạy với `MLT_OPTIONS=hook_system_modules=1` và cấm `could not hook`; `not_hooked_debugger` bắt cảnh báo in hai lần cho cùng một module.
     - **Sớm nhất:** bỏ `\n` đầu regex của `acg_skip`, hoặc đổi thành `(^|\n)`. CMake bỏ newline đầu tiên sau `[=[`, nên `\n` hiện không có tác dụng.
     - `acg_skip` không kiểm đường rollback, vì dưới ACG lần ghi đầu đã lỗi nên chưa slot nào được ghi. Rollback được phủ ở tầng 1 bởi unit test IAT, `acg_skip` chỉ giữ dòng cảnh báo ở nhánh rollback.
     - Nhánh vượt giới hạn 1024 slot: trạng thái `over_limit` được phủ ở tầng 1, nhưng lời gọi `warn_not_hooked` ở nhánh này chưa có test (mutant bỏ cảnh báo vẫn sống). Phụ thuộc quyết định giữ hay bỏ giới hạn.
-    - Path từ 1024 đơn vị UTF-16 trở lên bị cắt giữa tên mà không có dấu hiệu nào, ví dụ `...`. Rất hiếm, chủ có thể chấp nhận.
+    - Path từ 1024 đơn vị UTF-16 trở lên bị cắt giữa tên mà không có dấu hiệu nào, ví dụ `...`. Rất hiếm, chủ có thể chấp nhận. Dòng `MLT005` cũng bị như vậy.
+    - `MLT005` không có `file(line)` nên problem matcher trong `examples/vscode` không đưa nó vào tab Problems; dòng này chỉ hiện trong terminal.
     - Chạm giới hạn 1024 thì mỗi module sau đó in một dòng; cân nhắc gộp thành một dòng tổng. Phụ thuộc quyết định giữ hay bỏ giới hạn.
     - Câu chữ README/CHANGELOG: "vượt giới hạn 1024 slot" dễ hiểu nhầm là giới hạn theo module. Sửa thành "khi tổng số slot đã hook trong process chạm giới hạn 1024".
-- **Test tầng 2:** heap_alloc_leak, dll_dynamic_leak, dll_mt_warning, getprocaddress_malloc.
+- **Test tầng 2:** heap_alloc_leak, dll_dynamic_leak, getprocaddress_malloc. Đã có: `static_crt_*`, `shared_crt_*`, `not_hooked_debugger*`.
 - **Đọc lại:** G.4, G.6, G.7, G.8.
 
 ### Sprint 6: Tầng `mlt_new` và phát hiện lỗi. Nhánh `feat/new-layer-error-detection`
