@@ -378,8 +378,8 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   trong trường hợp trên.
 - Vẫn có thể mất báo cáo khi có lock không ai trả, nếu process kết thúc bằng đường mlt không thấy: `ExitProcess`
   gọi từ DLL bị bỏ qua với `could not hook`, hoặc qua con trỏ lấy trước khi `mlt.dll` nạp hay lấy bằng
-  `LdrGetProcedureAddress`. `exit`, `_exit` và `quick_exit` gọi theo các kiểu đó vẫn có bản tạm, vì chính CRT gọi `ExitProcess` qua ô import mà mlt đã hook; trừ khi CRT nằm trong chính module gọi
-  (`/MT`).
+  `LdrGetProcedureAddress`. `exit`, `_exit` và `quick_exit` gọi theo các kiểu đó vẫn có bản tạm, vì chính
+  CRT gọi `ExitProcess` qua ô import mà mlt đã hook; trừ khi CRT nằm trong chính module gọi (`/MT`).
 - Khi `stderr` là socket mà đầu kia không đọc, việc ghi bản tạm không có giới hạn 1 giây như với pipe, nên
   chương trình có thể đứng lúc thoát.
 - Thoát bằng `ExitProcess`, `_exit`, `_Exit`, `quick_exit` lâu gần gấp đôi khi có rất nhiều stack, vì mlt chụp
