@@ -29,16 +29,21 @@
   reported. MLT002 and MLT004 are not affected. The report then says `MLT003 is partly off`
 - While the process exits, mlt keeps up to 65,536 releases that other threads make inside Windows DLLs.
   Past that, blocks they free are still listed as leaks and the report says so
-- Programs with a user DLL can lose the exit report, in Debug and Release, when another thread is in
-  `setlocale`, loads or unloads a DLL, or prints to `stderr` while a DLL's destructor does too, as the
-  process exits; in Debug also when it is ending, inside `fopen`, `fclose` or `fprintf`, or allocates
-  where mlt has no hook. Killed with a lock of the CRT or of Windows held, it makes Windows end the
-  process before mlt can print. Join every thread before exiting
-- When `exit` is not called through mlt's hook, e.g. by a DLL it could not hook, or comes from
-  `DllMain` during another thread's `mlt_report()`, the exit report has only `module+0xOFFSET` and no
-  snapshot to fall back on; a line says why. If an `atexit` handler then calls `exit` again while another
-  thread unloads a DLL, the CRT hangs after the report, with or without mlt; from a `thread_local`
-  destructor, it hangs before the report
+- Programs with a user DLL get a provisional exit report, taken before DLL destructors ran, when a thread
+  killed at exit held a lock of the CRT or of Windows that a DLL destructor waits for. The report is still
+  lost when the process ends where mlt cannot see it: `_exit`, `quick_exit` or `ExitProcess` called by a
+  DLL mlt could not hook, or through a pointer taken before `mlt.dll` loads or with
+  `LdrGetProcedureAddress`; in an exe without the `mlt_lifetime` object also `exit`. It is also lost when
+  `NtTerminateProcess` has unknown code or Windows does not let mlt patch it; a line says so. Join every
+  thread before exiting
+- The exit report has only `module+0xOFFSET`, and a line says why, when the exit handlers run without a
+  call to `exit` that mlt hooks (`exit` from a DLL mlt could not hook, `_cexit`), when `exit` is called
+  while exit handlers run, or from `DllMain` during another thread's `mlt_report()`
+- If the first `exit` was not hooked and an `atexit` handler calls `exit` again while another thread
+  unloads a DLL, the CRT hangs after the report, with or without mlt; from a `thread_local` destructor, it
+  hangs before the report. A second `exit` hundreds of frames deep can also hang before the report
+- A program without leaks exits more slowly, because mlt always loads the exe's PDB: 15.6 to 21.0 ms for a
+  small exe, 17.4 to 46.5 ms with a 22 MB PDB
 - Blocks allocated after `exit` has started, in a DLL that had no live block or error before, show only
   `module+0xOFFSET`
 - The summary's peak is usually within 1 MB, but can be further off with more than 16 threads: 0.66 MB
@@ -91,6 +96,8 @@
   prints when the process ends
 - Exit no longer deadlocks with a thread that loads or unloads a DLL: the exit report's symbols are
   loaded before `exit` takes the CRT's exit lock
+- A DLL that loads or unloads while mlt lists the modules no longer costs a report its symbols: mlt lists
+  them again, up to 20 times, and a line says so if that never works
 - Hooks hold the reentry guard across the real CRT call and reports hold it throughout, so a hook
   nested inside the CRT only passes through; `exit` is hooked to drop the guard, so global
   destructors stay tracked when a CRT callback such as a new handler calls `exit`

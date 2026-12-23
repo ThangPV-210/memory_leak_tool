@@ -48,7 +48,7 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
 ## Yêu cầu
 
 - Windows x64
-- Visual Studio 2022 (MSVC)
+- Visual Studio 2022 (MSVC), kể cả `ml64` (MASM); bộ công cụ C++ của Visual Studio có sẵn
 - CMake >= 3.25
 
 ## Build và test
@@ -199,7 +199,7 @@ add_custom_command(TARGET app POST_BUILD
   [mlt] active: stack_depth=16, hooked 0 modules
   mlt : warning MLT005: C:\demo\app.exe appears to link the C runtime statically (/MT or /MTd); mlt cannot see its malloc and free calls, so this report is incomplete
   ==== mlt: 0 leak groups, 0 blocks, 0 bytes (incomplete) ====
-  Summary: 0 bytes leaked; peak about 0 B (within 1.0 MB); 0 allocations; incomplete: 1 modules not tracked
+  Summary: 0 bytes leaked; peak about 0 B (usually within 1.0 MB); 0 allocations; incomplete: 1 modules not tracked
   ```
 
   Hãy build bằng `/MD` hoặc `/MDd` (mặc định của CMake). DLL `/MD` mà exe `/MT` nạp sẵn vẫn được theo dõi.
@@ -343,31 +343,51 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - Thread chết ngay trong lời gọi CRT đã hook (`ExitThread` trong new handler, `TerminateThread`) vẫn bị
   tính là đang dở, nên lúc thoát mlt chờ đủ 1 giây.
 - Cửa chặn đó không phủ module không được hook (module hệ thống, module bị bỏ
-  qua với `could not hook`), cũng không phủ phần CRT hoặc Windows tự khóa bên trong. Thread bị giết ở
-  những chỗ đó có thể làm Windows kết thúc process mà không có báo cáo nào. Số lượt mất báo cáo trong 200
-  lượt thoát, khi có DLL người dùng và 2 thread khác làm liên tục một việc:
-
-  | Việc của thread khác | Debug | Release |
-  |---|---|---|
-  | `setlocale` | 200 | 196 |
-  | in ra `stderr`, destructor của DLL cũng in ra `stderr` | 200 | 200 |
-  | `LoadLibrary`/`FreeLibrary` | 5 | 36 |
-  | `fopen`/`fclose` | 168 | 0 |
-  | tạo và kết thúc thread bằng `_beginthreadex` | 53 | 1 |
-  | `fprintf` ra file | 6 | 0 |
-
-  Hãy join mọi thread trước khi thoát.
+  qua với `could not hook`), cũng không phủ phần CRT hoặc Windows tự khóa bên trong (`setlocale`, `fopen`,
+  `LoadLibrary`, in ra `stderr`...). Thread bị giết ở những chỗ đó để lại một lock không ai trả; destructor
+  của DLL chờ lock đó thì Windows kết thúc process ngay. Khi đó mlt in bản tạm, bắt đầu bằng dòng
+  `[mlt] provisional exit report ...`: nó chụp trước khi destructor của DLL chạy nên có thể liệt kê khối mà
+  DLL sắp trả, và bị cắt ở 1 MiB. Mỗi lần thoát chỉ có một báo cáo, thường hoặc tạm. Windows kết thúc
+  process đúng lúc mlt đang in thì phần đã in được giữ, theo sau là dòng `... the report above is not
+  complete`. Muốn luôn có báo cáo đầy đủ, hãy join mọi thread trước khi thoát.
+- Để in được bản tạm, mlt sửa vài byte mã của hàm `NtTerminateProcess` (ntdll) trong bộ nhớ của chính
+  chương trình. Việc này chỉ làm khi chương trình bắt đầu thoát, và không ghi gì ra file hệ thống. Phần mềm
+  diệt virus có thể cảnh báo hoặc chặn việc sửa đó. Bị chặn (kể cả khi process bật ACG), hoặc mã của hàm
+  khác mẫu đã biết, thì mlt không sửa, in một dòng `... the exit report can be lost`, và báo cáo có thể mất
+  trong trường hợp trên.
+- Vẫn có thể mất báo cáo khi có lock không ai trả, nếu process kết thúc bằng đường mlt không thấy: `_exit`,
+  `quick_exit` hay `ExitProcess` gọi từ DLL bị bỏ qua với `could not hook`, hoặc qua con trỏ lấy trước khi
+  `mlt.dll` nạp hay lấy bằng `LdrGetProcedureAddress`. Với exe không có object thoát của `mlt_lifetime` thì
+  cả `exit` cũng vậy.
+- Khi `stderr` là socket mà đầu kia không đọc, việc ghi bản tạm không có giới hạn 1 giây như với pipe, nên
+  chương trình có thể đứng lúc thoát.
+- Thoát bằng `ExitProcess`, `_exit`, `_Exit`, `quick_exit` lâu gần gấp đôi khi có rất nhiều stack, vì mlt chụp
+  bản tạm trước rồi mới tạo báo cáo thường. Đo trước và sau: 0 stack 0,7 và 1,6 ms (Release), 0,8 và 1,8 ms
+  (Debug); 100.000 stack 13,3 và 25,6 ms (Release), 50,0 và 98,1 ms (Debug). `return` và `exit` không chậm thêm.
+- Exe link mlt khởi động chậm thêm vài ms tuỳ máy (đo được 1,3 đến 2,2 ms, và 3,5 đến 5,2 ms trên nhân tiết kiệm
+  điện): mlt nạp trước vài DLL hệ thống mà `dbghelp.dll` cần, vì nạp lúc thoát có thể treo khi một thread đang giữ
+  lock locale của CRT. Exe nạp trễ `mlt.dll` (`/DELAYLOAD`) không có bước này nên vẫn có thể treo trong ca đó.
 - Báo cáo lúc thoát nạp ký hiệu ngay trước khi gọi `exit` thật, vì nạp muộn hơn có thể treo với thread đang nạp
-  hoặc gỡ DLL. Nếu lời gọi `exit` không qua hook của mlt (ví dụ từ DLL bị bỏ qua với `could not hook`), hoặc đến từ `DllMain`
-  trong lúc thread khác đang `mlt_report()`, thì báo cáo chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao, và không
-  có ảnh chụp để dùng khi một lock của mlt bị thread đã chết giữ. Nếu trong lúc đó một handler `atexit` lại gọi
-  `exit` khi thread khác đang gỡ DLL, thì CRT tự treo sau báo cáo, dù có mlt hay không; gọi từ destructor của biến
-  `thread_local` thì treo trước khi có báo cáo.
+  hoặc gỡ DLL. Báo cáo (cả ảnh chụp và bản tạm) chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao, khi:
+  - handler thoát chạy mà không có lời gọi `exit` nào qua hook của mlt: `exit` gọi từ DLL bị bỏ qua
+    với `could not hook`, hoặc chương trình gọi `_cexit`;
+  - `exit` được gọi từ trong một handler thoát đang chạy, kể cả handler của `at_quick_exit` hay của bảng
+    `_onexit_table_t` mà chương trình tự chạy;
+  - `exit` được gọi từ `DllMain` trong lúc thread khác đang `mlt_report()`.
+- Khi `exit` đầu tiên không qua hook, mà một handler `atexit` lại gọi `exit` trong lúc thread khác đang gỡ DLL, thì
+  CRT tự treo sau báo cáo, dù có mlt hay không; gọi từ destructor của biến `thread_local` thì treo trước khi có
+  báo cáo. Nếu lời gọi `exit` thứ hai nằm quá sâu trong stack (đã thử: 60 khung thì nhận ra, 300 khung thì không),
+  mlt không nhận ra ca này, nên có thể treo trước khi in và không có báo cáo.
+- Chương trình không leak thoát chậm hơn, vì mlt luôn nạp PDB của exe trước khi thoát, để khối cấp trong destructor
+  global vẫn có `file(dòng)`. Đo cả chương trình ở Release: exe nhỏ 15,6 lên 21,0 ms, exe có PDB 22 MB 17,4 lên
+  46,5 ms. Khi có leak thì không chậm thêm.
+- Khi thread khác nạp hoặc gỡ DLL đúng lúc mlt liệt kê module, Windows có thể báo lỗi. mlt thử 20 lần; vẫn lỗi thì
+  in dòng `[mlt] DbgHelp could not list the loaded modules ...`, và báo cáo đó có thể thiếu `file(dòng)`.
 - Khối cấp sau khi `exit` bắt đầu, trong DLL mà trước đó chưa có khối nào còn sống hay lỗi nào, chỉ có
   `module+0xOFFSET` vì PDB của DLL đó chưa được nạp.
 - Exe không có object thoát của `mlt_lifetime`, hoặc thoát bằng `ExitProcess`, `_exit`, `quick_exit`,
-  thì không có cửa chặn lẫn ảnh chụp. Khi còn thread cấp phát lúc thoát, exe đó có thể chỉ nhận
-  `[mlt] exit report skipped: ...`, hoặc không có gì với debug CRT.
+  thì không có cửa chặn, và ảnh chụp không có symbol. Một thread bị treo (`SuspendThread`) đang giữ lock của mlt
+  làm lần thoát đó chậm thêm tối đa khoảng 1 giây, và chỉ còn dòng `[mlt] exit report skipped: ...`.
 - DLL nạp trong lúc chương trình chạy (`LoadLibrary`, plugin, delay-load) được hook trước khi bất kỳ dòng code nào của
   nó chạy, kể cả constructor của biến global và `DllMain`. `GetProcAddress` trả về hook của mlt khi được hỏi một hàm mlt
   theo dõi. `hooked N modules` đếm mọi module từng được hook, kể cả DLL đã gỡ.

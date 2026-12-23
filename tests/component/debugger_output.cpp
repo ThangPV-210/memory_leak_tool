@@ -4,7 +4,8 @@
 #include <string>
 #include <vector>
 
-// Runs a program as its debugger, prints what it sends there and drops its stderr.
+// Runs a program with its arguments as its debugger, prints what it sends there and drops its
+// stderr.
 namespace {
 
 void print_debug_string(HANDLE process, const OUTPUT_DEBUG_STRING_INFO& info) {
@@ -46,7 +47,7 @@ DWORD run_until_exit(HANDLE process) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
+    if (argc < 2) {
         return 1;
     }
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
@@ -59,6 +60,9 @@ int main(int argc, char** argv) {
     startup.hStdOutput = null_device;
     startup.hStdError = null_device;
     std::string command = '"' + std::string(argv[1]) + '"';
+    for (int index = 2; index < argc; ++index) {
+        command += ' ' + std::string(argv[index]);
+    }
     PROCESS_INFORMATION process{};
     if (!CreateProcessA(nullptr, command.data(), nullptr, nullptr, TRUE, DEBUG_ONLY_THIS_PROCESS,
                         nullptr, nullptr, &startup, &process)) {

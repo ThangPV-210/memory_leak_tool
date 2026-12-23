@@ -182,7 +182,8 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
     - (Xong) Giữ tên DLL đã gỡ. Khi báo cáo bị hoãn vì `mlt_report()` đang chạy lúc `FreeLibrary`, khối cấp trong destructor của DLL đó chỉ còn địa chỉ trần thay cho `plugin.dll+0x...`, vì DLL đã bị gỡ khi in.
     - Cắt ảnh chụp theo nhóm và luôn giữ dòng `Summary`. Hiện cắt theo dòng, nên nhóm cuối có thể mất dòng stack.
     - `HeapAlloc` lỗi khi chụp cũng in `snapshot cut at its size limit`, sai nguyên nhân.
-    - Debug mất báo cáo khi thread bị giết lúc giữ khóa heap của `ucrtbased`: `LdrShutdownProcess` gọi callback FLS của `ucrtbased` trước mọi `DllMain`, callback này cần đúng khóa đó nên ntdll dừng process trước khi mlt kịp in. Chưa có cách sửa gọn: phải vá `ExitProcess` trong `ucrtbased` và dò khóa nội bộ của CRT.
+    - Debug mất báo cáo khi thread bị giết lúc giữ khóa heap của `ucrtbased`: `LdrShutdownProcess` gọi callback FLS của `ucrtbased` trước mọi `DllMain`, callback này cần đúng khóa đó nên ntdll dừng process trước khi mlt kịp in. Đã xử lý bằng bẫy ở `NtTerminateProcess` (`exit_trap.cpp`): mlt in bản tạm chụp trước khi thoát, không có báo cáo đầy đủ.
+    - (Xong) Hook `_exit`, `quick_exit`, `ExitProcess` cho DLL nạp sau `mlt.dll` và cho lời gọi qua `GetProcAddress`, để bẫy được cài cả ở các đường đó.
   - **Xong (nhánh `fix/static-crt-warning`, điều kiện bắt buộc trước 1.0):** phát hiện module `/MT` và in cảnh báo MLT005 ở mọi định dạng báo cáo, ra cả stderr lẫn cửa sổ Debug.
     - Cách nhận biết: module import đủ `GetACP`, `GetOEMCP`, `GetCPInfo`, `IsValidCodePage` và không import `_initterm`. Không dùng luật "không import CRT nào", vì luật đó báo thừa với DLL chỉ chứa tài nguyên, DLL không dùng CRT và DLL dùng CRT qua một DLL khác.
     - Bỏ qua module hệ thống, và bản CRT dùng chung đặt cạnh exe (module tự export `_initterm`).

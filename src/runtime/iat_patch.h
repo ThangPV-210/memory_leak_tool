@@ -16,6 +16,7 @@ enum class HookKind {
     query,
     onexit,
     exit,
+    process_end,
     heap_api_release,
     heap_api_allocate,
     // GetProcAddress; its two hooks return what the table with or without HeapAlloc hooks holds.
@@ -47,6 +48,7 @@ enum class CrtHook {
     free_dbg,
     execute_onexit_table,
     exit,
+    process_end,
 };
 
 constexpr HookKind crt_hook_kind(CrtHook hook) {
@@ -61,6 +63,8 @@ constexpr HookKind crt_hook_kind(CrtHook hook) {
             return HookKind::onexit;
         case CrtHook::exit:
             return HookKind::exit;
+        case CrtHook::process_end:
+            return HookKind::process_end;
         // Realloc untracks the old block first, so it is patched with the frees.
         case CrtHook::realloc:
         case CrtHook::free:
@@ -82,7 +86,8 @@ enum class PatchStatus { nothing_to_patch, write_failed, patched };
 struct PatchResult {
     PatchStatus status;
     std::size_t slot_count;
-    // Onexit and exit slots are left out, and heap_api_release ones, as they track no block.
+    // Onexit, exit and process_end slots are left out, and heap_api_release ones, as they track no
+    // block.
     std::size_t heap_slot_count;
     bool imports_onexit;
 };

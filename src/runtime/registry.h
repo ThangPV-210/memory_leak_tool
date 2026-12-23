@@ -66,6 +66,9 @@ void for_each_block(BlockVisitor visit, void* context);
 // See reclaim_lock; false when any shard lock is held.
 bool reclaim_registry_locks();
 
+// See wait_until_free.
+bool wait_for_registry_locks(ULONGLONG deadline);
+
 core::StatsSnapshot stats_snapshot();
 
 }  // namespace mlt::runtime
