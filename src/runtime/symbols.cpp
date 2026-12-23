@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cwchar>
 #include <iterator>
+#include <optional>
 #include <string_view>
 
 #include "core/hash.h"
@@ -26,6 +27,7 @@ constexpr ULONG max_symbol_name = 512;
 constexpr std::size_t string_chunk_size = 64 * 1024;
 constexpr std::size_t initial_cache_capacity = 1024;
 constexpr std::size_t max_seen_modules = 1024;
+constexpr int max_refresh_tries = 20;
 
 // Statically linked CRT and STL code, matched in lower case against PDB source paths.
 constexpr std::string_view library_source_markers[] = {"\\vctools\\crt\\", "\\minkernel\\crts\\",
@@ -60,6 +62,8 @@ bool loading_stopped = false;
 DbgHelp dbghelp{};
 // A duplicated handle gives mlt its own DbgHelp session, apart from any the user opened.
 HANDLE symbol_process = nullptr;
+// Set while DbgHelp does not know every loaded module.
+std::optional<DWORD> symbol_error;
 HMODULE self_module = nullptr;
 // Modules load_module has seen.
 ModuleRange seen_modules[max_seen_modules];
@@ -112,20 +116,34 @@ void init_symbols() {
         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         reinterpret_cast<LPCWSTR>(&init_symbols), &self_module);
     if (!load_dbghelp()) {
+        symbol_error = GetLastError();
         return;
     }
     HANDLE process = nullptr;
     if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &process, 0,
                          FALSE, DUPLICATE_SAME_ACCESS)) {
+        symbol_error = GetLastError();
         return;
     }
     dbghelp.set_options(dbghelp.get_options() | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS |
                         SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_NO_PROMPTS);
-    if (!dbghelp.initialize(process, nullptr, TRUE)) {
+    if (!dbghelp.initialize(process, nullptr, FALSE)) {
+        symbol_error = GetLastError();
         CloseHandle(process);
         return;
     }
     symbol_process = process;
+}
+
+// Windows fails to list the modules when another thread loads or unloads a DLL meanwhile.
+void refresh_modules() {
+    for (int tries = 0; tries < max_refresh_tries; ++tries) {
+        if (dbghelp.refresh_modules(symbol_process)) {
+            symbol_error.reset();
+            return;
+        }
+        symbol_error = GetLastError();
+    }
 }
 
 // Copies into a never-freed chunk; cached frames keep pointing at it.
@@ -343,9 +361,9 @@ SymbolSession::SymbolSession(bool cache_only, SymbolWait wait)
     }
     if (!init_attempted) {
         init_symbols();
-    } else if (symbol_process != nullptr && !loading_stopped) {
-        // Picks up DLLs loaded since the last report.
-        dbghelp.refresh_modules(symbol_process);
+    }
+    if (symbol_process != nullptr && !loading_stopped) {
+        refresh_modules();
     }
 }
 
@@ -354,6 +372,8 @@ SymbolSession::~SymbolSession() {
         ReleaseSRWLockExclusive(&symbol_lock);
     }
 }
+
+std::optional<std::uint32_t> SymbolSession::error() const { return symbol_error; }
 
 ResolvedFrame SymbolSession::resolve(const void* frame) {
     const auto address = reinterpret_cast<std::uintptr_t>(frame);
@@ -364,7 +384,8 @@ ResolvedFrame SymbolSession::resolve(const void* frame) {
         }
     }
     const ResolvedFrame resolved = resolve_uncached(address, !cache_only_);
-    if (!cache_only_) {
+    // After an error, a later session may still find the name.
+    if (!cache_only_ && (!symbol_error || resolved.is_library || *resolved.function != '\0')) {
         cache_frame(address, resolved);
     }
     return resolved;

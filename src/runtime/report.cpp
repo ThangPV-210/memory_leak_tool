@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 
 #include "core/aggregator.h"
 #include "core/formatter.h"
@@ -502,6 +503,20 @@ void write_mismatch_notice(const ReportOutput& output) {
     emit_line(output, line, notice);
 }
 
+// Tells symbols lost to a DbgHelp error from a missing PDB.
+void write_symbol_notice(const ReportOutput& output, const SymbolSession& symbols) {
+    const std::optional<std::uint32_t> error = symbols.error();
+    if (!error) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] DbgHelp could not list the loaded modules (error ");
+    put_hex(notice, *error);
+    notice.put("), so frames may have no file(line)");
+    emit_line(output, line, notice);
+}
+
 // One diagnostic per module in every report format, so an empty leak list never looks clean.
 void write_static_crt_warnings(const ReportOutput& output) {
     for (std::size_t index = 0; index < static_crt_module_count(); ++index) {
@@ -678,6 +693,7 @@ bool format_report(const ReportOutput& output, SymbolSession& symbols) {
     if (is_text) {
         write_banner(output, state);
     }
+    write_symbol_notice(output, symbols);
     write_mismatch_notice(output);
     write_static_crt_warnings(output);
     core::Aggregator aggregator(heap_allocator());

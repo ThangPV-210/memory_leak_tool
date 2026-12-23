@@ -641,6 +641,22 @@ add_mlt_scenario(dll_main_exit SOURCES dll_main_exit.cpp
   PASS_REGEX "^SCENARIO OK\n${no_symbols_notice}[[]mlt[]] active: .*\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_main_exit.exe[+]0x.*\nSummary: ")
 add_mlt_scenario(double_exit SOURCES double_exit.cpp
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}double_exit.cpp[(][0-9]+[)]: warning MLT001: [^\n]*\n[^\n]*\nSummary: [^\n]*\n$")
+# Windows can fail to list the modules while another thread loads a DLL, so mlt tries 20 times.
+# Out of tries, the report says why it has no file(line), and the next one has it again.
+set(module_list_leak "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}module_list_error.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\n")
+add_executable(scenario_module_list_error module_list_error.cpp)
+target_link_libraries(scenario_module_list_error PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_module_list_error)
+foreach(failures 19 20)
+  add_test(NAME component.module_list_error_${failures}
+    COMMAND scenario_module_list_error ${failures})
+endforeach()
+set_tests_properties(component.module_list_error_19 PROPERTIES
+  PASS_REGULAR_EXPRESSION "^[[]mlt[]] active: [^\n]*\n${module_list_leak}SCENARIO OK\n[[]mlt[]] active: [^\n]*\n${module_list_leak}$"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+set_tests_properties(component.module_list_error_20 PROPERTIES
+  PASS_REGULAR_EXPRESSION "^[[]mlt[]] active: [^\n]*\n[[]mlt[]] DbgHelp could not list the loaded modules [(]error 0xc0000004[)], so frames may have no file[(]line[)]\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\nmlt : warning MLT001: 24 bytes in 1 blocks [^\n]*\n    scenario_module_list_error.exe[+]0x[^\n]*\nSummary: [^\n]*\nSCENARIO OK\n[[]mlt[]] active: [^\n]*\n${module_list_leak}$"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
 # The report must not name frames of one DLL after another DLL that had the same address.
 foreach(name first second)
   add_library(${name}_base_plugin SHARED fixed_base_plugin.cpp)
