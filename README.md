@@ -2,7 +2,19 @@
 
 Thư viện C++ dò memory leak cho Windows/MSVC.
 
-Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CHANGELOG.md).
+Phiên bản hiện tại: 1.0.0, chưa phát hành nên chưa có tag `v1.0.0`. Các thay đổi nằm trong [CHANGELOG.md](CHANGELOG.md).
+
+## mlt làm được gì
+
+- **Báo leak** của `malloc`, `calloc`, `realloc`, `_aligned_malloc`, `new`, và của `HeapAlloc` trên mọi heap, kể cả heap
+  tạo bằng `HeapCreate`. Báo cáo tự in khi chương trình thoát, hoặc lúc gọi `mlt_report()`.
+- **Bắt free sai**: double free, free địa chỉ không hợp lệ, free sai kiểu (ví dụ `new[]` với `delete`), và trả khối cho
+  heap khác. Chương trình chạy tiếp sau khi báo lỗi. Muốn kiểm cả `new` và `delete` thì link thêm `mlt::new`, xem
+  [Phát hiện lỗi new/delete](#phát-hiện-lỗi-newdelete).
+- **Chỉ đúng chỗ**: leak và lỗi in kèm `file(dòng)` và call stack khi chương trình có PDB. Click được trong Visual Studio
+  và VS Code.
+
+mlt không thấy mọi khối và không bắt được mọi lỗi. Đọc mục hạn chế ngay dưới đây trước khi dùng.
 
 ## Hạn chế đã biết ở 1.0.0
 
@@ -160,9 +172,12 @@ Không cần cài. Giữ nguyên `CMakeLists.txt` và `main.cpp` ở trên, ch�
 include(FetchContent)
 FetchContent_Declare(mlt
   GIT_REPOSITORY https://github.com/ThangPV-210/memory_leak_tool.git
-  GIT_TAG v1.0.0)
+  GIT_TAG develop)
 FetchContent_MakeAvailable(mlt)
 ```
+
+Chưa có tag `v1.0.0`, nên tạm thời dùng nhánh `develop`. Nhánh này còn thay đổi; muốn cố định một bản thì đặt `GIT_TAG`
+bằng SHA của một commit.
 
 Rồi configure không cần `CMAKE_PREFIX_PATH`:
 
