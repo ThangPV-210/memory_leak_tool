@@ -633,10 +633,11 @@ set(late_header "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]ml
 set(plugin_leak "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*\n")
 set(late_errors "MLT00[2-9]" "printing a snapshot" "exit report skipped")
 # Calls that are still running do not hold the exit: the blocks of a destroyed heap are not listed,
-# and the block of a failed HeapReAlloc still is, though mlt had no record while it cached symbols.
+# and the block of a failed HeapReAlloc still is. mlt_report prints it during exit, then exit does.
+set(call_exit_report "[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 129 bytes ====${location}windows_dll_call_exit.cpp[(]81[)]: warning MLT001: 89 bytes in 1 blocks [^\n]*\n[^\n]*${plugin_leak}Summary: [^\n]*\n")
 add_mlt_scenario(windows_dll_call_exit SOURCES windows_dll_call_exit.cpp
-  LIBRARIES windows_plugin heap_owner_plugin
-  PASS_REGEX "${late_header}2 leak groups, 2 blocks, 129 bytes ====\nmlt : warning MLT001: 89 bytes in 1 blocks [^\n]*\n[^\n]*${location}windows_dll_call_exit.cpp[(]67[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: "
+  LIBRARIES windows_plugin global_plugin
+  PASS_REGEX "SCENARIO OK\n${call_exit_report}[[]mlt[]] exit report waits for 1 DLL[^\n]*\n${call_exit_report}"
   FAIL_REGEX ${late_errors})
 set_tests_properties(component.windows_dll_call_exit PROPERTIES TIMEOUT 60)
 # What a thread frees inside a Windows DLL once the exit gate closed is not listed.
