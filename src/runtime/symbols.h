@@ -3,7 +3,11 @@
 #include <cstdint>
 #include <optional>
 
+#include "core/crt_owner.h"
+
 namespace mlt::runtime {
+
+struct StaticModule;
 
 // Strings are never freed; an unknown part is an empty string, never nullptr.
 struct ResolvedFrame {
@@ -15,6 +19,13 @@ struct ResolvedFrame {
     std::uintptr_t offset;
     // mlt, CRT, STL or Windows code rather than the user's own.
     bool is_library;
+};
+
+// The functions a frame runs: those inlined at its address, innermost first, then its own.
+// Empty when the symbols are missing.
+struct FrameCode {
+    const core::CodeFrame* frames;
+    std::uint32_t count;
 };
 
 enum class SymbolWait { until_free, never };
@@ -34,6 +45,9 @@ public:
     // The Windows error that left DbgHelp without some modules, or without all of them.
     std::optional<std::uint32_t> error() const;
     ResolvedFrame resolve(const void* frame);
+    FrameCode code_at(const void* frame);
+    // True when the PDB made with the module is loaded, with its private symbols.
+    bool has_pdb(StaticModule& module);
     // Resolves one frame per module; that loads its PDB, so later lookups there load no DLL.
     void load_module(const void* frame);
     // From here on DbgHelp is only asked about modules whose PDB is loaded.

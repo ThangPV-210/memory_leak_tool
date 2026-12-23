@@ -5,6 +5,7 @@
 #include <corecrt_startup.h>
 #include <intrin.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -26,6 +27,7 @@
 #include "runtime/report.h"
 #include "runtime/runtime.h"
 #include "runtime/static_crt.h"
+#include "runtime/static_modules.h"
 
 namespace mlt::runtime {
 
@@ -97,15 +99,13 @@ Replacement replacements[max_replacements];
 std::size_t replacement_count = 0;
 // How many come before the HeapAlloc hooks, which not every module gets.
 std::size_t shared_replacement_count = 0;
+// The same hooks for modules with a static CRT, except that the heap ones never hold a thread.
+Replacement static_crt_replacements[max_replacements];
 // The hooks of Windows DLLs, which only keep the records right.
 Replacement record_drops[max_record_drops];
 std::size_t record_drop_count = 0;
 std::size_t patched_slot_count = 0;
 HMODULE loaded_modules[max_module_count];
-
-// Written once in DllMain, read-only afterwards. Paths are copied, as a module may be unloaded.
-std::string_view static_crt_paths[max_module_count];
-std::size_t static_crt_count = 0;
 
 // Written once, before any DLL notification.
 wchar_t windows_dir[MAX_PATH];
@@ -301,18 +301,14 @@ int __cdecl hooked_execute_onexit_table(_onexit_table_t* table) {
 // Global destructors run inside exit, so their frees must be tracked.
 template <std::size_t crt>
 [[noreturn]] void __cdecl hooked_exit(int status) {
-    if (release_reentry_guard()) {
-        leave_hook(current_hook_slot());
-    }
+    leave_running_hook();
     on_exit_called();
     real_crt[crt].exit(status);
 }
 
 // These end the process without the exe's exit report, so mlt.dll prints it when it detaches.
 void prepare_end_hook() {
-    if (release_reentry_guard()) {
-        leave_hook(current_hook_slot());
-    }
+    leave_running_hook();
     prepare_process_end();
 }
 
@@ -505,9 +501,13 @@ void resolve_crts(std::index_sequence<crt...>) {
 void add_heap_replacements() {
     Replacement heap_replacements[max_heap_replacements];
     std::size_t release_count = 0;
-    const std::size_t count = resolve_heap_hooks(heap_replacements, release_count);
+    const std::size_t count = resolve_heap_hooks(heap_replacements, release_count, GateMode::hold);
+    Replacement passing_replacements[max_heap_replacements];
+    resolve_heap_hooks(passing_replacements, release_count, GateMode::pass);
     shared_replacement_count = replacement_count + release_count;
+    std::copy_n(replacements, replacement_count, static_crt_replacements);
     for (std::size_t index = 0; index < count; ++index) {
+        static_crt_replacements[replacement_count] = passing_replacements[index];
         replacements[replacement_count++] = heap_replacements[index];
     }
     Replacement heap_record_drops[max_heap_record_drops];
@@ -579,20 +579,6 @@ bool is_static_crt_module(HMODULE module) {
            find_export<InittermFn>(module, "_initterm") == nullptr;
 }
 
-void add_static_crt_module(HMODULE module) {
-    char path[utf8_path_capacity];
-    const std::size_t length = copy_module_path(module, path);
-    const core::RawAllocator allocator = heap_allocator();
-    auto* const kept_path = static_cast<char*>(allocator.allocate(length, allocator.context));
-    std::string_view& entry = static_crt_paths[static_crt_count++];
-    if (kept_path == nullptr) {
-        entry = unknown_module;
-        return;
-    }
-    std::memcpy(kept_path, path, length);
-    entry = {kept_path, length};
-}
-
 // A CRT takes its own bookkeeping and the blocks of its malloc from HeapAlloc.
 // Both would be listed as leaks or listed twice, so such a module only gets the release hooks.
 bool is_crt_module(HMODULE module) {
@@ -600,14 +586,14 @@ bool is_crt_module(HMODULE module) {
 }
 
 // Returns the patched heap slots only, so banners keep their count.
-std::size_t patch_module(HMODULE module, bool is_system, bool& patched_onexit) {
+std::size_t patch_module(HMODULE module, bool is_system, bool has_static_crt,
+                         bool& patched_onexit) {
     const SlotWriter writer{&write_slot, nullptr};
     // Windows DLLs keep HeapAlloc blocks for the life of the process, or let ntdll free them.
-    // A static CRT gets its blocks from the HeapAlloc of its own module, like a shared one.
-    const bool hooks_heap_alloc = !is_system && !is_crt_module(module) &&
-                                  !links_static_crt(reinterpret_cast<const unsigned char*>(module));
+    const bool hooks_heap_alloc = !is_system && !is_crt_module(module);
     const PatchResult result =
-        patch_image(reinterpret_cast<unsigned char*>(module), replacements,
+        patch_image(reinterpret_cast<unsigned char*>(module),
+                    has_static_crt ? static_crt_replacements : replacements,
                     hooks_heap_alloc ? replacement_count : shared_replacement_count,
                     max_patched_slots - patched_slot_count, writer);
     if (result.status == PatchStatus::over_limit || result.status == PatchStatus::write_failed) {
@@ -716,7 +702,8 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
             continue;
         }
         bool patched_onexit = false;
-        const bool is_hooked = patch_module(module, is_system, patched_onexit) != 0;
+        const bool has_static_crt = is_static_crt_module(module);
+        const bool is_hooked = patch_module(module, is_system, has_static_crt, patched_onexit) != 0;
         if (is_hooked) {
             ++hooked_count;
         }
@@ -724,9 +711,8 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
         if (patched_onexit && module != exe_module && !is_system && runs_crt_dll_startup(module)) {
             add_pending(module);
         }
-        // A hooked heap call proves that the module uses the shared CRT.
-        if (!is_hooked && !is_system && is_static_crt_module(module)) {
-            add_static_crt_module(module);
+        if (!is_system && has_static_crt) {
+            add_static_module(module, is_hooked);
         }
     }
     return hooked_count;
@@ -804,10 +790,6 @@ bool is_running_exit_handlers() {
     } while (count == std::size(frames));
     return false;
 }
-
-std::size_t static_crt_module_count() { return static_crt_count; }
-
-std::string_view static_crt_module_path(std::size_t index) { return static_crt_paths[index]; }
 
 bool has_seen_unhooked_dll() { return unhooked_dll_seen; }
 

@@ -42,6 +42,13 @@ public:
     // Zeroed memory is a valid empty log; without memory the log is full from the start.
     void init(LateDrop* slots, std::size_t capacity);
 
+    // A block without a record: its own free then needs no entry, however often a thread does this.
+    void add_alloc(const void* ptr);
+    // True once for a block of add_alloc. Call it too when the address is about to get a record.
+    bool take_alloc(const void* ptr) {
+        return has_allocs_.load(std::memory_order_relaxed) && take_known_alloc(ptr);
+    }
+
     // begin_resize returns null when the log is full.
     void add_free(const void* ptr);
     LateDrop* begin_resize(const void* ptr);
@@ -92,6 +99,10 @@ public:
     }
 
 private:
+    static constexpr std::size_t alloc_slot_count = 8192;
+
+    std::atomic<const void*>& alloc_slot(const void* ptr);
+    bool take_known_alloc(const void* ptr);
     static constexpr std::uint32_t no_entry = UINT32_MAX;
 
     LateDrop* claim();
@@ -163,6 +174,9 @@ private:
     std::size_t read_count_ = 0;
     std::uint32_t first_unfinished_ = no_entry;
     std::atomic<std::size_t> claimed_count_{0};
+    std::atomic<bool> has_allocs_{false};
+    // A block pushed out by another one only costs an entry when it is freed.
+    std::atomic<const void*> allocs_[alloc_slot_count] = {};
     // Raised before the entry shows, so an entry that can be applied is never missed.
     std::atomic<std::size_t> open_count_{0};
 };

@@ -21,6 +21,7 @@ struct Options {
     std::uint64_t break_on_alloc = 0;
     bool hook_system_modules = false;
     bool quiet = false;
+    bool crt_blocks = false;
 };
 
 enum class OptionStatus { ok, missing_equals, unknown_key, invalid_value };

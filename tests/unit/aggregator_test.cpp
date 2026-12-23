@@ -110,3 +110,34 @@ TEST(Aggregator, ResetDropsGroupsAndFreesMemory) {
     }
     EXPECT_EQ(allocator.live_blocks, 0u);
 }
+
+TEST(Aggregator, MovesGroupToAnotherList) {
+    Aggregator source;
+    Aggregator target;
+    ASSERT_TRUE(source.reset(3));
+    ASSERT_TRUE(target.reset(3));
+    ASSERT_TRUE(source.add(fake_ptr(1), {10, 5, 1}));
+    ASSERT_TRUE(source.add(fake_ptr(2), {20, 6, 2}));
+    ASSERT_TRUE(source.add(fake_ptr(3), {30, 3, 1}));
+    ASSERT_TRUE(target.add(fake_ptr(4), {40, 4, 1}));
+    source.move_group(0, target);
+
+    ASSERT_EQ(target.group_count(), 1u);
+    const LeakGroup& moved = target.group(0);
+    EXPECT_EQ(moved.blocks, 3u);
+    EXPECT_EQ(moved.bytes, 80u);
+    EXPECT_EQ(moved.min_size, 10u);
+    EXPECT_EQ(moved.max_size, 40u);
+    EXPECT_EQ(moved.sample, fake_ptr(3));
+    EXPECT_EQ(target.total_blocks(), 3u);
+    EXPECT_EQ(target.total_bytes(), 80u);
+
+    // The last group took the free place, and new blocks still find both stacks.
+    ASSERT_EQ(source.group_count(), 1u);
+    EXPECT_EQ(source.group(0).stack_id, 2u);
+    EXPECT_EQ(source.total_bytes(), 20u);
+    ASSERT_TRUE(source.add(fake_ptr(5), {7, 7, 2}));
+    ASSERT_TRUE(source.add(fake_ptr(6), {8, 8, 1}));
+    EXPECT_EQ(source.group_count(), 2u);
+    EXPECT_EQ(source.group(0).blocks, 2u);
+}

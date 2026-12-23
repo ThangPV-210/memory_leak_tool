@@ -38,11 +38,13 @@ add_library(mlt SHARED
   heap_hooks.cpp
   heap_ids.cpp
   hooks_iat.cpp
+  leak_lists.cpp
   new_layer.cpp
   record_drop.cpp
   registry.cpp
   release_check.cpp
   report.cpp
+  static_modules.cpp
   symbols.cpp)
 add_library(mlt::mlt ALIAS mlt)
 target_include_directories(mlt PUBLIC ${PROJECT_SOURCE_DIR}/include)

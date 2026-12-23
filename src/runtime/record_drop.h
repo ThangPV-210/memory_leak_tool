@@ -38,6 +38,7 @@ void end_resize(const ResizedBlock& old_block, const void* ptr, const void* move
 // Makes the logged changes; tracked_ptr is the address about to get a new record, or null.
 void apply_open_late_drops(const void* tracked_ptr);
 inline void apply_late_drops(const void* tracked_ptr = nullptr) {
+    late_drops.take_alloc(tracked_ptr);
     if (late_drops.has_open()) {
         apply_open_late_drops(tracked_ptr);
     }

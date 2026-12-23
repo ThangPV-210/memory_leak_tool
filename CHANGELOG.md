@@ -4,9 +4,20 @@
 
 ### Known limitations
 
-- Leaks of modules built with `/MT` or `/MTd` are not listed; the report only warns with MLT005.
-  Blocks such a module takes straight from `HeapAlloc` are not listed either, as its CRT uses the same
-  import
+- A `/MT` module without a matching PDB gets blocks of its C runtime listed as leaks, each noted
+  `may belong to the C runtime`. Blocks from before the exe's global constructors are then only counted,
+  and leaks of globals in `init_seg(compiler)` or `init_seg(lib)` can be among them. Keep the PDB of
+  release builds; `/MTd` does not need it for this
+- In `/MT` and `/MTd` modules double frees, invalid frees and mismatched `new`/`free` are not reported
+- A `FILE*` that a `/MT` or `/MTd` module never closes counts as held by the C runtime, not as a leak;
+  with `/MTd` so does a `_locale_t`
+- Blocks that a `/MT` DLL frees in its destructors are listed when the DLL starts before mlt.dll; a line
+  names the DLL. Link `mlt::mlt` before it
+- With `/MTd`, a block from `mlt::new` that is released with `free` is listed as a leak
+- Packed modules, or others that hide their import table, are not tracked and there is no warning
+- Telling the C runtime's blocks apart makes a `/MT` program with a PDB exit more slowly: 28 ms after
+  `main` against 6.5 ms with `/MD`, for one that uses much of the C++ library
+- Tracking of `/MT` modules is untested on Windows 10
 - Modules that use an older shared CRT (`msvcrt.dll`, `msvcr120.dll` and other `msvcr*.dll`) are not
   tracked and there is no warning yet, so the report can still say `0 leak groups` when they leak
 - DLLs loaded while the program runs are not tracked
@@ -28,9 +39,9 @@
   unnoticed by that rule, so MLT003 can then be false
 - MLT003 and leaks can be false when a Windows DLL loaded after `mlt.dll` frees a block of the program;
   frees in Windows DLLs loaded before it are seen
-- While the process exits, mlt keeps up to 65,536 releases that other threads make inside Windows DLLs.
-  Past that, blocks they free are still listed as leaks and the report says so. The same holds when a
-  suspended thread keeps the lock of that log
+- While the process exits, mlt keeps up to 65,536 releases that other threads make inside Windows DLLs
+  and `/MT` modules. Past that, blocks they free are still listed as leaks and the report says so. The
+  same holds when a suspended thread keeps the lock of that log
 - Programs with a user DLL get a provisional exit report, taken before DLL destructors ran, when a thread
   killed at exit held a lock of the CRT or of Windows that a DLL destructor waits for. The report is still
   lost when the process ends where mlt cannot see it: `ExitProcess` called by a DLL loaded after mlt.dll or
@@ -91,7 +102,8 @@
   allocate or free no longer end the process on that lock
 - At the exe's exit point other threads are held at the hooks and in-flight CRT calls get one second
   to finish, so unjoined threads that call malloc or free no longer cost the exit report; a thread
-  that owns the loader lock is let through, since `ExitProcess` waits for that lock. On timeout the
+  that owns the loader lock is let through, since `ExitProcess` waits for that lock, and so is one in a
+  `/MT` module, whose C runtime may call the heap while it owns a lock the exit needs. On timeout the
   snapshot is printed at once if the debug CRT is loaded, otherwise the report still comes last
 - `report=msbuild` no longer calls the exit report skipped when the snapshot has no leaks
 - A user DLL unloaded by a live process after the exit point gets the full report, not the snapshot
@@ -136,8 +148,12 @@
 - `FetchContent` support: mlt leaves the parent project's settings, tests and install rules alone,
   and `mlt.dll` names its PDB without the build directory
 - `examples/basic`, plus VS Code tasks that build and run it
-- MLT005 names each user module that appears to link the CRT statically (`/MT`, `/MTd`). It is printed
-  in every report format, and the text report's header and summary say `incomplete`
+- Modules that link the CRT statically (`/MT`, `/MTd`) and load with the exe are tracked. Blocks that
+  belong to their C runtime are counted in one line instead of listed; `MLT_OPTIONS=crt_blocks=1` lists
+  them as notes. Blocks mlt cannot be sure of follow the leaks with a note
+- MLT005 names each such module that could not be hooked, and then the text report's header and summary
+  say `incomplete`, or that has no matching PDB or symbols to tell its C runtime apart. It is printed in
+  every report format
 - `[mlt] could not hook <path>` also goes to the debugger, unless `debugger_output=0`
 - `HeapAlloc`, `HeapReAlloc`, `HeapFree` and `HeapDestroy` are tracked on every heap; a block given back to
   the wrong heap is reported as MLT003 and the call is skipped

@@ -30,6 +30,8 @@ public:
     bool reset(std::uint32_t stack_count);
     // Returns false when the stack id is out of range.
     bool add(const void* ptr, const AllocRecord& record);
+    // Moves a group to the target, which has the same stack_count; the last group takes its index.
+    void move_group(std::size_t index, Aggregator& target);
     // Largest bytes first, then most blocks, then lowest stack id.
     void sort_by_bytes();
 
@@ -39,6 +41,7 @@ public:
     std::uint64_t total_bytes() const { return total_bytes_; }
 
 private:
+    LeakGroup& open_group(const LeakGroup& empty);
     void release();
 
     RawAllocator allocator_;
