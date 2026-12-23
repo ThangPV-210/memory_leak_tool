@@ -14,6 +14,8 @@ add_executable(mlt_unit_tests
   heap_table_test.cpp
   iat_patch_test.cpp
   late_drops_test.cpp
+  module_identity_test.cpp
+  module_list_test.cpp
   option_parser_test.cpp
   ptr_table_test.cpp
   registry_test.cpp

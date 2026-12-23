@@ -28,7 +28,6 @@ constexpr CrtHook all_crt_hooks[] = {
     CrtHook::exit,
 };
 constexpr std::size_t crt_hook_count = std::size(all_crt_hooks);
-constexpr std::size_t unlimited_slots = 1024;
 
 // Distinct addresses standing in for CRT exports and their hooks.
 char fake_exports[crt_hook_count];
@@ -158,10 +157,9 @@ private:
     std::vector<void*> written_values_;
 };
 
-PatchResult patch(FakeImage& image, RecordingWriter& writer,
-                  std::size_t slot_budget = unlimited_slots) {
+PatchResult patch(FakeImage& image, RecordingWriter& writer) {
     const std::vector<Replacement> replacements = crt_replacements();
-    return patch_image(image.base(), replacements.data(), replacements.size(), slot_budget,
+    return patch_image(image.base(), replacements.data(), replacements.size(),
                        writer.slot_writer());
 }
 
@@ -278,20 +276,19 @@ TEST(IatPatch, RollbackRestoresAllocatorsFirst) {
     EXPECT_TRUE(group_comes_first(restored_values, &is_allocator));
 }
 
-TEST(IatPatch, SkipsImageOverSlotBudget) {
-    const std::vector<std::vector<void*>> imports = two_dll_imports();
+// The number of patched slots used to be limited to 1024.
+TEST(IatPatch, PatchesImageWithMoreThan1024Slots) {
+    constexpr std::size_t import_count = 3000;
+    const std::vector<std::vector<void*>> imports = {
+        std::vector<void*>(import_count, export_of(CrtHook::free))};
     FakeImage image(imports);
     RecordingWriter writer;
-    const PatchResult result = patch(image, writer, two_dll_crt_slot_count - 1);
-    EXPECT_EQ(result.status, PatchStatus::over_limit);
-    EXPECT_TRUE(writer.written_values().empty());
-    expect_unchanged(image, imports);
-}
-
-TEST(IatPatch, PatchesImageFillingSlotBudget) {
-    FakeImage image(two_dll_imports());
-    RecordingWriter writer;
-    EXPECT_EQ(patch(image, writer, two_dll_crt_slot_count).status, PatchStatus::patched);
+    const PatchResult result = patch(image, writer);
+    EXPECT_EQ(result.status, PatchStatus::patched);
+    EXPECT_EQ(result.slot_count, import_count);
+    for (std::size_t index = 0; index < import_count; ++index) {
+        ASSERT_EQ(*image.slot(0, index), hook_of(CrtHook::free));
+    }
 }
 
 TEST(IatPatch, LeavesImageWithoutCrtImports) {
@@ -309,8 +306,8 @@ TEST(IatPatch, LeavesBufferWithoutPeHeaders) {
     alignas(IMAGE_DOS_HEADER) unsigned char not_an_image[sizeof(IMAGE_DOS_HEADER)] = {};
     const std::vector<Replacement> replacements = crt_replacements();
     RecordingWriter writer;
-    const PatchResult result = patch_image(not_an_image, replacements.data(), replacements.size(),
-                                           unlimited_slots, writer.slot_writer());
+    const PatchResult result =
+        patch_image(not_an_image, replacements.data(), replacements.size(), writer.slot_writer());
     EXPECT_EQ(result.status, PatchStatus::nothing_to_patch);
     EXPECT_TRUE(writer.written_values().empty());
 }
@@ -335,7 +332,7 @@ TEST(IatPatch, PatchesHeapApiReleasesBeforeHeapAlloc) {
     FakeImage image({{&heap_exports[1], &heap_exports[0]}});
     RecordingWriter writer;
     const PatchResult result =
-        patch_image(image.base(), heap_replacements, 2, unlimited_slots, writer.slot_writer());
+        patch_image(image.base(), heap_replacements, 2, writer.slot_writer());
     EXPECT_EQ(result.status, PatchStatus::patched);
     EXPECT_EQ(result.slot_count, 2u);
     // A module with only release hooks tracks nothing, so banners must not count it.

@@ -1,5 +1,5 @@
 # Import table logic without the Win32 writes, so unit tests run it on a fake image.
-add_library(mlt_iat_patch STATIC iat_patch.cpp static_crt.cpp)
+add_library(mlt_iat_patch STATIC iat_patch.cpp module_identity.cpp static_crt.cpp)
 target_include_directories(mlt_iat_patch PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(mlt_iat_patch PRIVATE mlt_compile_options)
 
@@ -25,6 +25,7 @@ add_library(mlt SHARED
   heap_hooks.cpp
   heap_ids.cpp
   hooks_iat.cpp
+  modules.cpp
   new_layer.cpp
   record_drop.cpp
   registry.cpp

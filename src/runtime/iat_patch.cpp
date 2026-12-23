@@ -81,8 +81,7 @@ const IMAGE_IMPORT_DESCRIPTOR* find_import_descriptors(const unsigned char* base
 }
 
 PatchResult patch_image(unsigned char* base, const Replacement* replacements,
-                        std::size_t replacement_count, std::size_t slot_budget,
-                        const SlotWriter& writer) {
+                        std::size_t replacement_count, const SlotWriter& writer) {
     const ReplacementTable table{replacements, replacement_count};
     PatchResult result{PatchStatus::nothing_to_patch, 0, 0, false};
     for_each_import_slot(base, [&](void** slot) {
@@ -100,10 +99,6 @@ PatchResult patch_image(unsigned char* base, const Replacement* replacements,
     });
     // All or none: a module with malloc hooked but free not would report false leaks.
     if (result.slot_count == 0) {
-        return result;
-    }
-    if (result.slot_count > slot_budget) {
-        result.status = PatchStatus::over_limit;
         return result;
     }
     if (!patch_slots(base, table, writer, false) || !patch_slots(base, table, writer, true)) {

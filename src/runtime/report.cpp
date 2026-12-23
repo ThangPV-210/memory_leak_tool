@@ -11,6 +11,7 @@
 #include "runtime/capture.h"
 #include "runtime/exit_gate.h"
 #include "runtime/hooks_iat.h"
+#include "runtime/modules.h"
 #include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
@@ -479,7 +480,7 @@ void write_banner(const ReportOutput& output, const RuntimeState& state) {
     banner.put("[mlt] active: stack_depth=");
     banner.put_decimal(state.options.stack_depth);
     banner.put(", hooked ");
-    banner.put_decimal(state.hooked_module_count);
+    banner.put_decimal(hooked_module_count());
     banner.put(" modules");
     emit_line(output, line, banner);
 }

@@ -2,16 +2,11 @@
 
 #include <windows.h>
 
-#include <cstddef>
-#include <string_view>
-
 namespace mlt::runtime {
 
-// Patches CRT heap imports in every loaded module but mlt.dll; returns the hooked count.
+// Patches CRT heap imports in every loaded module but mlt.dll.
 // Also patches _execute_onexit_table, to learn when each user DLL has run its destructors.
-std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules);
-// User DLLs whose global destructors have not run yet.
-std::size_t pending_dll_count();
+void install_iat_hooks(HMODULE self_module, bool hook_system_modules);
 // True when an import slot of the module holds the function's address.
 bool module_imports(HMODULE module, const void* function);
 // True when the module's CRT startup calls exit in a shared CRT DLL, hooked or not.

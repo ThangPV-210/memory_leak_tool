@@ -65,7 +65,7 @@ struct SlotWriter {
     void* context;
 };
 
-enum class PatchStatus { nothing_to_patch, over_limit, write_failed, patched };
+enum class PatchStatus { nothing_to_patch, write_failed, patched };
 
 struct PatchResult {
     PatchStatus status;
@@ -98,7 +98,6 @@ bool for_each_import_slot(unsigned char* base, Visitor visit) {
 
 // All or none: a failed write puts back every slot of the image that holds a hook.
 PatchResult patch_image(unsigned char* base, const Replacement* replacements,
-                        std::size_t replacement_count, std::size_t slot_budget,
-                        const SlotWriter& writer);
+                        std::size_t replacement_count, const SlotWriter& writer);
 
 }  // namespace mlt::runtime
