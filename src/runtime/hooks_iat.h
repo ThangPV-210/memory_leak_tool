@@ -13,9 +13,6 @@ bool module_imports(HMODULE module, const void* function);
 bool uses_shared_exit(HMODULE module);
 // True when a CRT is calling atexit handlers on this thread, so the thread holds its exit lock.
 bool is_running_exit_handlers();
-// User modules that seem to link the CRT statically, so none of their CRT calls can be hooked.
-std::size_t static_crt_module_count();
-std::string_view static_crt_module_path(std::size_t index);
 // True once the process has had a user DLL without hooks, even if it is unloaded by now.
 bool has_seen_unhooked_dll();
 
