@@ -637,6 +637,13 @@ target_compile_definitions(second_version_plugin PRIVATE SECOND_VERSION)
 add_mlt_scenario(replaced_dll SOURCES replaced_dll.cpp PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}replaced_plugin.cpp[(]14[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n    replaced_plugin.cpp[(]14[)] leak_in_first <- [^\n]*\nSummary: .*SCENARIO OK\n.*==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}replaced_plugin.cpp[(]8[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n    replaced_plugin.cpp[(]8[)] leak_in_second <- [^\n]*${location}replaced_plugin.cpp[(]14[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n    replaced_plugin.cpp[(]14[)] leak_in_first <- [^\n]*\nSummary: ")
 add_dependencies(scenario_replaced_dll first_version_plugin second_version_plugin)
 
+# A DLL with one heap import that mlt does not know is skipped whole.
+add_library(foreign_free_plugin SHARED foreign_free_plugin.cpp)
+target_link_libraries(foreign_free_plugin PRIVATE mlt_compile_options)
+add_mlt_scenario(foreign_free SOURCES foreign_free.cpp LIBRARIES foreign_free_plugin
+  PASS_REGEX "[[]mlt[]] could not hook [^\n]*foreign_free_plugin[.]dll\n[[]mlt[]] active: [^\n]*hooked 1 modules\n[[]mlt[]] MLT003 is partly off: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n.*SCENARIO OK"
+  FAIL_REGEX "48 bytes" "could not hook.*could not hook")
+
 # Threads load and unload DLLs while reports run.
 add_mlt_scenario(late_load_loop SOURCES late_load_loop.cpp
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}late_load_loop.cpp[(][0-9]+[)]: warning MLT001: 32 bytes in 1 blocks ")

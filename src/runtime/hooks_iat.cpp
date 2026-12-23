@@ -555,9 +555,11 @@ std::size_t patch_module(HMODULE module, std::string_view path, bool is_system,
                                   !links_static_crt(reinterpret_cast<const unsigned char*>(module));
     auto* const base = reinterpret_cast<unsigned char*>(module);
     const HookTable table = replacements.view(hooks_heap_alloc);
-    const PatchResult result = patch_image(base, table, writer);
-    if (result.status == PatchStatus::write_failed ||
-        (!is_system && has_unknown_heap_import(base, table))) {
+    // Such a module may free where mlt does not see it, so its blocks must not be tracked either.
+    const bool is_skipped = !is_system && has_unknown_heap_import(base, table);
+    const PatchResult result = is_skipped ? PatchResult{PatchStatus::nothing_to_patch, 0, 0, false}
+                                          : patch_image(base, table, writer);
+    if (is_skipped || result.status == PatchStatus::write_failed) {
         warn_not_hooked(path);
         unhooked_dll_seen = true;
     }
