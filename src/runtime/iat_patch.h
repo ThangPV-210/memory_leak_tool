@@ -7,7 +7,17 @@
 namespace mlt::runtime {
 
 // Allocate hooks are patched after the rest, so a tracked block never leaves through a raw free.
-enum class HookKind { release, allocate, query, onexit, exit, process_end };
+// The heap_api kinds are the Win32 heap functions; the other heap hooks are CRT functions.
+enum class HookKind {
+    release,
+    allocate,
+    query,
+    onexit,
+    exit,
+    process_end,
+    heap_api_release,
+    heap_api_allocate,
+};
 
 struct Replacement {
     void* original;
@@ -64,7 +74,8 @@ enum class PatchStatus { nothing_to_patch, over_limit, write_failed, patched };
 struct PatchResult {
     PatchStatus status;
     std::size_t slot_count;
-    // Only slots of functions that allocate, free or query blocks.
+    // Onexit, exit and process_end slots are left out, and heap_api_release ones, as they track no
+    // block.
     std::size_t heap_slot_count;
     bool imports_onexit;
 };

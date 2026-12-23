@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "core/heap_table.h"
 #include "core/ptr_table.h"
 #include "core/raw_allocator.h"
 #include "core/stats.h"
@@ -15,13 +16,17 @@ namespace mlt::runtime {
 bool init_registry();
 // Allocates from the private heap, never from the CRT.
 core::RawAllocator heap_allocator();
+// Its blocks are freed under mlt's own locks, so hooks must not touch it.
+bool is_private_heap(HANDLE heap);
 
 // True once ExitProcess has killed every other thread and started detaching DLLs.
 bool process_is_exiting();
 // Returns false at process shutdown when a killed thread still holds the lock.
 bool acquire_lock(SRWLOCK& lock);
 
-// Marks the thread as inside mlt; a nested guard reports entered() == false.
+// Marks the thread as inside mlt; returns false when it already was.
+bool enter_reentry_guard();
+// Holds that mark; a nested guard reports entered() == false.
 class ReentryGuard {
 public:
     ReentryGuard();
@@ -40,10 +45,15 @@ private:
 bool release_reentry_guard();
 
 bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id,
-                 core::BlockKind kind = core::BlockKind::malloc_block);
+                 core::BlockKind kind = core::BlockKind::malloc_block,
+                 std::uint16_t heap_id = core::unknown_heap_id);
 // Returns false for an untracked address and leaves the stats untouched.
 bool untrack_block(const void* ptr, core::AllocRecord* removed = nullptr);
 bool find_block(const void* ptr, core::AllocRecord& found);
+
+using BlockFilter = bool (*)(const core::AllocRecord& record, void* context);
+// Untracks every matching block; holds one shard lock at a time.
+void untrack_blocks(BlockFilter matches, void* context);
 
 using BlockVisitor = void (*)(const void* ptr, const core::AllocRecord& record, void* context);
 // Holds each shard lock in shared mode while visiting that shard.

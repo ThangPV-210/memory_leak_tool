@@ -23,4 +23,23 @@ private:
     HookSlot* slot_ = nullptr;
 };
 
+// HookGuard for hooks whose real call may raise: /EHsc then skips destructors, so the hook closes
+// it in __finally.
+struct HookCall {
+    bool entered;
+    HookSlot* slot;
+};
+
+inline HookCall open_hook() {
+    const bool entered = enter_reentry_guard();
+    return {entered, entered ? &enter_hook() : nullptr};
+}
+
+inline void close_hook(const HookCall& call) {
+    if (call.entered) {
+        leave_hook(*call.slot);
+        release_reentry_guard();
+    }
+}
+
 }  // namespace mlt::runtime

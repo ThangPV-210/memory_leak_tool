@@ -89,7 +89,15 @@ bool acquire_lock(SRWLOCK& lock) {
 
 core::RawAllocator heap_allocator() { return {&heap_allocate, &heap_deallocate, nullptr}; }
 
-ReentryGuard::ReentryGuard() : entered_(!inside_mlt) { inside_mlt = true; }
+bool is_private_heap(HANDLE heap) { return heap == private_heap; }
+
+bool enter_reentry_guard() {
+    const bool entered = !inside_mlt;
+    inside_mlt = true;
+    return entered;
+}
+
+ReentryGuard::ReentryGuard() : entered_(enter_reentry_guard()) {}
 
 ReentryGuard::~ReentryGuard() {
     if (entered_) {
@@ -103,9 +111,10 @@ bool release_reentry_guard() {
     return was_inside;
 }
 
-bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id, core::BlockKind kind) {
+bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id, core::BlockKind kind,
+                 std::uint16_t heap_id) {
     // The CPU clock orders blocks across threads without a counter they would fight over.
-    const core::AllocRecord record{size, __rdtsc(), stack_id, kind};
+    const core::AllocRecord record{size, __rdtsc(), stack_id, kind, 0, heap_id};
     Shard& shard = shard_of(ptr);
     if (!acquire_lock(shard.lock)) {
         return false;
@@ -150,6 +159,24 @@ bool untrack_block(const void* ptr, core::AllocRecord* removed) {
         *removed = record;
     }
     return true;
+}
+
+void untrack_blocks(BlockFilter matches, void* context) {
+    for (std::size_t index = 0; index < shard_count; ++index) {
+        Shard& shard = shards[index];
+        if (!acquire_lock(shard.lock)) {
+            return;
+        }
+        std::size_t removed_bytes = 0;
+        shard.table.erase_if(
+            [&](const core::AllocRecord& record) { return matches(record, context); },
+            [&](const core::AllocRecord& record) {
+                shard.counters.on_free();
+                removed_bytes += record.size;
+            });
+        ReleaseSRWLockExclusive(&shard.lock);
+        live_bytes.on_free(removed_bytes);
+    }
 }
 
 bool find_block(const void* ptr, core::AllocRecord& found) {

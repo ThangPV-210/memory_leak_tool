@@ -202,3 +202,34 @@ TEST(PtrTable, InsertReportsReplacedRecord) {
     EXPECT_EQ(replaced.seq, make_record(1).seq);
     EXPECT_EQ(table.size(), 1u);
 }
+
+TEST(PtrTable, EraseIfRemovesExactlyTheMatches) {
+    // Every load of the smallest table, so chains wrap around its end too.
+    for (std::size_t entry_count = 1; entry_count <= 89; ++entry_count) {
+        SCOPED_TRACE(entry_count);
+        PtrTable table;
+        for (std::size_t index = 0; index < entry_count; ++index) {
+            AllocRecord record = make_record(index);
+            record.heap_id = static_cast<std::uint16_t>(index % 3);
+            ASSERT_TRUE(table.insert(fake_ptr(index), record));
+        }
+        std::size_t erased_count = 0;
+        table.erase_if([](const AllocRecord& record) { return record.heap_id == 1; },
+                       [&](const AllocRecord& record) {
+                           EXPECT_EQ(record.heap_id, 1u);
+                           ++erased_count;
+                       });
+        EXPECT_EQ(erased_count, (entry_count + 1) / 3);
+        EXPECT_EQ(table.size(), entry_count - erased_count);
+        for (std::size_t index = 0; index < entry_count; ++index) {
+            EXPECT_EQ(table.find(fake_ptr(index)) != nullptr, index % 3 != 1) << index;
+        }
+    }
+}
+
+TEST(PtrTable, EraseIfOnEmptyTable) {
+    PtrTable table;
+    table.erase_if([](const AllocRecord&) { return true; },
+                   [](const AllocRecord&) { ADD_FAILURE() << "nothing to erase"; });
+    EXPECT_EQ(table.size(), 0u);
+}

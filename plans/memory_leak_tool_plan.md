@@ -175,7 +175,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 
 ### Sprint 5: HeapAlloc + module nạp động. Nhánh `feat/heap-and-loader-hooks`
 - **Việc cần làm:**
-  - Hook `HeapAlloc`, `HeapReAlloc`, `HeapFree`; bỏ qua heap riêng của mlt.
+  - (Xong, nhánh `feat/heap-alloc`) Hook `HeapAlloc`, `HeapReAlloc`, `HeapFree`, `HeapDestroy`; bỏ qua heap riêng của mlt. Lấy qua `GetProcAddress` thì chưa thấy.
   - `hooks_loader.cpp`: `LoadLibrary{A,W,ExA,ExW}` và `GetProcAddress`.
   - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật. Hai việc cần cho ca này đã xong: cửa chặn và ảnh chụp lúc thoát, và chỉ thử lấy lại lock khi process đã thật sự shutdown (scenario `delay_load_exit`).
   - Việc tồn đọng của báo cáo lúc thoát:

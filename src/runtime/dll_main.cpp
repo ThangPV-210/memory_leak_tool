@@ -3,6 +3,7 @@
 #include "core/formatter.h"
 #include "core/option_parser.h"
 #include "runtime/capture.h"
+#include "runtime/heap_ids.h"
 #include "runtime/hooks_iat.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
@@ -65,6 +66,7 @@ void initialize(HMODULE self_module) {
         return;
     }
     init_release_check(self_module);
+    init_heap_ids();
     state.hooked_module_count = install_iat_hooks(self_module, state.options.hook_system_modules);
     state.is_active = true;
 }

@@ -4,6 +4,7 @@ add_library(mlt_core STATIC
   error_log.cpp
   formatter.cpp
   freed_table.cpp
+  heap_table.cpp
   option_parser.cpp
   ptr_table.cpp
   raw_allocator.cpp

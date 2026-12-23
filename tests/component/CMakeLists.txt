@@ -535,6 +535,25 @@ static_crt_warning(warning scenario_static_crt_new_layer.exe)
 add_mlt_scenario(static_crt_new_layer SOURCES global_ctor_leak.cpp LIBRARIES mlt::new STATIC_CRT
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 0 modules\n${warning}==== mlt: 1 leak groups, 1 blocks, 72 bytes [(]incomplete[)] ====${location}global_ctor_leak.cpp[(](6|9)[)]: warning MLT001: 72 bytes [^\n]*\n[^\n]*\n${incomplete_summary}$")
 
+# Blocks from a /MD DLL are released in a /MT module, a DLL first and then the exe itself.
+# The /MT module's own HeapAlloc blocks, and those of its CRT, stay unlisted.
+add_library(heap_owner_plugin SHARED heap_owner_plugin.cpp)
+target_link_libraries(heap_owner_plugin PRIVATE mlt_compile_options)
+keep_pdb(heap_owner_plugin)
+add_library(static_crt_release_plugin SHARED static_crt_release.cpp)
+target_link_libraries(static_crt_release_plugin PRIVATE mlt_compile_options)
+keep_pdb(static_crt_release_plugin)
+use_static_crt(static_crt_release_plugin)
+set(resized_leak "==== mlt: 1 leak groups, 1 blocks, 300,000 bytes [(]incomplete[)] ====${location}static_crt_release.cpp[(]12[)]: warning MLT001: 300,000 bytes in 1 blocks [^\n]*\n[^\n]*\n${incomplete_summary}SCENARIO OK\n")
+static_crt_warning(warning static_crt_release_plugin.dll)
+add_mlt_scenario(static_crt_dll_release SOURCES static_crt_release_main.cpp
+  LIBRARIES static_crt_release_plugin heap_owner_plugin
+  PASS_REGEX "^[[]mlt[]] active: [^\n]*, hooked 2 modules\n${warning}${resized_leak}")
+static_crt_warning(warning scenario_static_crt_exe_release.exe)
+add_mlt_scenario(static_crt_exe_release SOURCES static_crt_release_main.cpp static_crt_release.cpp
+  LIBRARIES heap_owner_plugin STATIC_CRT
+  PASS_REGEX "^[[]mlt[]] active: [^\n]*, hooked 1 modules\n${warning}${resized_leak}")
+
 # None of these DLLs has a static CRT, and neither has kernel32, which has the same imports.
 add_library(resource_only SHARED resource_only.rc)
 set_target_properties(resource_only PROPERTIES LINKER_LANGUAGE CXX)
@@ -624,6 +643,104 @@ add_mlt_scenario(dll_mismatch SOURCES dll_mismatch.cpp LIBRARIES boundary_plugin
 # Only the block whose nested realloc failed is still alive.
 add_mlt_scenario(reserve_handler SOURCES reserve_handler.cpp LIBRARIES mlt::new
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 77 bytes ====\n.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+
+# Win32 heap functions, on the process heap and on private ones.
+add_mlt_scenario(heap_alloc_leak SOURCES heap_alloc_leak.cpp
+  PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 120 bytes ====${location}heap_alloc_leak.cpp[(]12[)]: warning MLT001: 56 bytes in 1 blocks [(]56 B each[)]\n    heap_alloc_leak.cpp[(]12[)] main${location}heap_alloc_leak.cpp[(]11[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    heap_alloc_leak.cpp[(]11[)] main${location}heap_alloc_leak.cpp[(]10[)]: warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]\n    heap_alloc_leak.cpp[(]10[)] main\nSummary: [^\n]* 6 allocations\n.*SCENARIO OK")
+# The same through api-ms-win-core-heap-l1-1-0, whose HeapFree and HeapDestroy have other addresses.
+add_mlt_scenario(heap_api_set_leak SOURCES heap_alloc_leak.cpp LIBRARIES OneCore_apiset.lib
+  PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 120 bytes ====${location}heap_alloc_leak.cpp[(]12[)]: .*Summary: [^\n]* 6 allocations\n.*SCENARIO OK")
+# Resized blocks are listed where HeapReAlloc was called, a block it could not grow where it came from.
+add_mlt_scenario(heap_realloc SOURCES heap_realloc.cpp
+  PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 200,128 bytes ====${location}heap_realloc.cpp[(]10[)]: warning MLT001: 200,000 bytes in 1 blocks [^\n]*\n[^\n]*${location}heap_realloc.cpp[(]14[)]: warning MLT001: 80 bytes in 1 blocks [^\n]*\n[^\n]*${location}heap_realloc.cpp[(]17[)]: warning MLT001: 48 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: .*SCENARIO OK")
+set(heap_destroy_regex "==== mlt: 3 leak groups, 3 blocks, 264 bytes ====${location}heap_destroy.cpp[(]45[)]: warning MLT001: 104 bytes in 1 blocks [^\n]*\n[^\n]*${location}heap_destroy.cpp[(]43[)]: warning MLT001: 88 bytes in 1 blocks [^\n]*\n[^\n]*${location}heap_destroy.cpp[(]35[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: .*SCENARIO OK")
+add_mlt_scenario(heap_destroy SOURCES heap_destroy.cpp PASS_REGEX "${heap_destroy_regex}")
+add_mlt_scenario(heap_api_set_destroy SOURCES heap_destroy.cpp LIBRARIES OneCore_apiset.lib
+  PASS_REGEX "${heap_destroy_regex}")
+# HeapDestroy then runs the hook of kernelbase inside the hook of the exe.
+add_test(NAME component.heap_destroy_system COMMAND scenario_heap_destroy)
+set_tests_properties(component.heap_destroy_system PROPERTIES TIMEOUT 60
+  ENVIRONMENT "MLT_OPTIONS=hook_system_modules=1"
+  PASS_REGULAR_EXPRESSION "${heap_destroy_regex}"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;could not hook")
+add_mlt_scenario(heap_native_api SOURCES heap_native_api.cpp LIBRARIES ntdll.lib
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}heap_native_api.cpp[(]16[)]: warning MLT001: 24 bytes in 1 blocks .*SCENARIO OK")
+# Seven calls on a heap that does not own the block, or with free and realloc on a private heap's block.
+set(wrong_heap_regex "==== mlt: 1 leak groups, 1 blocks, 88 bytes ====${location}heap_wrong_heap.cpp[(]57[)]: warning MLT001: 88 bytes in 1 blocks [^\n]*\n    heap_wrong_heap.cpp[(]57[)] main")
+foreach(entry "31;40;HeapAlloc;HeapFree"
+              "35;48;HeapAlloc;HeapFree"
+              "39;56;HeapAlloc;HeapReAlloc"
+              "43;64;malloc;HeapFree"
+              "47;72;HeapAlloc;free"
+              "51;80;HeapAlloc;realloc"
+              "58;88;HeapAlloc;HeapFree")
+  list(GET entry 0 line)
+  list(GET entry 1 size)
+  list(GET entry 2 kind)
+  list(GET entry 3 form)
+  math(EXPR alloc_line "${line} - 1")
+  expect_error(wrong_heap_regex heap_wrong_heap.cpp ${line}
+    "MLT003: mismatched free of ${address} [(]${size} B from ${kind} at heap_wrong_heap.cpp[(]${alloc_line}[)], freed with ${form} on a heap that does not own it[)]")
+endforeach()
+add_mlt_scenario(heap_wrong_heap SOURCES heap_wrong_heap.cpp
+  PASS_REGEX "${wrong_heap_regex}\nSummary: [^\n]* 7 errors\nSCENARIO OK")
+# The debug CRT puts a header in front of its blocks, so there these pairs are real errors.
+add_mlt_scenario(heap_crt_mix SOURCES heap_crt_mix.cpp CONFIGURATIONS Release
+  PASS_REGEX "${clean_header}\nSummary: [^\n]*\nSCENARIO OK" FAIL_REGEX "MLT00")
+# The malloc blocks are listed only if the raising calls gave the hook guard back.
+add_mlt_scenario(heap_exceptions SOURCES heap_exceptions.cpp LIBRARIES global_plugin
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 3 leak groups, 3 blocks, 120 bytes ====\n[^\n]*heap_exceptions.cpp[(][0-9]+[)]: warning MLT001: 56 bytes .*heap_exceptions.cpp[(][0-9]+[)]: warning MLT001: 40 bytes .*heap_exceptions.cpp[(][0-9]+[)]: warning MLT001: 24 bytes "
+  FAIL_REGEX "still inside a CRT call")
+# Only the block whose nested HeapReAlloc failed is still alive and tracked.
+add_mlt_scenario(heap_nested_call SOURCES heap_nested_call.cpp
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n.*SCENARIO OK")
+add_mlt_scenario(heap_once SOURCES heap_once.cpp LIBRARIES ole32.lib
+  PASS_REGEX "==== mlt: 2 leak groups, 2 blocks, 3,579 bytes ====\n.*heap_once.cpp[(]13[)] main\n.*heap_once.cpp[(]12[)] main\n.*SCENARIO OK")
+# With Windows modules hooked too, malloc reaches the hooks of ucrtbase's own HeapAlloc import.
+add_test(NAME component.heap_once_system COMMAND scenario_heap_once)
+set_tests_properties(component.heap_once_system PROPERTIES TIMEOUT 60
+  ENVIRONMENT "MLT_OPTIONS=hook_system_modules=1:max_groups=0"
+  PASS_REGULAR_EXPRESSION "heap_once.cpp[(]13[)]: warning MLT001: 2,345 bytes in 1 blocks .*heap_once.cpp[(]12[)]: warning MLT001: 1,234 bytes in 1 blocks .*SCENARIO OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;could not hook;error MLT;heap_once.cpp[(]1[79][)];1,234 bytes[^=]*1,234 bytes")
+add_mlt_scenario(heap_threads SOURCES heap_threads.cpp
+  PASS_REGEX "==== mlt: 2 leak groups, 1,200 blocks, 41,600 bytes ====${location}heap_threads.cpp[(]39[)]: warning MLT001: 32,000 bytes in 800 blocks .*${location}heap_threads.cpp[(]29[)]: warning MLT001: 9,600 bytes in 400 blocks .*SCENARIO OK")
+add_library(release_only_plugin SHARED release_only_plugin.cpp)
+target_link_libraries(release_only_plugin PRIVATE mlt_compile_options)
+keep_pdb(release_only_plugin)
+add_mlt_scenario(heap_release_only SOURCES heap_release_only.cpp LIBRARIES release_only_plugin
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 300,000 bytes ====${location}release_only_plugin.cpp[(]15[)]: warning MLT001: 300,000 bytes in 1 blocks .*SCENARIO OK")
+add_mlt_scenario(heap_stale_record SOURCES heap_stale_record.cpp
+  PASS_REGEX "${clean_header}\nSummary: [^\n]*\nSCENARIO OK" FAIL_REGEX "MLT00")
+add_mlt_scenario(heap_stale_aligned SOURCES heap_stale_aligned.cpp
+  PASS_REGEX "SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+set(failed_calls_regex "${clean_header}")
+expect_error(failed_calls_regex heap_failed_calls.cpp 29
+  "MLT003: mismatched free of ${address} [(]56 B from HeapAlloc at heap_failed_calls.cpp[(]27[)], freed with HeapFree on a heap that does not own it[)]")
+expect_error(failed_calls_regex heap_failed_calls.cpp 32
+  "MLT003: mismatched free of ${address} [(]56 B from HeapAlloc at heap_failed_calls.cpp[(]27[)], freed with HeapReAlloc on a heap that does not own it[)]")
+expect_error(failed_calls_regex heap_failed_calls.cpp 42
+  "MLT003: mismatched free of ${address} [(]72 B from HeapAlloc at heap_failed_calls.cpp[(]41[)], freed with _aligned_free on a heap that does not own it[)]")
+add_mlt_scenario(heap_failed_calls SOURCES heap_failed_calls.cpp
+  PASS_REGEX "${failed_calls_regex}\nSummary: [^\n]* 3 errors\nSCENARIO OK")
+# The block of a heap whose end mlt missed stays listed; the malloc block shows that hooks still work.
+add_mlt_scenario(heap_destroy_raise SOURCES heap_destroy_raise.cpp
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n.*SCENARIO OK")
+add_test(NAME component.heap_destroy_raise_dead COMMAND scenario_heap_destroy_raise dead)
+set_tests_properties(component.heap_destroy_raise_dead PROPERTIES
+  PASS_REGULAR_EXPRESSION "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n.*SCENARIO OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+add_test(NAME component.heap_destroy_raise_unseen COMMAND scenario_heap_destroy_raise unseen)
+set_tests_properties(component.heap_destroy_raise_unseen PROPERTIES
+  PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 72 bytes ====\n.*SCENARIO OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+# The killed thread still owns the lock that HeapDestroy takes in the DLL's detach.
+add_library(heap_detach_plugin SHARED heap_detach_plugin.cpp)
+target_link_libraries(heap_detach_plugin PRIVATE mlt_compile_options)
+add_mlt_scenario(heap_orphan_lock SOURCES heap_orphan_lock.cpp LIBRARIES heap_detach_plugin
+  PASS_REGEX "SCENARIO OK\n.*heap destroyed on detach\n")
+set_tests_properties(component.heap_stale_aligned component.heap_destroy_raise
+  component.heap_destroy_raise_dead component.heap_destroy_raise_unseen component.heap_orphan_lock
+  PROPERTIES TIMEOUT 30)
 
 # DbgHelp may need the loader lock, whose owner may wait for the CRT's exit lock, so exit loads the
 # symbols before it takes that lock.
