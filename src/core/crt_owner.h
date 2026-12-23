@@ -46,14 +46,15 @@ public:
     // calls_next is false when the frame's call does not lead to the frame before it: a tail call
     // has removed a frame in between, maybe one of the user's. Returns true once decided.
     bool add(const CodeFrame& frame, bool calls_next);
+    // False once calls_next no longer matters.
+    bool needs_call_check() const { return !has_entry_ && !lost_frame_; }
     // The stack ended, or left the module.
     BlockOwner finish();
 
 private:
     bool decide(BlockOwner owner);
 
-    CodeFrame allocating_{};  // The CRT function that called the allocator.
-    CodeFrame entry_{};       // The outermost CRT function so far.
+    CodeFrame entry_{};  // The outermost CRT function so far.
     bool has_entry_ = false;
     bool lost_frame_ = false;
     bool is_decided_ = false;

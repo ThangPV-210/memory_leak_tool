@@ -158,11 +158,12 @@ bool is_locale_state(std::string_view function) {
     return false;
 }
 
-BlockOwner owner_of(const CodeFrame& allocating, const CodeFrame& entry) {
-    if (is_any(allocating.function, keeping_functions) ||
-        ends_with_any(allocating.file, keeping_sources)) {
-        return BlockOwner::crt;
-    }
+bool keeps_block(const CodeFrame& allocating) {
+    return is_any(allocating.function, keeping_functions) ||
+           ends_with_any(allocating.file, keeping_sources);
+}
+
+BlockOwner owner_of(const CodeFrame& entry) {
     if (ends_with_any(entry.file, giving_sources) || is_any(entry.function, giving_functions)) {
         return BlockOwner::user;
     }
@@ -246,8 +247,11 @@ bool OwnerSearch::add(const CodeFrame& frame, bool calls_next) {
                 return decide(BlockOwner::unknown);
             }
             if (!has_entry_) {
-                allocating_ = frame;
                 has_entry_ = true;
+                // Such a block stays in the CRT, whoever called.
+                if (keeps_block(frame)) {
+                    return decide(BlockOwner::crt);
+                }
             }
             entry_ = frame;
             return false;
@@ -264,7 +268,7 @@ BlockOwner OwnerSearch::finish() {
     if (is_decided_) {
         return owner_;
     }
-    return has_entry_ ? owner_of(allocating_, entry_) : BlockOwner::unknown;
+    return has_entry_ ? owner_of(entry_) : BlockOwner::unknown;
 }
 
 }  // namespace mlt::core

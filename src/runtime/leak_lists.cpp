@@ -147,7 +147,7 @@ core::BlockOwner find_owner(SymbolSession& symbols, const StaticModule& module,
         if (code.count == 0) {
             break;
         }
-        const bool is_direct = calls_next(symbols, frames, index);
+        const bool is_direct = !search.needs_call_check() || calls_next(symbols, frames, index);
         for (std::uint32_t inlined = 0; inlined < code.count; ++inlined) {
             if (search.add(code.frames[inlined], is_direct)) {
                 return search.finish();
