@@ -363,7 +363,7 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   (commit) của chương trình ngay từ lúc khởi động. Bảng đầy thì báo cáo có dòng `[mlt] other threads freed more
   than 65,536 blocks ...`: vài leak trong đó có thể là giả, và `MLT003` bị tắt một phần như khi có DLL chưa được hook.
   Nếu một thread bị treo (`SuspendThread`) đúng lúc nó đang giữ khóa của bảng này, thread đang thoát chờ tối đa 1 giây rồi
-  chạy tiếp mà không làm theo bảng nữa; báo cáo khi đó có dòng `[mlt] a stopped thread holds an mlt lock ...`.
+  chạy tiếp mà không làm theo bảng nữa; báo cáo khi đó có dòng `[mlt] a stopped thread held an mlt lock ...`.
 - Thread chết ngay trong lời gọi CRT đã hook (`ExitThread` trong new handler, `TerminateThread`) vẫn bị
   tính là đang dở, nên lúc thoát mlt chờ đủ 1 giây.
 - Cửa chặn đó không phủ module không được hook (module hệ thống, DLL nạp sau `mlt.dll`, module bị bỏ

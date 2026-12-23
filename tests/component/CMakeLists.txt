@@ -916,12 +916,19 @@ add_mlt_scenario(windows_dll_late_full SOURCES windows_dll_late_full.cpp
   FAIL_REGEX ${late_errors})
 set_tests_properties(component.windows_dll_late_full PROPERTIES TIMEOUT 60)
 # A thread is suspended while it holds the lock of the log: the exiting thread goes on without it.
+set(late_lock_notice "[[]mlt[]] a stopped thread held an mlt lock, so mlt missed some frees while the process was exiting[;] some leaks listed here may be false\n")
 add_mlt_scenario(windows_dll_late_lock SOURCES windows_dll_late_lock.cpp
-  LIBRARIES windows_plugin global_plugin
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*[[]mlt[]] a stopped thread holds an mlt lock, so mlt missed some frees while the process was exiting[;] some leaks listed here may be false\nSummary: .*[[]mlt[]] a terminated thread holds an mlt lock[;] printing a snapshot "
-  FAIL_REGEX "exit report skipped")
+  LIBRARIES windows_plugin global_plugin mlt::new
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*${late_lock_notice}Summary: .*[[]mlt[]] a terminated thread holds an mlt lock[;] printing a snapshot "
+  FAIL_REGEX "exit report skipped" "MLT00[2-9]: ")
 use_lock_holder(scenario_windows_dll_late_lock)
-set_tests_properties(component.windows_dll_late_lock PROPERTIES TIMEOUT 60)
+# The same thread runs on afterwards, but its old entries no longer touch the records.
+add_test(NAME component.windows_dll_late_lock_resumed COMMAND scenario_windows_dll_late_lock resume)
+set_tests_properties(component.windows_dll_late_lock_resumed PROPERTIES
+  PASS_REGULAR_EXPRESSION "resumed\n[[]mlt[]] active: .* 200,000 bytes in 1 blocks .*${late_lock_notice}Summary: "
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;printing a snapshot;MLT00[2-9]: ")
+set_tests_properties(component.windows_dll_late_lock component.windows_dll_late_lock_resumed
+  PROPERTIES TIMEOUT 60)
 # A DLL destructor waits for a lock that a killed thread holds, so Windows ends the process at once.
 # mlt then prints the report it took before the destructors, which still lists the 48 B block.
 add_library(lock_waiting_plugin SHARED lock_waiting_plugin.cpp)

@@ -593,7 +593,7 @@ void write_missed_drops(const ReportOutput& output) {
     char line[line_capacity];
     core::Formatter notice(line, text_capacity);
     if (is_late_drop_lock_stuck()) {
-        notice.put("[mlt] a stopped thread holds an mlt lock, so mlt missed some frees");
+        notice.put("[mlt] a stopped thread held an mlt lock, so mlt missed some frees");
     } else {
         notice.put("[mlt] other threads freed more than ");
         notice.put_thousands(late_drop_capacity);

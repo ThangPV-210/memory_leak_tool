@@ -16,28 +16,40 @@ namespace {
 // Taken before any other mlt lock that the log needs.
 SRWLOCK late_lock = SRWLOCK_INIT;
 constexpr ULONGLONG longest_late_lock_wait_ms = 1000;
-// The last caller gave up waiting; later ones only try once, until one gets the lock.
+// Never cleared: a caller went on without the log, so an old entry could hit a newer record.
 std::atomic<bool> late_lock_stuck{false};
 
 // A suspended thread may own the lock for good, so a live process never waits for long.
 bool acquire_late_lock() {
+    if (late_lock_stuck) {
+        return false;
+    }
     if (process_is_exiting()) {
         return acquire_lock(late_lock);
     }
-    const ULONGLONG wait_ms = late_lock_stuck ? 0 : longest_late_lock_wait_ms;
-    const bool acquired = try_lock_until(late_lock, GetTickCount64() + wait_ms);
-    late_lock_stuck = !acquired;
-    return acquired;
+    if (try_lock_until(late_lock, GetTickCount64() + longest_late_lock_wait_ms)) {
+        return true;
+    }
+    late_lock_stuck = true;
+    return false;
 }
 
+// Changes nothing once the log is given up, in case the thread that held the lock runs on.
 struct RegistryTarget {
-    bool erase(const void* ptr, core::AllocRecord& record) { return erase_record(ptr, &record); }
+    bool erase(const void* ptr, core::AllocRecord& record) {
+        return !late_lock_stuck && erase_record(ptr, &record);
+    }
 
     void insert(const void* ptr, std::size_t size, const core::AllocRecord& record) {
-        insert_record(ptr, size, record.stack_id, record.kind, record.heap_id);
+        if (!late_lock_stuck) {
+            insert_record(ptr, size, record.stack_id, record.kind, record.heap_id);
+        }
     }
 
     void apply_heap(const void* address, core::LateDropState state) {
+        if (late_lock_stuck) {
+            return;
+        }
         const HANDLE heap = const_cast<void*>(address);
         if (state != core::LateDropState::heap_dying || begin_heap_destroy(heap)) {
             end_heap_destroy(heap, state != core::LateDropState::heap_kept);
@@ -124,7 +136,6 @@ void finish_late_drops() {
     RegistryTarget target;
     late_drops.apply(target, nullptr);
     late_drops.drop_unfinished();
-    late_lock_stuck = false;
 }
 
 bool wait_for_late_drop_lock(ULONGLONG deadline) { return wait_until_free(late_lock, deadline); }
