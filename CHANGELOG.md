@@ -23,16 +23,29 @@
 - Once the process has had a user DLL without hooks, even one unloaded since, MLT003 only covers
   aligned blocks freed as plain ones, the reverse, and `delete` or `free` on a `new T[n]` array with
   destructors; other `new`/`free`, `malloc`/`delete` and `new`/`delete[]` mismatches are no longer
-  reported. MLT002 and MLT004 are not affected
+  reported. MLT002 and MLT004 are not affected. The report then says `MLT003 is partly off`
 - A user DLL below `C:\Windows`, or a process with more than 1024 modules, goes unnoticed by that
   rule, so MLT003 can then be false
 - MLT003 can be false when a Windows DLL frees a block of the program, e.g. `msvcp140.dll` deleting
   the table of a `std::ctype<char>` built with `del=true`, and `free` later gets a block mlt did not
   see allocated at that address; `MLT_OPTIONS=hook_system_modules=1` avoids it
-- Debug builds can lose the exit report when another thread is ending, or is inside `fopen`, `fclose`
-  or `fprintf`, as the process exits
-- A report printed from `FreeLibrary` during exit and a concurrent `mlt_report()` may wait for each
-  other; found by reading the code, not reproduced
+- Programs with a user DLL can lose the exit report, in Debug and Release, when another thread is in
+  `setlocale`, loads or unloads a DLL, or prints to `stderr` while a DLL's destructor does too, as the
+  process exits; in Debug also when it is ending, inside `fopen`, `fclose` or `fprintf`, or allocates
+  where mlt has no hook. Killed with a lock of the CRT or of Windows held, it makes Windows end the
+  process before mlt can print. Join every thread before exiting
+- When `exit` is not called through mlt's hook, e.g. by a DLL loaded after mlt.dll, or comes from
+  `DllMain` during another thread's `mlt_report()`, the exit report has only `module+0xOFFSET` and no
+  snapshot to fall back on; a line says why. If an `atexit` handler then calls `exit` again while another
+  thread unloads a DLL, the CRT hangs after the report, with or without mlt; from a `thread_local`
+  destructor, it hangs before the report
+- Blocks allocated after `exit` has started, in a DLL that had no live block or error before, show only
+  `module+0xOFFSET`
+- The summary's peak is usually within 1 MB, but can be further off with more than 16 threads: 0.66 MB
+  at most under real load, 1.19 MB with 40 threads ordered by hand
+- When `FreeLibrary` unloads the last awaited DLL while another thread is in `mlt_report()`, the exit
+  report prints after the DLL is gone, so blocks its destructors allocated show bare addresses without
+  the DLL's name
 - No detection of buffer overruns or use after free
 - `min_bytes`, `exitcode`, `break_on_alloc` and `quiet` are parsed but have no effect;
   `mlt_set_option`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable` and the
@@ -72,10 +85,12 @@
   to finish, so unjoined threads that call malloc or free no longer cost the exit report; a thread
   that owns the loader lock is let through, since `ExitProcess` waits for that lock. On timeout the
   snapshot is printed at once if the debug CRT is loaded, otherwise the report still comes last
-- With the debug CRT the exit report can still be lost when another thread is ending, or is inside
-  `fopen`, `fclose` or `fprintf`, as the process exits
 - `report=msbuild` no longer calls the exit report skipped when the snapshot has no leaks
 - A user DLL unloaded by a live process after the exit point gets the full report, not the snapshot
+- `FreeLibrary` during exit no longer deadlocks with a concurrent `mlt_report()`; the exit report then
+  prints when the process ends
+- Exit no longer deadlocks with a thread that loads or unloads a DLL: the exit report's symbols are
+  loaded before `exit` takes the CRT's exit lock
 - Hooks hold the reentry guard across the real CRT call and reports hold it throughout, so a hook
   nested inside the CRT only passes through; `exit` is hooked to drop the guard, so global
   destructors stay tracked when a CRT callback such as a new handler calls `exit`
@@ -101,7 +116,7 @@
 - Room for 65,536 remembered frame sizes (512 KB); a DLL load or unload skips the clear when none are
   stored
 - 256 registry shards, starting at 128 slots each; the summary's peak is now approximate, printed as
-  `peak about X (within 1.0 MB)`, while leaked blocks and bytes stay exact
+  `peak about X (usually within 1.0 MB)`, while leaked blocks and bytes stay exact
 - `bench_alloc` (`MLT_BUILD_BENCH`) times malloc/free with and without mlt; see `docs/perf.md`
 - `cmake --install` and `find_package(mlt)`: Debug and Release share one prefix, `mlt.pdb` is the
   separate `symbols` component, and the package does not depend on the build tree

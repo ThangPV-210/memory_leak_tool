@@ -284,6 +284,7 @@ template <std::size_t crt>
     if (release_reentry_guard()) {
         leave_hook(current_hook_slot());
     }
+    prepare_exit_symbols();
     real_crt[crt].exit(status);
 }
 
@@ -544,6 +545,14 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
     return hooked_count;
 }
 
+const void* function_start(const void* address) {
+    DWORD64 image_base = 0;
+    const RUNTIME_FUNCTION* const function =
+        RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(address), &image_base, nullptr);
+    return function == nullptr ? nullptr
+                               : reinterpret_cast<const void*>(image_base + function->BeginAddress);
+}
+
 }  // namespace
 
 std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
@@ -574,6 +583,39 @@ std::size_t pending_dll_count() {
 bool module_imports(HMODULE module, const void* function) {
     return !for_each_import_slot(reinterpret_cast<unsigned char*>(module),
                                  [function](void** slot) { return *slot != function; });
+}
+
+bool uses_shared_exit(HMODULE module) {
+    AcquireSRWLockShared(&patch_lock);
+    bool found = false;
+    for (std::size_t index = 0; index < replacement_count && !found; ++index) {
+        const Replacement& entry = replacements[index];
+        found = entry.kind == HookKind::exit &&
+                (module_imports(module, entry.original) || module_imports(module, entry.hook));
+    }
+    ReleaseSRWLockShared(&patch_lock);
+    return found;
+}
+
+bool is_running_exit_handlers() {
+    void* frames[64];
+    DWORD skipped = 0;
+    USHORT count = 0;
+    do {
+        count =
+            CaptureStackBackTrace(skipped, static_cast<DWORD>(std::size(frames)), frames, nullptr);
+        for (USHORT index = 0; index < count; ++index) {
+            const void* const start = function_start(frames[index]);
+            for (const CrtFunctions& real : real_crt) {
+                if (start != nullptr &&
+                    start == reinterpret_cast<const void*>(real.execute_onexit_table)) {
+                    return true;
+                }
+            }
+        }
+        skipped += count;
+    } while (count == std::size(frames));
+    return false;
 }
 
 std::size_t static_crt_module_count() { return static_crt_count; }
