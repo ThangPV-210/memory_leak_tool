@@ -1116,6 +1116,14 @@ foreach(end _exit _Exit quick_exit ExitProcess plugin)
   add_trapped_exit_test(static_crt_${end} trapped_exit_static_crt ${end}
     "${no_atexit_notice}${waits_notice}" "${static_crt_leaks}${without_symbols}")
 endforeach()
+# A CRT that loads after mlt.dll gets the same hook of its ExitProcess import.
+add_test(NAME component.trapped_late_crt CONFIGURATIONS Release
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_trapped_exit>
+          -Dscenario_argument=late_crt -Dexpected_exit_code=7 "-Dexit_message="
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.trapped_late_crt PROPERTIES TIMEOUT 30
+  PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${no_atexit_notice}${waits_notice}${provisional_notice}[[]mlt[]] active: [^\n]*\n${three_leaks}${without_symbols}"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;plugin detached;Summary: .*Summary: ")
 # The CRT's own functions, called through a pointer, still end in its import of ExitProcess.
 foreach(end return ExitProcess unhooked_exit unhooked__exit)
   add_trapped_exit_test(late_mlt_${end} trapped_exit_late_mlt ${end}

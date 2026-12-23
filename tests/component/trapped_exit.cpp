@@ -184,6 +184,13 @@ int main(int argc, char** argv) {
         mlt::test::raw_export<void (*)(int)>(crt_name, "exit")(exit_code);
     } else if (has_argument("unhooked__exit")) {
         mlt::test::raw_export<void (*)(int)>(crt_name, "_exit")(exit_code);
+    } else if (has_argument("late_crt")) {
+        // A release program only gets the debug CRT here.
+        if (GetModuleHandleW(L"ucrtbased.dll") != nullptr) {
+            std::fprintf(stderr, "SCENARIO FAIL: the CRT must load late\n");
+        }
+        LoadLibraryW(L"ucrtbased.dll");
+        mlt::test::raw_export<void (*)(int)>(L"ucrtbased.dll", "_exit")(exit_code);
     } else if (has_argument("plugin")) {
         plugin_end_process(exit_code);
     } else {
