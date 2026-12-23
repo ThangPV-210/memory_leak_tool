@@ -10,8 +10,15 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
 
 **Báo cáo có thể sai hoặc thiếu:**
 
-- **Leak của module build bằng `/MT` hoặc `/MTd` không được liệt kê**, vì mlt không thấy `malloc`/`free` của nó. Báo
-  cáo in cảnh báo `MLT005` cho từng module như vậy và ghi `incomplete`. Hãy build bằng `/MD` hoặc `/MDd`.
+- **Module build bằng `/MT` không có PDB thì báo cáo lẫn khối của CRT.** mlt chỉ phân biệt được khối của chương trình
+  với khối của CRT nhờ PDB. Thiếu PDB, các khối chưa chắc vẫn được liệt kê, kèm ghi chú
+  `may belong to the C runtime`; còn khối cấp trước khi các constructor global chạy thì chỉ được đếm ở một dòng riêng,
+  và leak của global đặt trong `init_seg(compiler)` hay `init_seg(lib)` có thể nằm trong số đó. Hãy giữ PDB của bản
+  Release, nhất là trên CI. Bản `/MTd` không bị vậy. Xem [Module build bằng `/MT`](#module-build-bằng-mt-hoặc-mtd).
+- **Trong module `/MT` và `/MTd`, double free, invalid free và mismatch `new`/`free` không được báo**, vì
+  `malloc`/`free` của module đó không qua mlt, chỉ có `HeapAlloc`/`HeapFree` bên dưới.
+- **Module bị nén hoặc bị giấu bảng import (ví dụ UPX) không được theo dõi và không có cảnh báo**, nên báo cáo vẫn có
+  thể ra `0 leak groups`.
 - **Module dùng CRT dùng chung đời cũ (`msvcrt.dll`, `msvcr120.dll` và các bản `msvcr*.dll` khác) không được theo dõi và
   chưa có cảnh báo**, nên báo cáo vẫn có thể ra `0 leak groups` dù module đó có leak. mlt chỉ hook `ucrtbase.dll` và
   `ucrtbased.dll`, tức là CRT của Visual Studio 2015 trở lên.
@@ -197,27 +204,49 @@ add_custom_command(TARGET app POST_BUILD
 
 ### Lưu ý khi dùng
 
-- **Chưa hỗ trợ project build `/MT` hoặc `/MTd`.** Exe `/MT` vẫn link và chạy được, nhưng mlt không thấy
-  `malloc`/`free` của nó. Dấu hiệu: báo cáo có `MLT005` và chữ `incomplete`. Cảnh báo
-  `LNK4098` khi link chỉ có với gói đã cài, không có khi dùng `FetchContent`.
+- Exe thiếu PDB thì báo cáo chỉ có `module+0xOFFSET`, không có `file(line)`. Với exe `/MT`, PDB còn cần để tách khối của
+  CRT, xem mục dưới.
+- Exe `/MT` link với gói đã cài thì có cảnh báo `LNK4098`; dùng `FetchContent` thì không.
 
-  ```
-  [mlt] active: stack_depth=16, hooked 0 modules
-  mlt : warning MLT005: C:\demo\app.exe appears to link the C runtime statically (/MT or /MTd); mlt cannot see its malloc and free calls, so this report is incomplete
-  ==== mlt: 0 leak groups, 0 blocks, 0 bytes (incomplete) ====
-  Summary: 0 bytes leaked; peak about 0 B (usually within 1.0 MB); 0 allocations; incomplete: 1 modules not tracked
-  ```
+### Module build bằng `/MT` hoặc `/MTd`
 
-  Hãy build bằng `/MD` hoặc `/MDd` (mặc định của CMake). DLL `/MD` mà exe `/MT` nạp sẵn vẫn được theo dõi.
-  Nếu exe `/MT` link thêm `mlt::new` thì `new`/`delete` của nó được theo dõi, còn `malloc`/`free` thì không.
+Exe `/MT` và DLL `/MT` nạp sẵn cùng exe được theo dõi, không cần đổi gì trong project. CRT nằm trong module đó cũng cấp
+khối cho riêng nó, nên báo cáo tách các khối ra:
 
-  Với `report=msbuild`, `MLT005` là một warning của MSBuild, nên nó làm hỏng build chạy với `-warnaserror` hoặc đặt
-  `MSBuildTreatWarningsAsErrors=true`. Nếu không thể build lại DLL `/MT` của bên thứ ba, chọn một cách:
+| Khối | Báo cáo |
+|---|---|
+| Của chương trình | Liệt kê như thường |
+| Chắc chắn của CRT | Không liệt kê, chỉ một dòng tổng |
+| Chưa chắc | Liệt kê sau các leak chắc chắn, vẫn là `MLT001`, thêm `; may belong to the C runtime` |
+| Cấp trước constructor global của exe, khi không có PDB | Không liệt kê, một dòng tổng riêng |
 
-  - Giữ ở mức warning: `msbuild app.proj -warnaserror -warnnotaserror:MLT005`, hoặc đặt property
-    `MSBuildWarningsNotAsErrors=MLT005` cạnh `MSBuildTreatWarningsAsErrors`.
-  - Ẩn hẳn: `msbuild app.proj -warnaserror -nowarn:MLT005`.
-- Exe thiếu PDB thì báo cáo chỉ có `module+0xOFFSET`, không có `file(line)`.
+```
+[mlt] active: stack_depth=16, hooked 1 modules
+==== mlt: 1 leak groups, 1 blocks, 32 bytes ====
+C:\demo\main.cpp(4): warning MLT001: 32 bytes in 1 blocks (32 B each)
+    main.cpp(4) main
+[mlt] 102 blocks, 17,071 bytes are held by the C runtime; not listed, MLT_OPTIONS=crt_blocks=1 lists them
+Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 allocations
+```
+
+- Đặt `MLT_OPTIONS=crt_blocks=1` để liệt kê cả hai loại khối bị ẩn. Chúng hiện dưới dạng `note`, nên MSBuild không
+  tính là warning.
+- **Bản `/MT` (Release) cần PDB đúng với file exe hoặc DLL**, đặt cạnh nó hoặc ở nơi đã link. PDB thiếu, hoặc của lần
+  build khác, thì mlt không coi khối nào là chắc chắn của CRT: báo cáo có `MLT005` cho module đó, và chương trình dùng
+  nhiều phần của CRT có thể có hàng trăm khối kèm ghi chú. CI chạy bản Release nên giữ PDB. Bản `/MTd` không cần PDB
+  cho việc này, vì khối của debug CRT có ghi sẵn chủ của nó.
+- Không có PDB thì global đặt trong `init_seg(compiler)` hoặc `init_seg(lib)` chạy trước mốc mà mlt dùng, nên leak của nó
+  nằm trong dòng `come from before the global constructors ran`, không được liệt kê.
+- `FILE*` quên `fclose` nằm trong phần của CRT, không thành leak. Ở bản `/MTd`, `_locale_t` quên `_free_locale` cũng vậy.
+- `MLT005` chỉ còn in khi module `/MT` không hook được, khi thiếu PDB đúng, hoặc khi báo cáo không có symbol (ví dụ
+  chương trình thoát bằng `ExitProcess`). Với `report=msbuild`, đó là một warning của MSBuild, nên nó làm hỏng build chạy
+  với `-warnaserror`. Nếu không thể có PDB của DLL bên thứ ba, đặt property `MSBuildWarningsNotAsErrors=MLT005` hoặc
+  chạy `msbuild app.proj -warnaserror -nowarn:MLT005`.
+- DLL `/MT` nạp trước `mlt.dll` trong bảng import thì chạy destructor sau báo cáo, nên khối nó free lúc đó có thể bị
+  liệt kê. Báo cáo có một dòng `... starts before mlt.dll ...` nêu tên DLL. Cách tránh: đặt `mlt::mlt` trước DLL đó trong
+  `target_link_libraries`. DLL `/MD` không bị vậy.
+- DLL `/MT` nạp bằng `LoadLibrary` lúc chương trình đang chạy chưa được theo dõi, giống mọi DLL nạp muộn khác.
+- Đã thử trên Windows 11; chưa thử trên Windows 10.
 
 Ví dụ có sẵn: [examples/basic](examples/basic) dùng được cả hai cách, [examples/vscode](examples/vscode)
 cho phép click vào dòng báo cáo trong VS Code.
@@ -245,7 +274,7 @@ kèm `/WX` (cảnh báo C4530) thì không. Khi đó hãy bỏ `/WX` cho target 
 | `MLT003` | error | Mismatch: free sai kiểu, ví dụ `new[]` với `delete`, `malloc` với `delete`, `new` với `free` | Free đúng kiểu đã cấp. Riêng `realloc` trên khối aligned trả về null và giữ nguyên khối |
 | `MLT003` | error | Sai heap (`on a heap that does not own it`): `HeapFree`, `HeapReAlloc` nhận khối của heap khác, hoặc `free`, `realloc`, `_aligned_free`, `delete` nhận khối `HeapAlloc` mà CRT không trả được. Khối nhỏ thường không được báo, xem giới hạn bên dưới | Khi báo thì bỏ qua lời gọi và giữ nguyên khối: `HeapFree` trả về `FALSE` với `ERROR_INVALID_PARAMETER`, `HeapReAlloc` và `realloc` trả về null |
 | `MLT004` | error | Invalid free: địa chỉ không phải khối heap còn sống | Bỏ qua |
-| `MLT005` | warning | Module có vẻ link CRT tĩnh (`/MT`, `/MTd`) nên không được theo dõi | Vẫn báo leak của các module khác, ghi báo cáo là `incomplete` |
+| `MLT005` | warning | Module có vẻ link CRT tĩnh (`/MT`, `/MTd`) mà không hook được, hoặc không có symbol để tách khối của CRT | Không hook được: vẫn báo leak của các module khác, ghi báo cáo là `incomplete`. Không có symbol: vẫn liệt kê, kèm ghi chú |
 
 Gặp lỗi, chương trình vẫn chạy tiếp. mlt in ngay một dòng không có symbol, nên chương trình có crash
 sau đó thì vẫn còn dấu vết. Báo cáo sau đó in lại lỗi kèm `file(line)` và call stack:
@@ -306,9 +335,9 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   Các lời gọi `HeapDestroy` cũng phải chờ nhau. Chương trình tạo và huỷ heap cho từng việc nhỏ sẽ chậm đi rõ.
 - `HeapAlloc` gọi từ một CRT (DLL có export `_initterm`) hoặc từ DLL của Windows (khi `hook_system_modules=1`) không
   được theo dõi: đó là khối nội bộ của chúng, hoặc khối của `malloc` đã được ghi rồi.
-- `HeapAlloc` gọi từ module có vẻ link CRT tĩnh (`/MT`, `/MTd`) cũng không được theo dõi, vì CRT trong module đó dùng
-  chung bảng import với code của module. `HeapFree`, `HeapReAlloc` và `HeapDestroy` của nó thì có, nên khối do module
-  `/MD` cấp rồi trả ở đó không bị báo leak giả.
+- `malloc` của module link CRT tĩnh (`/MT`, `/MTd`) được thấy qua `HeapAlloc` trong bảng import của chính module đó. Khối
+  của module `/MD` trả ở đó không bị báo leak giả. Riêng ở `/MTd`, khối của `mlt::new` bị trả nhầm bằng
+  `free` vẫn bị liệt kê là leak.
 - Số `peak about ...` ở dòng `Summary` là số gần đúng, thường sai dưới 1 MB: mỗi thread gom thay đổi
   rồi mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Khi có hơn 16 thread, sai số có thể
   vượt 1 MB trong ca rất hiếm: tải thật đo được nhiều nhất 0,66 MB, còn 40 thread xếp thứ tự bằng tay thì được
@@ -396,10 +425,11 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   trừ khi đặt `debugger_output=0`.
 - `MLT005` dựa vào tên hàm trong bảng import: phần khởi động của CRT tĩnh cần `GetACP`, `GetOEMCP`,
   `GetCPInfo`, `IsValidCodePage`, còn của CRT dùng chung cần `_initterm`. Đây là suy đoán nên câu cảnh báo
-  viết `appears to`. mlt chỉ xét module người dùng đã nạp trước `mlt.dll`, kể cả DLL bên thứ ba.
-  Module có hàm heap đã hook thì không bị cảnh báo, nên exe `/MT` tự import một hàm heap từ CRT dùng chung sẽ
-  không có `MLT005`. Exe bị nén hoặc bị giấu bảng import (ví dụ UPX) không nhận ra được, nên vẫn có thể báo
-  `0 leak groups`.
+  viết `appears to`. mlt chỉ xét module người dùng đã nạp trước `mlt.dll`, kể cả DLL bên thứ ba. Module bị nén hoặc bị
+  giấu bảng import (ví dụ UPX) không nhận ra được, nên vẫn có thể báo `0 leak groups`.
+- Khối chỉ được coi là chắc chắn của CRT khi PDB cho thấy nó do một hàm CRT đã biết là giữ khối đó cấp, và không mất khung
+  hàm nào ở giữa. Hàm CRT lạ, hoặc hàm của chương trình bị trình biên dịch đổi lời gọi cuối thành lệnh nhảy, thì khối
+  thành "chưa chắc" chứ không bị ẩn.
 
 ## Lưu ý
 

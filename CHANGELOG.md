@@ -4,9 +4,18 @@
 
 ### Known limitations
 
-- Leaks of modules built with `/MT` or `/MTd` are not listed; the report only warns with MLT005.
-  Blocks such a module takes straight from `HeapAlloc` are not listed either, as its CRT uses the same
-  import
+- A `/MT` module without a matching PDB gets blocks of its C runtime listed as leaks, each noted
+  `may belong to the C runtime`. Blocks from before the exe's global constructors are then only counted,
+  and leaks of globals in `init_seg(compiler)` or `init_seg(lib)` can be among them. Keep the PDB of
+  release builds; `/MTd` does not need it for this
+- In `/MT` and `/MTd` modules double frees, invalid frees and mismatched `new`/`free` are not reported
+- A `FILE*` that a `/MT` or `/MTd` module never closes counts as held by the C runtime, not as a leak;
+  with `/MTd` so does a `_locale_t`
+- Blocks that a `/MT` DLL frees in its destructors are listed when the DLL starts before mlt.dll; a line
+  names the DLL. Link `mlt::mlt` before it
+- With `/MTd`, a block from `mlt::new` that is released with `free` is listed as a leak
+- Packed modules, or others that hide their import table, are not tracked and there is no warning
+- Tracking of `/MT` modules is untested on Windows 10
 - Modules that use an older shared CRT (`msvcrt.dll`, `msvcr120.dll` and other `msvcr*.dll`) are not
   tracked and there is no warning yet, so the report can still say `0 leak groups` when they leak
 - DLLs loaded while the program runs are not tracked
@@ -132,8 +141,12 @@
 - `FetchContent` support: mlt leaves the parent project's settings, tests and install rules alone,
   and `mlt.dll` names its PDB without the build directory
 - `examples/basic`, plus VS Code tasks that build and run it
-- MLT005 names each user module that appears to link the CRT statically (`/MT`, `/MTd`). It is printed
-  in every report format, and the text report's header and summary say `incomplete`
+- Modules that link the CRT statically (`/MT`, `/MTd`) and load with the exe are tracked. Blocks that
+  belong to their C runtime are counted in one line instead of listed; `MLT_OPTIONS=crt_blocks=1` lists
+  them as notes. Blocks mlt cannot be sure of follow the leaks with a note
+- MLT005 names each such module that could not be hooked, and then the text report's header and summary
+  say `incomplete`, or that has no matching PDB or symbols to tell its C runtime apart. It is printed in
+  every report format
 - `[mlt] could not hook <path>` also goes to the debugger, unless `debugger_output=0`
 - `HeapAlloc`, `HeapReAlloc`, `HeapFree` and `HeapDestroy` are tracked on every heap; a block given back to
   the wrong heap is reported as MLT003 and the call is skipped
