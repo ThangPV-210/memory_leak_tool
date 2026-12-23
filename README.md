@@ -18,24 +18,26 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
 - **Chưa theo dõi DLL nạp trong lúc chương trình đang chạy** (`LoadLibrary`, plugin).
   Leak ở đó không được báo. Khối do exe cấp rồi được DLL đó free có thể bị báo leak giả.
 - **Chưa thấy `HeapAlloc` và `HeapFree` lấy qua `GetProcAddress`**, chỉ thấy khi gọi qua bảng import. Khối cấp bằng
-  `HeapAlloc` thường rồi trả bằng `HeapFree` lấy kiểu đó bị báo leak giả. `LocalAlloc`, `GlobalAlloc` và `VirtualAlloc`
-  không được theo dõi.
+  `HeapAlloc` thường rồi trả bằng `HeapFree` lấy kiểu đó, hoặc bằng `LocalFree`, bị báo leak giả. `LocalAlloc`,
+  `GlobalAlloc` và `VirtualAlloc` không được theo dõi.
 - **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
   lại cho một khối `malloc` còn sống, mlt không phân biệt được và để CRT free khối đó, giống khi không có mlt.
 - **`MLT003` báo thiếu khi chương trình từng có DLL người dùng không được hook** (nạp sau `mlt.dll`, hoặc bị bỏ qua với
   `could not hook`), kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy, nên từ lúc đó mlt chỉ
   còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
   destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
-  free và invalid free vẫn được báo. DLL người dùng nằm dưới `C:\Windows` và nạp sau `mlt.dll`, hoặc process có trên
-  1024 module, thì mlt không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là báo giả.
+  free và invalid free vẫn được báo. Khi `MLT003` bị tắt một phần như vậy, mỗi báo cáo có một dòng
+  `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`. DLL người dùng nằm dưới `C:\Windows` và nạp
+  sau `mlt.dll`, hoặc process có trên 1024 module, thì mlt không nhận ra DLL chưa được hook, nên các cặp này vẫn được
+  báo và có thể là báo giả.
 - **`MLT003` và leak vẫn có thể là báo giả khi DLL của Windows được nạp sau `mlt.dll`** (`LoadLibrary`, delay-load) và
   free khối của chương trình. Với DLL của Windows đã nạp sẵn lúc `mlt.dll` khởi động, mlt thấy các lần free đó và gỡ
   bản ghi, nên không báo giả.
-- **Bản Debug có thể mất cả báo cáo lúc thoát** nếu lúc đó thread khác đang kết thúc hoặc đang ở trong `fopen`,
-  `fclose`, `fprintf`. Hãy join mọi thread trước khi thoát.
-- **Có thể treo khi `FreeLibrary` và `mlt_report()` chạy cùng lúc ở hai thread lúc chương trình đang thoát.** Báo cáo
-  in từ `FreeLibrary` có thể chờ `mlt_report()` trong khi `mlt_report()` chờ lại nó. Khả năng này tìm thấy khi đọc
-  code, chưa tái hiện được.
+- **Chương trình có DLL người dùng có thể mất cả báo cáo lúc thoát, ở cả Debug và Release**, nếu lúc đó thread khác
+  đang `setlocale`, đang nạp hoặc gỡ DLL, hoặc đang in ra `stderr` trong khi destructor của DLL cũng in ra `stderr`.
+  Bản Debug còn mất khi thread khác đang kết thúc, đang ở trong `fopen`, `fclose`, `fprintf`, hoặc đang cấp phát ở
+  nơi mlt không hook. Nguyên nhân: thread đó bị giết khi đang giữ khóa của CRT hoặc của Windows, và Windows dừng
+  process trước khi mlt kịp in. Số đo ở mục [Giới hạn](#giới-hạn). Cách tránh: join mọi thread trước khi thoát.
 
 **Chưa có:**
 
@@ -144,7 +146,7 @@ Dòng cuối chạy trong Git Bash và PowerShell; trong cmd thì gõ `build\Deb
 ==== mlt: 1 leak groups, 1 blocks, 32 bytes ====
 C:\demo\main.cpp(4): warning MLT001: 32 bytes in 1 blocks (32 B each)
     main.cpp(4) main
-Summary: 32 bytes leaked; peak about 32 B (within 1.0 MB); 1 allocations
+Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 ```
 
 `find_package(mlt 1.0)` nhận mọi bản 1.x và từ chối 2.0 trở lên.
@@ -240,7 +242,7 @@ kèm `/WX` (cảnh báo C4530) thì không. Khi đó hãy bỏ `/WX` cho target 
 | `MLT001` | warning | Khối chưa được free | Báo leak |
 | `MLT002` | error | Double free: khối đã được free trước đó | Bỏ qua lần free sau |
 | `MLT003` | error | Mismatch: free sai kiểu, ví dụ `new[]` với `delete`, `malloc` với `delete`, `new` với `free` | Free đúng kiểu đã cấp. Riêng `realloc` trên khối aligned trả về null và giữ nguyên khối |
-| `MLT003` | error | Sai heap (`on a heap that does not own it`): `HeapFree`, `HeapReAlloc` nhận khối của heap khác, hoặc `free`, `realloc`, `delete` nhận khối `HeapAlloc` của heap khác heap của CRT | Bỏ qua lời gọi và giữ nguyên khối: `HeapFree` trả về `FALSE` với `ERROR_INVALID_PARAMETER`, `HeapReAlloc` và `realloc` trả về null |
+| `MLT003` | error | Sai heap (`on a heap that does not own it`): `HeapFree`, `HeapReAlloc` nhận khối của heap khác, hoặc `free`, `realloc`, `_aligned_free`, `delete` nhận khối `HeapAlloc` mà CRT không trả được. Khối nhỏ thường không được báo, xem giới hạn bên dưới | Khi báo thì bỏ qua lời gọi và giữ nguyên khối: `HeapFree` trả về `FALSE` với `ERROR_INVALID_PARAMETER`, `HeapReAlloc` và `realloc` trả về null |
 | `MLT004` | error | Invalid free: địa chỉ không phải khối heap còn sống | Bỏ qua |
 | `MLT005` | warning | Module có vẻ link CRT tĩnh (`/MT`, `/MTd`) nên không được theo dõi | Vẫn báo leak của các module khác, ghi báo cáo là `incomplete` |
 
@@ -278,8 +280,15 @@ Giới hạn:
   là `malloc`/`free`. Từ lúc đó mlt không báo `new` với `free` và `malloc` với `delete` nữa, kể cả ở module đúng
   phiên bản.
 - Hai thread free cùng một khối gần như cùng lúc vẫn có thể lọt qua kiểm tra và làm hỏng heap.
-- Lỗi sai heap chỉ được báo khi `HeapValidate` cũng nói khối không thuộc heap đó. Ở bản Debug, `HeapFree` khối `malloc`
-  trên heap của process qua được phép kiểm này, nên mlt im lặng và chương trình crash như khi không có mlt.
+- Lỗi sai heap chỉ được báo khi `HeapValidate` cũng nói khối không thuộc heap đó, nên **khối nhỏ thường không được
+  báo**. Khi một heap đã cấp khoảng 18 khối cùng cỡ dưới 16 KB, Windows chuyển cỡ đó sang Low Fragmentation Heap
+  (LFH). Nếu cả hai heap đều đã chuyển, `HeapValidate` nhận nhầm khối của heap kia. mlt khi đó im lặng và để lời gọi đi
+  qua, nên chương trình vẫn có thể hỏng heap và crash như khi không có mlt.
+- Ở bản Debug, `HeapFree` khối `malloc` trên heap của process cũng qua được phép kiểm trên, nên mlt im lặng và chương
+  trình crash như khi không có mlt. Chiều ngược lại, `free` khối `HeapAlloc` của heap process, thì có lúc được báo
+  `MLT003`, có lúc dừng ở assert của debug CRT.
+- `HeapReAlloc` bị bỏ qua vì sai heap luôn trả về null với `ERROR_INVALID_PARAMETER`, kể cả khi heap tạo với
+  `HEAP_GENERATE_EXCEPTIONS`. Chương trình dùng cờ này thường không kiểm null.
 - `HeapFree` một địa chỉ mlt không theo dõi, kể cả `HeapFree` hai lần, không bị báo lỗi và đi thẳng tới Windows.
 
 ## Hiệu năng
@@ -291,14 +300,18 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - `HeapAlloc`, `HeapReAlloc`, `HeapFree` và `HeapDestroy` được theo dõi trên mọi heap, trừ heap riêng của mlt.
   `HeapDestroy` bỏ mọi khối của heap đó khỏi báo cáo. `HeapReAlloc` một khối mlt chưa theo dõi thì khối mới cũng không
   được theo dõi, vì chủ của nó có thể trả nó ở chỗ mlt không thấy.
+- `HeapDestroy` chậm theo tổng số khối đang sống trong cả chương trình, vì mlt phải duyệt hết chúng: bản Release
+  mất khoảng 1 ms khi có 100.000 khối và 10 đến 16 ms khi có 1.000.000 khối; không có mlt thì dưới 0,01 ms.
+  Các lời gọi `HeapDestroy` cũng phải chờ nhau. Chương trình tạo và huỷ heap cho từng việc nhỏ sẽ chậm đi rõ.
 - `HeapAlloc` gọi từ một CRT (DLL có export `_initterm`) hoặc từ DLL của Windows (khi `hook_system_modules=1`) không
   được theo dõi: đó là khối nội bộ của chúng, hoặc khối của `malloc` đã được ghi rồi.
 - `HeapAlloc` gọi từ module có vẻ link CRT tĩnh (`/MT`, `/MTd`) cũng không được theo dõi, vì CRT trong module đó dùng
   chung bảng import với code của module. `HeapFree`, `HeapReAlloc` và `HeapDestroy` của nó thì có, nên khối do module
   `/MD` cấp rồi trả ở đó không bị báo leak giả.
-- Số `peak about ...` ở dòng `Summary` là số gần đúng, sai tối đa 1 MB: mỗi thread gom thay đổi rồi
-  mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Chương trình một thread có
-  peak chính xác. Số khối và số byte leak luôn chính xác.
+- Số `peak about ...` ở dòng `Summary` là số gần đúng, thường sai dưới 1 MB: mỗi thread gom thay đổi
+  rồi mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Khi có hơn 16 thread, sai số có thể
+  vượt 1 MB trong ca rất hiếm: tải thật đo được nhiều nhất 0,66 MB, còn 40 thread xếp thứ tự bằng tay thì được
+  1,19 MB. Chương trình một thread có peak chính xác. Số khối và số byte leak luôn chính xác.
 - `mlt.dll` tự pin khi nạp và không bao giờ gỡ hook, nên `FreeLibrary` không unload được nó.
   Gỡ hook lúc unload có thể ghi vào IAT của module đã unload hoặc đụng thread đang ở trong hook.
   Heap riêng của mlt sống tới khi process thoát.
@@ -311,6 +324,9 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   nên khối mà global của DLL free trong destructor không bị báo leak. Dòng
   `[mlt] exit report waits for N DLL(s) ...` thường in khi có DLL người dùng, báo rằng báo cáo sẽ
   ra muộn hơn. Khối cấp mới trong lúc destructor của DLL chạy chỉ có `module+0xOFFSET`.
+- Nếu `FreeLibrary` gỡ DLL cuối cùng đang được chờ đúng lúc thread khác đang trong `mlt_report()`, báo cáo lúc
+  thoát bị hoãn tới khi process kết thúc. Khi đó DLL đã được gỡ, nên khối cấp trong destructor của nó chỉ có địa
+  chỉ trần, không có tên DLL.
 - Chỉ chờ DLL dùng phần khởi động DLL của CRT (có import `_initterm`). DLL có phần đó nhưng đặt
   entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
 - Có DLL người dùng mà còn thread chạy lúc thoát: mlt giữ các thread khác ở cửa hook (tối đa 2 giây)
@@ -332,11 +348,28 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - Thread chết ngay trong lời gọi CRT đã hook (`ExitThread` trong new handler, `TerminateThread`) vẫn bị
   tính là đang dở, nên lúc thoát mlt chờ đủ 1 giây.
 - Cửa chặn đó không phủ module không được hook (module hệ thống, DLL nạp sau `mlt.dll`, module bị bỏ
-  qua với `could not hook`), cũng không phủ phần CRT tự cấp phát hoặc tự khóa bên trong. Với debug CRT,
-  thread bị giết ở những chỗ đó có thể làm Windows kết thúc process mà không có báo cáo nào. Đã gặp khi
-  thread khác đang `fopen`/`fclose` (gần như luôn mất), đang kết thúc (khoảng 1/10 số lần nếu tạo
-  thread liên tục) hoặc đang `fprintf` (hiếm). Không có debug CRT thì ca thread đang kết thúc vẫn mất
-  báo cáo dưới 1% số lần. Hãy join mọi thread trước khi thoát.
+  qua với `could not hook`), cũng không phủ phần CRT hoặc Windows tự khóa bên trong. Thread bị giết ở
+  những chỗ đó có thể làm Windows kết thúc process mà không có báo cáo nào. Số lượt mất báo cáo trong 200
+  lượt thoát, khi có DLL người dùng và 2 thread khác làm liên tục một việc:
+
+  | Việc của thread khác | Debug | Release |
+  |---|---|---|
+  | `setlocale` | 200 | 196 |
+  | in ra `stderr`, destructor của DLL cũng in ra `stderr` | 200 | 200 |
+  | `LoadLibrary`/`FreeLibrary` | 5 | 36 |
+  | `fopen`/`fclose` | 168 | 0 |
+  | tạo và kết thúc thread bằng `_beginthreadex` | 53 | 1 |
+  | `fprintf` ra file | 6 | 0 |
+
+  Hãy join mọi thread trước khi thoát.
+- Báo cáo lúc thoát nạp ký hiệu ngay trước khi gọi `exit` thật, vì nạp muộn hơn có thể treo với thread đang nạp
+  hoặc gỡ DLL. Nếu lời gọi `exit` không qua hook của mlt (ví dụ từ DLL nạp sau `mlt.dll`), hoặc đến từ `DllMain`
+  trong lúc thread khác đang `mlt_report()`, thì báo cáo chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao, và không
+  có ảnh chụp để dùng khi một lock của mlt bị thread đã chết giữ. Nếu trong lúc đó một handler `atexit` lại gọi
+  `exit` khi thread khác đang gỡ DLL, thì CRT tự treo sau báo cáo, dù có mlt hay không; gọi từ destructor của biến
+  `thread_local` thì treo trước khi có báo cáo.
+- Khối cấp sau khi `exit` bắt đầu, trong DLL mà trước đó chưa có khối nào còn sống hay lỗi nào, chỉ có
+  `module+0xOFFSET` vì PDB của DLL đó chưa được nạp.
 - Exe không có object thoát của `mlt_lifetime`, hoặc thoát bằng `ExitProcess`, `_exit`, `quick_exit`,
   thì không có cửa chặn lẫn ảnh chụp. Khi còn thread cấp phát lúc thoát, exe đó có thể chỉ nhận
   `[mlt] exit report skipped: ...`, hoặc không có gì với debug CRT.

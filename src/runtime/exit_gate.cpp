@@ -23,6 +23,8 @@ int active_call_count() {
     return count;
 }
 
+}  // namespace
+
 // The PEB member is undocumented, so a failed read counts as not holding the lock.
 bool holds_loader_lock() {
     constexpr std::size_t loader_lock_offset = 0x110;
@@ -39,8 +41,6 @@ bool holds_loader_lock() {
     }
     return HandleToULong(lock_state.OwningThread) == GetCurrentThreadId();
 }
-
-}  // namespace
 
 void hold_at_gate(HookSlot& slot) {
     if (exiting_thread_id == GetCurrentThreadId()) {

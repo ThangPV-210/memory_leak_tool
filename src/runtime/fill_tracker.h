@@ -5,8 +5,7 @@
 
 namespace mlt::runtime {
 
-// Tells whether a lock-free cache may hold entries. One word counts running and finished fills,
-// so a fill that is still writing always counts, however many clears it overlaps.
+// Tells whether a lock-free cache may hold entries; a fill still writing counts across clears.
 class FillTracker {
 public:
     void begin_fill() { fills_.fetch_add(running_fill); }

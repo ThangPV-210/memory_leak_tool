@@ -36,6 +36,9 @@ constexpr const char* style_reset = "\x1b[0m";
 std::atomic<bool> exit_report_done{false};
 // The exe reached its exit point and cached the symbols, but user DLL destructors were pending.
 std::atomic<bool> exit_point_passed{false};
+// The symbols of the exit report were loaded before exit took the CRT's exit lock.
+std::atomic<bool> exit_symbols_ready{false};
+std::atomic<bool> exit_symbols_missed{false};
 // mlt.dll detached while user DLL destructors were pending.
 std::atomic<bool> detach_passed{false};
 
@@ -481,6 +484,19 @@ void write_banner(const ReportOutput& output, const RuntimeState& state) {
     emit_line(output, line, banner);
 }
 
+// Not a warning, so MSBuild does not count it; near the top, so a cut snapshot keeps it.
+void write_mismatch_notice(const ReportOutput& output) {
+    if (!has_seen_unhooked_dll()) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put(
+        "[mlt] MLT003 is partly off: the program has loaded a DLL that mlt does not track, so some "
+        "mismatches of new, delete, malloc and free are not reported");
+    emit_line(output, line, notice);
+}
+
 // One diagnostic per module in every report format, so an empty leak list never looks clean.
 void write_static_crt_warnings(const ReportOutput& output) {
     for (std::size_t index = 0; index < static_crt_module_count(); ++index) {
@@ -561,8 +577,8 @@ void write_summary(const ReportOutput& output, const core::Aggregator& aggregato
     summary.put_thousands(aggregator.total_bytes());
     summary.put(" bytes leaked; peak about ");
     summary.put_bytes(stats.peak_bytes);
-    summary.put(" (within ");
-    summary.put_bytes(core::LiveBytes::peak_error_limit);
+    summary.put(" (usually within ");
+    summary.put_bytes(core::LiveBytes::usual_peak_error);
     summary.put(")");
     summary.put("; ");
     summary.put_thousands(stats.total_allocs);
@@ -585,6 +601,7 @@ void write_summary(const ReportOutput& output, const core::Aggregator& aggregato
 void write_raw_report(const RuntimeState& state) {
     const ReportOutput output{false, state.options.debugger_output};
     write_banner(output, state);
+    write_mismatch_notice(output);
     write_static_crt_warnings(output);
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
@@ -638,20 +655,15 @@ void write_error_notice(const core::MemoryError& error) {
 namespace {
 
 // Returns false when the blocks could not be listed.
-bool write_symbolized_report(bool cache_only, ReportSnapshot* snapshot = nullptr) {
+bool write_symbolized_report(SymbolSession& symbols, ReportSnapshot* snapshot = nullptr) {
     const RuntimeState& state = runtime_state();
-    if (!state.is_active) {
-        write_stderr("[mlt] inactive, nothing tracked\n");
-        return false;
-    }
-    // Held for the whole report, so concurrent reports never interleave their lines.
-    SymbolSession symbols(cache_only);
     const ConsoleColor color(state.options.color);
     const ReportOutput output{color.enabled(), state.options.debugger_output, snapshot};
     const bool is_text = state.options.report == core::ReportFormat::text;
     if (is_text) {
         write_banner(output, state);
     }
+    write_mismatch_notice(output);
     write_static_crt_warnings(output);
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
@@ -673,31 +685,37 @@ bool write_symbolized_report(bool cache_only, ReportSnapshot* snapshot = nullptr
     return true;
 }
 
-void cache_stack(SymbolSession& symbols, std::uint32_t stack_id) {
+template <class Visitor>
+void visit_frames(std::uint32_t stack_id, Visitor visit) {
     const void* frames[core::max_stack_depth];
     const std::uint32_t depth = copy_stack(stack_id, frames, core::max_stack_depth);
     for (std::uint32_t index = 0; index < depth; ++index) {
-        symbols.resolve(frames[index]);
+        visit(frames[index]);
     }
 }
 
-// Resolves every live and error stack outside the loader lock, so the deferred report needs no
-// DbgHelp.
-void cache_live_symbols() {
-    SymbolSession symbols;
+// Visits the frames of every live block and error.
+template <class Visitor>
+void visit_live_frames(Visitor visit) {
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
         return;
     }
     for (std::size_t index = 0; index < aggregator.group_count(); ++index) {
-        cache_stack(symbols, aggregator.group(index).stack_id);
+        visit_frames(aggregator.group(index).stack_id, visit);
     }
     core::MemoryError error{};
     for (std::size_t index = 0; copy_error(index, error); ++index) {
-        cache_stack(symbols, error.stack_id);
-        cache_stack(symbols, error.alloc_stack_id);
-        cache_stack(symbols, error.free_stack_id);
+        visit_frames(error.stack_id, visit);
+        visit_frames(error.alloc_stack_id, visit);
+        visit_frames(error.free_stack_id, visit);
     }
+}
+
+// Runs outside the loader lock, so the deferred report needs no DbgHelp.
+void cache_live_symbols() {
+    SymbolSession symbols;
+    visit_live_frames([&symbols](const void* frame) { symbols.resolve(frame); });
 }
 
 // ExitProcess has already killed the other threads; a lock one of them held stays held.
@@ -742,6 +760,12 @@ void write_exit_snapshot(std::string_view reason) {
 }
 
 void write_fallback_reason() {
+    if (exit_symbols_missed) {
+        write_stderr(
+            "[mlt] exit was not called through mlt's hook, or came from DllMain during mlt_report; "
+            "loading symbols now could hang, so the report has no symbols\n");
+        return;
+    }
     write_stderr(exe_has_exit_hook()
                      ? "[mlt] process ended without running atexit; report has no symbols\n"
                      : "[mlt] no exit hook in the exe; report has no symbols\n");
@@ -761,7 +785,14 @@ void finish_exit_report() {
         return;
     }
     if (has_symbols) {
-        write_symbolized_report(true);
+        // FreeLibrary owns the loader lock, which the report that holds the symbols may wait for.
+        SymbolSession symbols(true, SymbolWait::never);
+        if (symbols.is_open()) {
+            write_symbolized_report(symbols);
+        } else {
+            // mlt.dll prints the report when the process detaches it.
+            exit_report_done = false;
+        }
         return;
     }
     // A detach that started waiting has printed the reason already.
@@ -769,6 +800,11 @@ void finish_exit_report() {
         write_fallback_reason();
     }
     write_raw_report(runtime_state());
+}
+
+bool take_exit_snapshot() {
+    SymbolSession symbols(true);
+    return write_symbolized_report(symbols, &exit_snapshot);
 }
 
 void write_pending_warning(std::size_t pending_count) {
@@ -785,7 +821,33 @@ void write_pending_warning(std::size_t pending_count) {
 // Every entry point holds a guard, so blocks DbgHelp allocates during a report are not tracked.
 void write_report() {
     const ReentryGuard guard;
-    write_symbolized_report(false);
+    if (!runtime_state().is_active) {
+        write_stderr("[mlt] inactive, nothing tracked\n");
+        return;
+    }
+    // Held for the whole report, so concurrent reports never interleave their lines.
+    SymbolSession symbols;
+    write_symbolized_report(symbols);
+}
+
+void prepare_exit_symbols() {
+    const ReentryGuard guard;
+    if (exit_symbols_ready || exit_report_done || !runtime_state().is_active) {
+        return;
+    }
+    const bool owns_loader_lock = holds_loader_lock();
+    // Another thread that owns the loader lock may be waiting for the exit lock.
+    if (!owns_loader_lock && is_running_exit_handlers()) {
+        return;
+    }
+    // In DllMain, the report that holds the symbols may be waiting for this thread.
+    SymbolSession symbols(false, owns_loader_lock ? SymbolWait::never : SymbolWait::until_free);
+    if (!symbols.is_open()) {
+        return;
+    }
+    visit_live_frames([&symbols](const void* frame) { symbols.load_module(frame); });
+    symbols.stop_loading();
+    exit_symbols_ready = true;
 }
 
 void write_exit_report() {
@@ -793,10 +855,24 @@ void write_exit_report() {
     if (exit_report_done || !runtime_state().is_active) {
         return;
     }
+    // The loader lock's owner may be waiting for the exit lock this thread holds.
+    if (!exit_symbols_ready && uses_shared_exit(GetModuleHandleW(nullptr))) {
+        exit_symbols_missed = true;
+        // With DLL destructors pending, mlt.dll prints the report when the process detaches it.
+        if (pending_dll_count() != 0 &&
+            (close_exit_gate(!guard.entered()) || !is_debug_crt_loaded())) {
+            return;
+        }
+        if (!exit_report_done.exchange(true)) {
+            write_fallback_reason();
+            write_raw_report(runtime_state());
+        }
+        return;
+    }
     if (pending_dll_count() != 0) {
         // DLL destructors may still free blocks, so print after the last one.
         cache_live_symbols();
-        exit_snapshot_taken = write_symbolized_report(true, &exit_snapshot);
+        exit_snapshot_taken = take_exit_snapshot();
         // The symbols are cached first, since loading them may outlast the gate.
         if (!close_exit_gate(!guard.entered()) && is_debug_crt_loaded()) {
             // A stuck thread killed with the debug heap lock would end the process silently.
