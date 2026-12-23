@@ -1,4 +1,3 @@
-NO
 # Release builds keep a PDB too, so reports resolve file(line) in both configs.
 function(keep_pdb target)
   set_target_properties(${target} PROPERTIES
