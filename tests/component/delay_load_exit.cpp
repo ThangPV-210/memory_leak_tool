@@ -27,8 +27,12 @@ struct LateUnload {
         if (plugin == nullptr) {
             return;
         }
-        mlt::test::check(mlt::test::suspend_lock_holder(), "worker caught holding the mlt lock");
-        SetEvent(unload_started);
+        const bool caught = mlt::test::suspend_lock_holder();
+        mlt::test::check(caught, "worker caught holding the mlt lock");
+        // A worker that was not caught still runs, and a late resume would undo its parking.
+        if (caught) {
+            SetEvent(unload_started);
+        }
         FreeLibrary(plugin);
         mlt::test::park_lock_workers();
     }
