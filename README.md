@@ -409,8 +409,12 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - Exe không có object thoát của `mlt_lifetime`, hoặc thoát bằng `ExitProcess`, `_exit`, `quick_exit`,
   thì không có cửa chặn, và ảnh chụp không có symbol. Ngay trước khi process kết thúc, mlt chỉ cho các lần free đang dở
   trong DLL của Windows tối đa 1 giây để xong, rồi ghi những lần sau vào bảng nói trên. Một thread bị treo
-  (`SuspendThread`) đang giữ lock của mlt làm lần thoát đó chậm thêm tối đa khoảng 1 giây, và chỉ còn dòng
-  `[mlt] exit report skipped: ...`.
+  (`SuspendThread`) đang giữ lock của mlt làm lần thoát đó chậm thêm tối đa khoảng 1 giây (exe không có object thoát:
+  2 giây, nếu thread đó đang ở trong hook của DLL Windows), và chỉ còn dòng `[mlt] exit report skipped: ...`.
+- Ba trường hợp hiếm khi thoát theo các đường vừa nêu, suy ra từ đọc code, chưa dựng lại được:
+  - chụp bản tạm lâu hơn 1 giây vì có rất nhiều stack thì vẫn có thể chỉ có ảnh chụp;
+  - `quick_exit` với handler chạy lâu có thể làm đầy bảng 65.536 ô, và báo cáo có dòng báo điều đó;
+  - hai thread cùng gọi `ExitProcess` thì thread gọi sau có thể đi tiếp khi chưa có bản tạm.
 - DLL nạp trong lúc chương trình chạy (`LoadLibrary`, plugin, delay-load) được hook trước khi bất kỳ dòng code nào của
   nó chạy, kể cả constructor của biến global và `DllMain`. `GetProcAddress` trả về hook của mlt khi được hỏi một hàm mlt
   theo dõi, hoặc `exit`, `_exit`, `_Exit`, `quick_exit`, `ExitProcess`. `hooked N modules` đếm mọi module từng được
