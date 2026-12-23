@@ -27,6 +27,8 @@ namespace mlt::runtime {
 
 namespace {
 
+constexpr std::string_view snapshot_cut_notice =
+    "[mlt] snapshot cut at its size limit; lower max_groups to fit it\n";
 constexpr std::size_t line_capacity = 4096;
 // Formatters stop one byte early, leaving room for the newline.
 constexpr std::size_t text_capacity = line_capacity - 1;
@@ -839,7 +841,7 @@ void write_exit_snapshot(std::string_view reason) {
     const ConsoleColor color(state.options.color);
     print_lines({color.enabled(), state.options.debugger_output}, text);
     if (exit_snapshot.truncated()) {
-        write_stderr("[mlt] snapshot cut at its size limit; lower max_groups to fit it\n");
+        write_stderr(snapshot_cut_notice);
     }
 }
 
@@ -948,18 +950,21 @@ void write_trapped_report() {
     // Reading NO_COLOR again could wait for a lock of Windows.
     const bool has_color = text.find('\x1b') != std::string_view::npos;
     const ConsoleColor color(has_color ? core::ColorMode::always : core::ColorMode::never);
-    write_trapped(
+    const std::string_view parts[] = {
         "[mlt] provisional exit report, taken before DLL destructors ran, so blocks they free may "
-        "be listed; Windows is ending the process, because a terminated thread holds a lock\n");
-    write_trapped(text.empty() ? "[mlt] no leaks\n" : text);
-    if (exit_snapshot.truncated()) {
-        write_trapped("[mlt] snapshot cut at its size limit; lower max_groups to fit it\n");
+        "be listed; Windows is ending the process, because a terminated thread holds a lock\n",
+        text.empty() ? "[mlt] no leaks\n" : text,
+        exit_snapshot.truncated() ? snapshot_cut_notice : ""};
+    for (const std::string_view part : parts) {
+        write_trapped(part);
     }
     if (runtime_state().options.debugger_output && IsDebuggerPresent()) {
         const ReportOutput output{has_color, true};
-        visit_lines(text, [&output](const char* line, std::size_t length) {
-            send_to_debugger(output, line, length);
-        });
+        for (const std::string_view part : parts) {
+            visit_lines(part, [&output](const char* line, std::size_t length) {
+                send_to_debugger(output, line, length);
+            });
+        }
     }
 }
 
