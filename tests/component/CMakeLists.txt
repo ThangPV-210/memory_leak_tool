@@ -198,6 +198,31 @@ foreach(suffix "" _mlt_import)
 endforeach()
 target_compile_definitions(orphan_lock_plugin_mlt_import PRIVATE IMPORT_MLT)
 target_link_libraries(orphan_lock_plugin_mlt_import PRIVATE mlt::mlt)
+# The checks of a wrong delete and a wrong free also meet the orphaned lock.
+add_library(orphan_lock_release_plugin SHARED orphan_lock_release_plugin.cpp)
+target_link_libraries(orphan_lock_release_plugin PRIVATE mlt::new mlt::mlt mlt_compile_options)
+keep_pdb(orphan_lock_release_plugin)
+add_executable(scenario_orphan_lock_release orphan_lock_exit.cpp)
+target_link_libraries(scenario_orphan_lock_release PRIVATE orphan_lock_release_plugin
+  mlt::mlt mlt_compile_options)
+keep_pdb(scenario_orphan_lock_release)
+use_lock_holder(scenario_orphan_lock_release)
+set(depot_test component.orphan_depot_lock_copy_stack)
+set(shard_test component.orphan_shard_lock_find_block)
+foreach(lock depot shard)
+  add_test(NAME ${${lock}_test}
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_orphan_lock_release>
+            -Dscenario_argument=${lock}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+endforeach()
+# A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
+set(orphan_snapshot "^[[]mlt[]] a terminated thread holds an mlt lock[;] printing a snapshot .*\nSummary: [^\n]*\n")
+set_tests_properties(${depot_test} PROPERTIES TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "${orphan_snapshot}[[]mlt[]] MLT003 [^\n]*\n[[]mlt[]] MLT004 [^\n]*\nSCENARIO OK\n"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
+set_tests_properties(${shard_test} PROPERTIES TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "${orphan_snapshot}([[]mlt[]] MLT003 [^\n]*\n)?[[]mlt[]] MLT004 [^\n]*\nSCENARIO OK\n"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
 # A report over 1 MiB is cut in the snapshot, which must say so.
 add_test(NAME component.large_snapshot_exit
   COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_orphan_lock_exit>
