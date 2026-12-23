@@ -287,8 +287,12 @@ set(unload_report "[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 
 add_mlt_scenario(unload_during_report SOURCES unload_during_report.cpp LIBRARIES delayimp
   PASS_REGEX "^${unload_report}(SCENARIO OK\n${unload_report}|${unload_report}SCENARIO OK\n)$"
   FAIL_REGEX "printing a snapshot" "exit report skipped")
+# Blocks that a static CRT keeps for itself are counted in one line, below the leaks.
+set(crt_line "[[]mlt[]] [0-9,]+ blocks, [0-9,]+ bytes are held by the C runtime[;] not listed, MLT_OPTIONS=crt_blocks=1 lists them\n")
 # Nothing hooks the exit of an /MT exe, so only there does the report still wait for the loader lock.
-set(static_crt_report "[[]mlt[]] active: [^\n]*\nmlt : warning MLT005: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 40 bytes [(]incomplete[)] ====${location}slow_unload_plugin.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\n")
+# The exe's CRT allocates a buffer for the output of the scenario, too late to look up its symbols.
+string(REPLACE "2 leak groups, 2 blocks, 64 bytes" "(2 leak groups, 2 blocks, 64|3 leak groups, 3 blocks, 4,160) bytes" static_crt_report "${unload_report}")
+string(REPLACE "\nSummary: " "\n(mlt : warning MLT001: 4,096 bytes in 1 blocks [(][^\n]*[)][;] may belong to the C runtime\n[^\n]*\n)?(${crt_line})?Summary: " static_crt_report "${static_crt_report}")
 add_mlt_scenario(unload_during_report_static_crt STATIC_CRT SOURCES unload_during_report.cpp
   LIBRARIES delayimp
   PASS_REGEX "^${static_crt_report}(SCENARIO OK\n${static_crt_report}|${static_crt_report}SCENARIO OK\n)$"
@@ -486,57 +490,159 @@ add_mlt_scenario(layer_version SOURCES layer_version.cpp
   FAIL_REGEX "different versions.*different versions" "MLT00[2-9]")
 target_include_directories(scenario_layer_version PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
-# mlt cannot hook a CRT inside the module, so every report must name it and say it is incomplete.
-function(static_crt_warning out module)
-  set(${out} "mlt : warning MLT005: [A-Za-z]:[^\n]*[\\/]${module} appears to link the C runtime statically [(]/MT or /MTd[)][;] mlt cannot see its malloc and free calls, so this report is incomplete\n" PARENT_SCOPE)
+# A text for each build type; the commas would split the generator expression.
+function(by_config out debug_text release_text)
+  string(REPLACE "," "$<COMMA>" debug_text "${debug_text}")
+  string(REPLACE "," "$<COMMA>" release_text "${release_text}")
+  set(${out} "$<IF:$<CONFIG:Debug>,${debug_text},${release_text}>" PARENT_SCOPE)
 endfunction()
-set(incomplete_header "==== mlt: 0 leak groups, 0 blocks, 0 bytes [(]incomplete[)] ====\n")
-set(incomplete_summary "Summary: [^\n]*[;] incomplete: 1 modules not tracked\n")
-static_crt_warning(warning scenario_static_crt_leak.exe)
+# The malloc of a static CRT is seen through the HeapAlloc of its module.
+set(is_debug "$<CONFIG:Debug>")
+set(static_crt_leak_report "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}single_leak.cpp[(]5[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n    single_leak.cpp[(]5[)] main\n${crt_line}Summary: [^\n]* allocations\n")
 add_mlt_scenario(static_crt_leak SOURCES single_leak.cpp STATIC_CRT
-  PASS_REGEX "^[[]mlt[]] active: [^\n]*, hooked 0 modules\n${warning}${incomplete_header}${incomplete_summary}(crt: 1 blocks, 32 bytes\n)?SCENARIO OK\n[[]mlt[]] active: [^\n]*\n${warning}${incomplete_header}${incomplete_summary}$")
-static_crt_warning(warning scenario_static_crt_msbuild.exe)
+  PASS_REGEX "^[[]mlt[]] active: [^\n]*, hooked 1 modules\n${static_crt_leak_report}(crt: 1 blocks, 32 bytes\n)?SCENARIO OK\n[[]mlt[]] active: [^\n]*\n${static_crt_leak_report}$")
+set(static_crt_leak_lines "[A-Za-z]:[^\n]*single_leak.cpp[(]5[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n${crt_line}")
 add_mlt_scenario(static_crt_msbuild SOURCES single_leak.cpp STATIC_CRT
   ENVIRONMENT "MLT_OPTIONS=report=msbuild"
-  PASS_REGEX "^${warning}(crt: 1 blocks, 32 bytes\n)?SCENARIO OK\n${warning}$")
-static_crt_warning(warning scenario_static_crt_fallback.exe)
+  PASS_REGEX "^${static_crt_leak_lines}(crt: 1 blocks, 32 bytes\n)?SCENARIO OK\n${static_crt_leak_lines}$")
+# With crt_blocks=1 they are listed as notes, which MSBuild does not count.
+add_test(NAME component.static_crt_listed COMMAND scenario_static_crt_leak)
+set_tests_properties(component.static_crt_listed PROPERTIES
+  ENVIRONMENT "MLT_OPTIONS=crt_blocks=1"
+  PASS_REGULAR_EXPRESSION "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}single_leak.cpp[(]5[)]: warning MLT001: 32 bytes [^\n]*\n[^\n]*\n[^\n]*: note: [0-9,]+ bytes in [0-9,]+ blocks [(][^\n]*[)][;] held by the C runtime\n.*\n[[]mlt[]] [0-9,]+ blocks, [0-9,]+ bytes are held by the C runtime[;] listed above as notes\nSummary: 32 bytes leaked"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT001: [^\n]*C runtime")
+# Without symbols, a release CRT cannot be told from the program.
+set(before_start_line "[[]mlt[]] [0-9,]+ blocks, [0-9,]+ bytes come from before the global constructors ran, and without symbols mlt cannot tell whose they are[;] not listed, MLT_OPTIONS=crt_blocks=1 lists them\n")
+function(unsure_warning out module reason)
+  set(${out} "mlt : warning MLT005: [A-Za-z]:[^\n]*[\\/]${module} appears to link the C runtime statically [(]/MT or /MTd[)] and ${reason}[;] [0-9,]+ listed blocks may belong to the C runtime\n" PARENT_SCOPE)
+endfunction()
+unsure_warning(warning scenario_static_crt_fallback.exe "this report has no symbols")
+set(fallback_leak "24 bytes in 1 blocks [(]24 B each[)]")
+set(fallback_frame "\n    scenario_static_crt_fallback.exe[+]0x")
+by_config(fallback_report
+  "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n${fallback_leak}${fallback_frame}[^\n]*\n${crt_line}Summary: "
+  "${warning}==== [^\n]* ====\n(.*\n)?${fallback_leak}[;] may belong to the C runtime${fallback_frame}.*\n${before_start_line}Summary: ")
 add_mlt_scenario(static_crt_fallback SOURCES exit_fallback.cpp STATIC_CRT
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] process ended without running atexit[;][^\n]*\n[[]mlt[]] active: [^\n]*\n${warning}${incomplete_header}${incomplete_summary}$")
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] process ended without running atexit[;][^\n]*\n[[]mlt[]] active: [^\n]*\n${fallback_report}")
 
-# A /MT exe with a /MD DLL: the DLL's leak is still reported, the exe's 24 B only cost a warning.
-static_crt_warning(warning scenario_static_crt_exe_shared_dll.exe)
+# A /MT exe with a /MD DLL. The DLL's global frees 48 B after the exit point.
+set(plugin_leak "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.cpp[(]19[)] plugin_leak_block <- dll_global_exit.cpp[(]9[)] main")
+set(exe_leak "${location}dll_global_exit.cpp[(]10[)]: warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]\n    dll_global_exit.cpp[(]10[)] main")
 add_mlt_scenario(static_crt_exe_shared_dll SOURCES dll_global_exit.cpp LIBRARIES global_plugin
   STATIC_CRT
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*, hooked 1 modules\n${warning}==== mlt: 1 leak groups, 1 blocks, 40 bytes [(]incomplete[)] ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.cpp[(]19[)] plugin_leak_block <- dll_global_exit.cpp[(]9[)] main\n${incomplete_summary}$")
-# The other way round, only the DLL is named.
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*, hooked 2 modules\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${plugin_leak}${exe_leak}\n(${crt_line})?Summary: [^\n]* allocations\n$")
+# The other way round; mlt.dll starts first, so the DLL detaches before the report, without the 48 B.
 add_library(static_crt_plugin SHARED global_plugin.cpp)
 target_link_libraries(static_crt_plugin PRIVATE mlt_compile_options)
+keep_pdb(static_crt_plugin)
 use_static_crt(static_crt_plugin)
-static_crt_warning(warning static_crt_plugin.dll)
-add_mlt_scenario(shared_crt_exe_static_dll SOURCES dll_global_exit.cpp LIBRARIES static_crt_plugin
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 1 modules\n${warning}==== mlt: 1 leak groups, 1 blocks, 24 bytes [(]incomplete[)] ====${location}dll_global_exit.cpp[(]10[)]: warning MLT001: 24 bytes [^\n]*\n[^\n]*\n${incomplete_summary}$")
-# Another /MT DLL; the option makes an exe import it without calling it.
+string(REPLACE "dll_global_exit.cpp[(]9[)]" "static_dll_exit.cpp[(]12[)]" late_plugin_leak "${plugin_leak}")
+string(REPLACE "dll_global_exit.cpp[(]10[)]" "static_dll_exit.cpp[(]13[)]" late_exe_leak "${exe_leak}")
+set(two_leaks "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${late_plugin_leak}${late_exe_leak}\n")
+add_mlt_scenario(shared_crt_exe_static_dll SOURCES static_dll_exit.cpp
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 2 modules\n${two_leaks}(${crt_line})?Summary: [^\n]* allocations\n$")
+add_mlt_scenario(static_crt_exe_static_dll SOURCES static_dll_exit.cpp STATIC_CRT
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 2 modules\n${two_leaks}(${crt_line})?Summary: [^\n]* allocations\n$")
+
+# The library that is linked first starts first.
+target_link_libraries(scenario_shared_crt_exe_static_dll PRIVATE static_crt_plugin)
+target_link_libraries(scenario_static_crt_exe_static_dll PRIVATE static_crt_plugin)
+# A DLL that starts first detaches last. mlt waits for a /MD one, but a /MT one gives no sign when its
+# destructors have run, so its 48 B are listed.
+function(starts_first_notice out module)
+  set(${out} "[[]mlt[]] [A-Za-z]:[^\n]*[\\/]${module} starts before mlt.dll, so blocks that it frees after the exit report may be listed\n" PARENT_SCOPE)
+endfunction()
+starts_first_notice(first_notice static_crt_plugin.dll)
+set(false_leak "${location}global_plugin.cpp[(]17[)]: warning MLT001: 48 bytes in 1 blocks [^\n]*\n[^\n]*")
+add_mlt_scenario(static_dll_starts_first SOURCES dll_global_exit.cpp LIBRARIES static_crt_plugin
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 2 modules\n${first_notice}==== mlt: 3 leak groups, 3 blocks, 112 bytes ====${false_leak}${plugin_leak}${exe_leak}\n(${crt_line})?Summary: [^\n]* allocations\n$")
+# Another /MT DLL, without a PDB; the option makes an exe import it without calling it.
 add_library(static_crt_leak_plugin SHARED static_crt_leak_plugin.cpp)
 target_link_libraries(static_crt_leak_plugin PRIVATE mlt_compile_options)
 target_link_options(static_crt_leak_plugin INTERFACE /INCLUDE:__imp_static_crt_leak)
+target_link_options(static_crt_leak_plugin PRIVATE /DEBUG:NONE)
 use_static_crt(static_crt_leak_plugin)
-static_crt_warning(leak_plugin_warning static_crt_leak_plugin.dll)
+starts_first_notice(leak_plugin_notice static_crt_leak_plugin.dll)
 add_mlt_scenario(two_static_crt_dlls SOURCES dll_global_exit.cpp
   LIBRARIES static_crt_plugin static_crt_leak_plugin
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n(${warning}${leak_plugin_warning}|${leak_plugin_warning}${warning})==== mlt: 1 leak groups, 1 blocks, 24 bytes [(]incomplete[)] ====\n.*[;] incomplete: 2 modules not tracked\n$")
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 3 modules\n(${first_notice}${leak_plugin_notice}|${leak_plugin_notice}${first_notice})==== mlt: 3 leak groups, 3 blocks, 112 bytes ====\n.*Summary: [^\n]* allocations\n$")
+
+# Every leak of a /MT program is listed; the marks in the sources say how sure the report must be.
+function(add_owners_test name source pdb_mode)
+  cmake_parse_arguments(PARSE_ARGV 3 owners "GL" "" "LINK_OPTIONS")
+  set(target scenario_static_crt_${name})
+  add_executable(${target} ${source})
+  target_link_libraries(${target} PRIVATE mlt::mlt mlt_compile_options)
+  keep_pdb(${target})
+  use_static_crt(${target})
+  target_link_options(${target} PRIVATE ${owners_LINK_OPTIONS})
+  if(owners_GL)
+    target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/GL>)
+    target_link_options(${target} PRIVATE $<$<CONFIG:Release>:/LTCG>)
+  endif()
+  add_test(NAME component.static_crt_${name}
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:${target}>
+            -Dsource=${CMAKE_CURRENT_SOURCE_DIR}/${source}
+            -Dmode=$<IF:${is_debug},debug_heap,release_heap>_${pdb_mode}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_owners.cmake)
+  set_tests_properties(component.static_crt_${name} PROPERTIES TIMEOUT 60
+    ENVIRONMENT "MLT_OPTIONS=max_groups=0"
+    PASS_REGULAR_EXPRESSION "OWNERS OK" FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
+endfunction()
+foreach(kind empty rich owners)
+  add_owners_test(${kind} static_crt_${kind}.cpp pdb)
+  add_owners_test(${kind}_gl static_crt_${kind}.cpp pdb GL)
+  add_owners_test(${kind}_no_pdb static_crt_${kind}.cpp no_pdb LINK_OPTIONS /DEBUG:NONE)
+endforeach()
+# The PDB there was made for another exe.
+add_owners_test(owners_wrong_pdb static_crt_owners.cpp no_pdb
+  LINK_OPTIONS /PDBALTPATH:$<TARGET_PDB_FILE:scenario_static_crt_empty>)
+unsure_warning(warning scenario_static_crt_owners_no_pdb.exe "has no matching PDB")
+by_config(warning "" "${warning}")
+add_test(NAME component.static_crt_no_pdb_warning COMMAND scenario_static_crt_owners_no_pdb)
+set_tests_properties(component.static_crt_no_pdb_warning PROPERTIES
+  PASS_REGULAR_EXPRESSION "active: [^\n]*\n${warning}==== mlt: "
+  FAIL_REGULAR_EXPRESSION "incomplete;$<IF:${is_debug},MLT005,MLT005.*MLT005>")
+
+# free passes the start of the debug heap's block, so mlt misses that it releases one from mlt::new.
+by_config(pairs_report
+  "1 leak groups, 1 blocks, 4 bytes ====${location}static_crt_pairs.cpp[(]17[)]: "
+  "0 leak groups, 0 blocks, 0 bytes ====\n")
+add_mlt_scenario(static_crt_pairs SOURCES static_crt_pairs.cpp LIBRARIES mlt::new STATIC_CRT
+  PASS_REGEX "==== mlt: ${pairs_report}.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+
+# Under ACG the DLL's import table cannot be patched, so its leaks are missing.
+add_library(static_unload_plugin SHARED unload_plugin.cpp)
+target_link_libraries(static_unload_plugin PRIVATE mlt_compile_options)
+use_static_crt(static_unload_plugin)
+add_executable(scenario_static_crt_acg acg_skip.cpp)
+target_compile_definitions(scenario_static_crt_acg PRIVATE PLUGIN_NAME=L"static_unload_plugin.dll")
+target_link_libraries(scenario_static_crt_acg PRIVATE mlt_compile_options)
+target_include_directories(scenario_static_crt_acg PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_dependencies(scenario_static_crt_acg mlt static_unload_plugin)
+add_test(NAME component.static_crt_acg COMMAND scenario_static_crt_acg)
+set_tests_properties(component.static_crt_acg PROPERTIES
+  PASS_REGULAR_EXPRESSION "[[]mlt[]] could not hook [^\n]*static_unload_plugin[.]dll\n.*mlt : warning MLT005: [A-Za-z]:[^\n]*[\\/]static_unload_plugin.dll appears to link the C runtime statically [(]/MT or /MTd[)] and could not be hooked[;] its leaks are missing, so this report is incomplete\n==== mlt: [^\n]* bytes [(]incomplete[)] ====\n.*Summary: [^\n]*[;] incomplete: 1 modules not tracked\n$"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+# A packed module hides its imports, so mlt neither hooks it nor names it.
+add_executable(scenario_hidden_imports hidden_imports.cpp)
+target_link_libraries(scenario_hidden_imports PRIVATE mlt_compile_options)
+add_dependencies(scenario_hidden_imports mlt static_crt_leak_plugin)
+add_test(NAME component.static_crt_hidden_imports COMMAND scenario_hidden_imports)
+set_tests_properties(component.static_crt_hidden_imports PROPERTIES
+  PASS_REGULAR_EXPRESSION "SCENARIO OK\n.*==== mlt: 0 leak groups, 0 blocks, 0 bytes ====\n"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT005;incomplete")
 # Only the debug CRT prints the snapshot for a stuck thread; see stuck_thread_exit.
 add_mlt_scenario(static_crt_snapshot SOURCES stuck_thread_exit.cpp
   LIBRARIES global_plugin static_crt_leak_plugin CONFIGURATIONS Debug
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] a thread is still inside a CRT call after 1 second[;] printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n${leak_plugin_warning}==== mlt: [^\n]* bytes [(]incomplete[)] ====\n.*${incomplete_summary}$")
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] a thread is still inside a CRT call after 1 second[;] printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n${leak_plugin_notice}==== mlt: [^\n]* bytes ====\n.*Summary: [^\n]*\n$")
 set_tests_properties(component.static_crt_snapshot PROPERTIES TIMEOUT 30)
 
-# With mlt::new the exe's new and delete are tracked, but its malloc still is not.
-static_crt_warning(warning scenario_static_crt_new_layer.exe)
 add_mlt_scenario(static_crt_new_layer SOURCES global_ctor_leak.cpp LIBRARIES mlt::new STATIC_CRT
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 0 modules\n${warning}==== mlt: 1 leak groups, 1 blocks, 72 bytes [(]incomplete[)] ====${location}global_ctor_leak.cpp[(](6|9)[)]: warning MLT001: 72 bytes [^\n]*\n[^\n]*\n${incomplete_summary}$")
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 1 modules\n==== mlt: 1 leak groups, 1 blocks, 72 bytes ====${location}global_ctor_leak.cpp[(](6|9)[)]: warning MLT001: 72 bytes [^\n]*\n[^\n]*\n${crt_line}Summary: [^\n]* allocations\n$")
 
 # Blocks from a /MD DLL are released in a /MT module, a DLL first and then the exe itself.
-# The /MT module's own HeapAlloc blocks, and those of its CRT, stay unlisted.
+# The /MT module's own HeapAlloc block is listed, those of its CRT are not.
 add_library(heap_owner_plugin SHARED heap_owner_plugin.cpp)
 target_link_libraries(heap_owner_plugin PRIVATE mlt_compile_options)
 keep_pdb(heap_owner_plugin)
@@ -544,15 +650,14 @@ add_library(static_crt_release_plugin SHARED static_crt_release.cpp)
 target_link_libraries(static_crt_release_plugin PRIVATE mlt_compile_options)
 keep_pdb(static_crt_release_plugin)
 use_static_crt(static_crt_release_plugin)
-set(resized_leak "==== mlt: 1 leak groups, 1 blocks, 300,000 bytes [(]incomplete[)] ====${location}static_crt_release.cpp[(]12[)]: warning MLT001: 300,000 bytes in 1 blocks [^\n]*\n[^\n]*\n${incomplete_summary}SCENARIO OK\n")
-static_crt_warning(warning static_crt_release_plugin.dll)
+set(resized_leak "==== mlt: 2 leak groups, 2 blocks, 300,040 bytes ====${location}static_crt_release.cpp[(]11[)]: warning MLT001: 300,000 bytes in 1 blocks [^\n]*\n[^\n]*${location}static_crt_release.cpp[(]7[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*\n(${crt_line})?Summary: [^\n]* allocations\nSCENARIO OK\n")
+starts_first_notice(release_plugin_notice static_crt_release_plugin.dll)
 add_mlt_scenario(static_crt_dll_release SOURCES static_crt_release_main.cpp
   LIBRARIES static_crt_release_plugin heap_owner_plugin
-  PASS_REGEX "^[[]mlt[]] active: [^\n]*, hooked 2 modules\n${warning}${resized_leak}")
-static_crt_warning(warning scenario_static_crt_exe_release.exe)
+  PASS_REGEX "^[[]mlt[]] active: [^\n]*, hooked 3 modules\n${release_plugin_notice}${resized_leak}")
 add_mlt_scenario(static_crt_exe_release SOURCES static_crt_release_main.cpp static_crt_release.cpp
   LIBRARIES heap_owner_plugin STATIC_CRT
-  PASS_REGEX "^[[]mlt[]] active: [^\n]*, hooked 1 modules\n${warning}${resized_leak}")
+  PASS_REGEX "^[[]mlt[]] active: [^\n]*, hooked 2 modules\n${resized_leak}")
 
 # None of these DLLs has a static CRT, and neither has kernel32, which has the same imports.
 add_library(resource_only SHARED resource_only.rc)
@@ -586,11 +691,10 @@ function(add_debugger_test name target options pass_regex)
     PASS_REGULAR_EXPRESSION "${pass_regex}"
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;${ARGN}")
 endfunction()
-static_crt_warning(warning scenario_static_crt_leak.exe)
 add_debugger_test(static_crt_debugger scenario_static_crt_leak "report=text"
-  "${warning}${incomplete_header}${incomplete_summary}.*program exited with 0\n")
+  "${static_crt_leak_report}.*program exited with 0\n")
 add_debugger_test(static_crt_msbuild_debugger scenario_static_crt_leak "report=msbuild"
-  "${warning}.*program exited with 0\n" "====")
+  "${static_crt_leak_lines}.*program exited with 0\n" "====")
 add_debugger_test(shared_crt_debugger scenario_single_leak "report=text"
   "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====\n.*program exited with 0\n" MLT005 incomplete)
 add_debugger_test(not_hooked_debugger scenario_acg_skip "debugger_output=1"
@@ -862,7 +966,10 @@ function(add_trapped_exit_test name scenario arguments notices report)
 endfunction()
 set(plugin_file "lock_waiting_plugin.cpp[(][0-9]+[)]: warning MLT001: ")
 set(three_leaks "==== mlt: 3 leak groups, 3 blocks, 112 bytes ====")
-set(static_crt_leaks "mlt : warning MLT005: [^\n]*scenario_trapped_exit_static_crt.exe appears to link [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 88 bytes [(]incomplete[)] ====")
+unsure_warning(warning scenario_trapped_exit_static_crt.exe "this report has no symbols")
+by_config(static_crt_leaks "${three_leaks}" "${warning}==== mlt: [^\n]* bytes ====")
+# The 24 B of the exe are there too, with a note when the header of the debug heap cannot name them.
+set(static_crt_leak_note "\n(.*\n)?24 bytes in 1 blocks [(]24 B each[)]$<IF:${is_debug},,[;] may belong to the C runtime>\n")
 set(with_symbols "${location}${plugin_file}48 bytes in 1 blocks ")
 set(without_symbols "\n48 bytes in 1 blocks [(]48 B each[)]\n    lock_waiting_plugin.dll[+]0x")
 set(no_atexit_notice "[[]mlt[]] process ended without running atexit[;] report has no symbols\n")
@@ -876,11 +983,12 @@ foreach(end _exit _Exit quick_exit ExitProcess plugin)
 endforeach()
 foreach(end return exit)
   add_trapped_exit_test(static_crt_${end} trapped_exit_static_crt ${end}
-    "${waits_notice}" "${static_crt_leaks}${with_symbols}")
+    "${waits_notice}" "${three_leaks}${with_symbols}")
 endforeach()
 foreach(end _exit _Exit quick_exit ExitProcess plugin)
   add_trapped_exit_test(static_crt_${end} trapped_exit_static_crt ${end}
-    "${no_atexit_notice}${waits_notice}" "${static_crt_leaks}${without_symbols}")
+    "${no_atexit_notice}${waits_notice}"
+    "${static_crt_leaks}${without_symbols}[^\n]*${static_crt_leak_note}")
 endforeach()
 foreach(end return ExitProcess)
   add_trapped_exit_test(late_mlt_${end} trapped_exit_late_mlt ${end}

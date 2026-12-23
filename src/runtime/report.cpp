@@ -13,12 +13,14 @@
 #include "runtime/exit_gate.h"
 #include "runtime/exit_trap.h"
 #include "runtime/hooks_iat.h"
+#include "runtime/leak_lists.h"
 #include "runtime/pipe_write.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
 #include "runtime/report_snapshot.h"
 #include "runtime/runtime.h"
 #include "runtime/shutdown_lock.h"
+#include "runtime/static_modules.h"
 #include "runtime/symbols.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -30,6 +32,10 @@ namespace {
 constexpr std::size_t line_capacity = 4096;
 // Formatters stop one byte early, leaving room for the newline.
 constexpr std::size_t text_capacity = line_capacity - 1;
+
+constexpr std::string_view unsure_note = "; may belong to the C runtime";
+constexpr std::string_view crt_note = "; held by the C runtime";
+constexpr std::string_view before_start_note = "; from before the global constructors ran";
 
 constexpr const char* style_bold = "\x1b[1m";
 constexpr const char* style_warning = "\x1b[33m";
@@ -305,20 +311,32 @@ void write_chain(const ReportOutput& output, const ResolvedStack& stack) {
     emit_line(output, line, chain);
 }
 
+struct GroupStyle {
+    // A leak is a warning; a block that only crt_blocks=1 lists is a note, which MSBuild ignores.
+    bool is_leak;
+    bool with_stack;
+    std::string_view note;
+};
+
 void write_group(const ReportOutput& output, SymbolSession& symbols, const core::LeakGroup& group,
-                 bool with_stack) {
+                 const GroupStyle& group_style) {
     ResolvedStack stack;
     resolve_stack(symbols, group.stack_id, stack);
     char line[line_capacity];
     core::Formatter diagnostic(line, text_capacity);
     put_location(diagnostic, stack);
-    put_style(diagnostic, output, style_warning);
-    diagnostic.put("warning MLT001");
-    put_style(diagnostic, output, style_reset);
-    diagnostic.put(": ");
+    if (group_style.is_leak) {
+        put_style(diagnostic, output, style_warning);
+        diagnostic.put("warning MLT001");
+        put_style(diagnostic, output, style_reset);
+        diagnostic.put(": ");
+    } else {
+        diagnostic.put("note: ");
+    }
     put_group_size(diagnostic, group);
+    diagnostic.put(group_style.note);
     emit_line(output, line, diagnostic);
-    if (with_stack) {
+    if (group_style.with_stack) {
         write_chain(output, stack);
     }
 }
@@ -341,10 +359,12 @@ void write_raw_chain(const ReportOutput& output, std::uint32_t stack_id) {
     emit_line(output, line, stack_out);
 }
 
-void write_raw_group(const ReportOutput& output, const core::LeakGroup& group) {
+void write_raw_group(const ReportOutput& output, const core::LeakGroup& group,
+                     std::string_view note) {
     char line[line_capacity];
     core::Formatter size_out(line, text_capacity);
     put_group_size(size_out, group);
+    size_out.put(note);
     emit_line(output, line, size_out);
     write_raw_chain(output, group.stack_id);
 }
@@ -470,19 +490,12 @@ void write_errors(const ReportOutput& output, SymbolSession* symbols, bool with_
     }
 }
 
-void add_block(const void* ptr, const core::AllocRecord& record, void* aggregator) {
-    static_cast<core::Aggregator*>(aggregator)->add(ptr, record);
-}
-
-bool collect_blocks(core::Aggregator& aggregator) {
-    // Blocks whose stack is newer than this count were allocated during the report; skip them.
-    if (!aggregator.reset(stack_count())) {
-        write_stderr("[mlt] report failed: out of memory\n");
-        return false;
+bool collect_or_warn(LeakLists& lists, SymbolSession* symbols) {
+    if (collect_leaks(lists, symbols)) {
+        return true;
     }
-    for_each_block(&add_block, &aggregator);
-    aggregator.sort_by_bytes();
-    return true;
+    write_stderr("[mlt] report failed: out of memory\n");
+    return false;
 }
 
 void write_banner(const ReportOutput& output, const RuntimeState& state) {
@@ -523,9 +536,31 @@ void write_symbol_notice(const ReportOutput& output, const SymbolSession& symbol
     emit_line(output, line, notice);
 }
 
+std::uint64_t unsure_blocks_of(const LeakLists& lists, const StaticModule& module) {
+    std::uint64_t blocks = 0;
+    for (std::size_t index = 0; index < lists.unsure.group_count(); ++index) {
+        const core::LeakGroup& group = lists.unsure.group(index);
+        const void* caller = nullptr;
+        if (copy_stack(group.stack_id, &caller, 1) == 1 && find_static_module(caller) == &module) {
+            blocks += group.blocks;
+        }
+    }
+    return blocks;
+}
+
 // One diagnostic per module in every report format, so an empty leak list never looks clean.
-void write_static_crt_warnings(const ReportOutput& output) {
-    for (std::size_t index = 0; index < static_crt_module_count(); ++index) {
+void write_static_crt_warnings(const ReportOutput& output, const LeakLists& lists,
+                               SymbolSession* symbols) {
+    for (std::size_t index = 0; index < static_module_count(); ++index) {
+        StaticModule& module = static_module(index);
+        std::uint64_t unsure_blocks = 0;
+        if (module.is_hooked) {
+            const bool has_pdb = symbols != nullptr && symbols->has_pdb(module);
+            unsure_blocks = has_pdb ? 0 : unsure_blocks_of(lists, module);
+            if (unsure_blocks == 0) {
+                continue;
+            }
+        }
         char line[line_capacity];
         core::Formatter warning(line, text_capacity);
         warning.put("mlt : ");
@@ -533,62 +568,147 @@ void write_static_crt_warnings(const ReportOutput& output) {
         warning.put("warning MLT005");
         put_style(warning, output, style_reset);
         warning.put(": ");
-        warning.put(static_crt_module_path(index));
-        warning.put(
-            " appears to link the C runtime statically (/MT or /MTd); mlt cannot see its malloc "
-            "and free calls, so this report is incomplete");
+        warning.put(module.path);
+        warning.put(" appears to link the C runtime statically (/MT or /MTd)");
+        if (!module.is_hooked) {
+            warning.put(
+                " and could not be hooked; its leaks are missing, so this report is incomplete");
+        } else {
+            warning.put(symbols == nullptr ? " and this report has no symbols; "
+                                           : " and has no matching PDB; ");
+            warning.put_thousands(unsure_blocks);
+            warning.put(" listed blocks may belong to the C runtime");
+        }
         emit_line(output, line, warning);
     }
 }
 
-void write_header(const ReportOutput& output, const core::Aggregator& aggregator) {
+void write_detach_order_notices(const ReportOutput& output) {
+    for (std::size_t index = 0; index < static_module_count(); ++index) {
+        const StaticModule& module = static_module(index);
+        if (!module.is_hooked || !module.outlives_mlt) {
+            continue;
+        }
+        char line[line_capacity];
+        core::Formatter notice(line, text_capacity);
+        notice.put("[mlt] ");
+        notice.put(module.path);
+        notice.put(
+            " starts before mlt.dll, so blocks that it frees after the exit report may be listed");
+        emit_line(output, line, notice);
+    }
+}
+
+void write_header(const ReportOutput& output, const LeakLists& lists) {
     char line[line_capacity];
     core::Formatter header(line, text_capacity);
     put_style(header, output, style_bold);
     header.put("==== mlt: ");
-    header.put_thousands(aggregator.group_count());
+    header.put_thousands(lists.leaks.group_count() + lists.unsure.group_count());
     header.put(" leak groups, ");
-    header.put_thousands(aggregator.total_blocks());
+    header.put_thousands(lists.leaks.total_blocks() + lists.unsure.total_blocks());
     header.put(" blocks, ");
-    header.put_thousands(aggregator.total_bytes());
-    header.put(static_crt_module_count() == 0 ? " bytes ====" : " bytes (incomplete) ====");
+    header.put_thousands(lists.leaks.total_bytes() + lists.unsure.total_bytes());
+    header.put(unhooked_static_module_count() == 0 ? " bytes ====" : " bytes (incomplete) ====");
     put_style(header, output, style_reset);
     emit_line(output, line, header);
 }
 
-// max_groups=0 lists every group.
-std::size_t shown_group_count(const core::Aggregator& aggregator, std::uint32_t max_groups) {
-    const std::size_t group_count = aggregator.group_count();
-    return max_groups == 0 || max_groups > group_count ? group_count : max_groups;
+std::uint64_t bytes_from(const core::Aggregator& list, std::size_t first_index) {
+    std::uint64_t bytes = 0;
+    for (std::size_t index = first_index; index < list.group_count(); ++index) {
+        bytes += list.group(index).bytes;
+    }
+    return bytes;
 }
 
-void write_hidden_groups(const ReportOutput& output, const core::Aggregator& aggregator,
-                         std::size_t shown_count) {
-    const std::size_t group_count = aggregator.group_count();
-    if (shown_count == group_count) {
-        return;
-    }
+// Counts the groups that max_groups leaves out.
+struct GroupQuota {
+    std::size_t left;
+    std::size_t hidden_count = 0;
     std::uint64_t hidden_bytes = 0;
-    for (std::size_t index = shown_count; index < group_count; ++index) {
-        hidden_bytes += aggregator.group(index).bytes;
+};
+
+// Null symbols print the raw form.
+void write_groups(const ReportOutput& output, SymbolSession* symbols, const core::Aggregator& list,
+                  const GroupStyle& group_style, GroupQuota& quota) {
+    const std::size_t shown_count =
+        list.group_count() < quota.left ? list.group_count() : quota.left;
+    for (std::size_t index = 0; index < shown_count; ++index) {
+        if (symbols != nullptr) {
+            write_group(output, *symbols, list.group(index), group_style);
+        } else {
+            write_raw_group(output, list.group(index), group_style.note);
+        }
+    }
+    quota.left -= shown_count;
+    quota.hidden_count += list.group_count() - shown_count;
+    quota.hidden_bytes += bytes_from(list, shown_count);
+}
+
+void write_hidden_groups(const ReportOutput& output, const GroupQuota& quota) {
+    if (quota.hidden_count == 0) {
+        return;
     }
     char line[line_capacity];
     core::Formatter hidden(line, text_capacity);
     hidden.put("... ");
-    hidden.put_thousands(group_count - shown_count);
+    hidden.put_thousands(quota.hidden_count);
     hidden.put(" more leak groups (");
-    hidden.put_thousands(hidden_bytes);
+    hidden.put_thousands(quota.hidden_bytes);
     hidden.put(" bytes) not shown; raise max_groups to list them");
     emit_line(output, line, hidden);
 }
 
-void write_summary(const ReportOutput& output, const core::Aggregator& aggregator) {
+void write_unlisted_blocks(const ReportOutput& output, const core::Aggregator& list,
+                           std::string_view text, bool is_listed) {
+    if (list.total_blocks() == 0) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] ");
+    notice.put_thousands(list.total_blocks());
+    notice.put(" blocks, ");
+    notice.put_thousands(list.total_bytes());
+    notice.put(" bytes ");
+    notice.put(text);
+    notice.put(is_listed ? "; listed above as notes"
+                         : "; not listed, MLT_OPTIONS=crt_blocks=1 lists them");
+    emit_line(output, line, notice);
+}
+
+// Null symbols print the raw form.
+void write_lists(const ReportOutput& output, SymbolSession* symbols, const LeakLists& lists,
+                 bool with_stack) {
+    const core::Options& options = runtime_state().options;
+    // max_groups=0 lists every group.
+    const std::size_t max_groups = options.max_groups == 0 ? SIZE_MAX : options.max_groups;
+    GroupQuota leak_quota{max_groups};
+    write_groups(output, symbols, lists.leaks, {true, with_stack, {}}, leak_quota);
+    write_groups(output, symbols, lists.unsure, {true, with_stack, unsure_note}, leak_quota);
+    write_hidden_groups(output, leak_quota);
+    if (options.crt_blocks) {
+        GroupQuota note_quota{max_groups};
+        write_groups(output, symbols, lists.before_start, {false, with_stack, before_start_note},
+                     note_quota);
+        write_groups(output, symbols, lists.crt, {false, with_stack, crt_note}, note_quota);
+        write_hidden_groups(output, note_quota);
+    }
+    write_unlisted_blocks(output, lists.crt, "are held by the C runtime", options.crt_blocks);
+    write_unlisted_blocks(output, lists.before_start,
+                          "come from before the global constructors ran, and without symbols mlt "
+                          "cannot tell whose they are",
+                          options.crt_blocks);
+}
+
+void write_summary(const ReportOutput& output, const LeakLists& lists) {
     const core::StatsSnapshot stats = stats_snapshot();
     char line[line_capacity];
     core::Formatter summary(line, text_capacity);
     put_style(summary, output, style_bold);
     summary.put("Summary: ");
-    summary.put_thousands(aggregator.total_bytes());
+    summary.put_thousands(lists.leaks.total_bytes() + lists.unsure.total_bytes());
     summary.put(" bytes leaked; peak about ");
     summary.put_bytes(stats.peak_bytes);
     summary.put(" (usually within ");
@@ -603,9 +723,10 @@ void write_summary(const ReportOutput& output, const core::Aggregator& aggregato
         summary.put_thousands(error_count);
         summary.put(" errors");
     }
-    if (static_crt_module_count() != 0) {
+    const std::size_t unhooked_count = unhooked_static_module_count();
+    if (unhooked_count != 0) {
         summary.put("; incomplete: ");
-        summary.put_thousands(static_crt_module_count());
+        summary.put_thousands(unhooked_count);
         summary.put(" modules not tracked");
     }
     put_style(summary, output, style_reset);
@@ -617,19 +738,16 @@ bool format_raw_report(const ReportOutput& output) {
     const RuntimeState& state = runtime_state();
     write_banner(output, state);
     write_mismatch_notice(output);
-    write_static_crt_warnings(output);
-    core::Aggregator aggregator(heap_allocator());
-    if (!collect_blocks(aggregator)) {
+    write_detach_order_notices(output);
+    LeakLists lists;
+    if (!collect_or_warn(lists, nullptr)) {
         return false;
     }
-    write_header(output, aggregator);
-    const std::size_t shown_count = shown_group_count(aggregator, state.options.max_groups);
-    for (std::size_t index = 0; index < shown_count; ++index) {
-        write_raw_group(output, aggregator.group(index));
-    }
-    write_hidden_groups(output, aggregator, shown_count);
+    write_static_crt_warnings(output, lists, nullptr);
+    write_header(output, lists);
+    write_lists(output, nullptr, lists, true);
     write_errors(output, nullptr, true);
-    write_summary(output, aggregator);
+    write_summary(output, lists);
     return true;
 }
 
@@ -701,22 +819,19 @@ bool format_report(const ReportOutput& output, SymbolSession& symbols) {
     }
     write_symbol_notice(output, symbols);
     write_mismatch_notice(output);
-    write_static_crt_warnings(output);
-    core::Aggregator aggregator(heap_allocator());
-    if (!collect_blocks(aggregator)) {
+    write_detach_order_notices(output);
+    LeakLists lists;
+    if (!collect_or_warn(lists, &symbols)) {
         return false;
     }
+    write_static_crt_warnings(output, lists, &symbols);
     if (is_text) {
-        write_header(output, aggregator);
+        write_header(output, lists);
     }
-    const std::size_t shown_count = shown_group_count(aggregator, state.options.max_groups);
-    for (std::size_t index = 0; index < shown_count; ++index) {
-        write_group(output, symbols, aggregator.group(index), is_text);
-    }
-    write_hidden_groups(output, aggregator, shown_count);
+    write_lists(output, &symbols, lists, is_text);
     write_errors(output, &symbols, is_text);
     if (is_text) {
-        write_summary(output, aggregator);
+        write_summary(output, lists);
     }
     return true;
 }
@@ -736,15 +851,22 @@ void visit_frames(std::uint32_t stack_id, Visitor visit) {
     }
 }
 
-// Visits the frames of every live block and error.
+// Visits the frames of every live block and error. Symbols also sort out the static CRT's blocks.
 template <class Visitor>
-void visit_live_frames(Visitor visit) {
-    core::Aggregator aggregator(heap_allocator());
-    if (!collect_blocks(aggregator)) {
+void visit_live_frames(SymbolSession* symbols, Visitor visit) {
+    LeakLists lists;
+    if (!collect_or_warn(lists, symbols)) {
         return;
     }
-    for (std::size_t index = 0; index < aggregator.group_count(); ++index) {
-        visit_frames(aggregator.group(index).stack_id, visit);
+    const bool skips_crt = symbols != nullptr && !runtime_state().options.crt_blocks;
+    for (const core::Aggregator* const list :
+         {&lists.leaks, &lists.unsure, &lists.before_start, &lists.crt}) {
+        if (skips_crt && list == &lists.crt) {
+            continue;
+        }
+        for (std::size_t index = 0; index < list->group_count(); ++index) {
+            visit_frames(list->group(index).stack_id, visit);
+        }
     }
     core::MemoryError error{};
     for (std::size_t index = 0; copy_error(index, error); ++index) {
@@ -757,7 +879,7 @@ void visit_live_frames(Visitor visit) {
 // Runs outside the loader lock, so the deferred report needs no DbgHelp.
 void cache_live_symbols() {
     SymbolSession symbols;
-    visit_live_frames([&symbols](const void* frame) { symbols.resolve(frame); });
+    visit_live_frames(&symbols, [&symbols](const void* frame) { symbols.resolve(frame); });
 }
 
 // ExitProcess has already killed the other threads; a lock one of them held stays held.
@@ -1030,14 +1152,19 @@ void prepare_exit_symbols() {
     if (exit_symbols_ready) {
         return;
     }
-    visit_live_frames([&symbols](const void* frame) { symbols.load_module(frame); });
+    visit_live_frames(nullptr, [&symbols](const void* frame) { symbols.load_module(frame); });
     symbols.stop_loading();
     exit_symbols_ready = true;
 }
 
+// A static CRT gives no sign when its DLL has run its destructors, but the DLL detaches before
+// mlt.dll unless it was loaded first.
+bool must_wait_for_dlls() { return pending_dll_count() != 0 || is_static_dll_loaded(); }
+
 }  // namespace
 
 void prepare_at_start() {
+    mark_constructors_start();
     const ReentryGuard guard;
     if (runtime_state().is_active) {
         preload_dbghelp_imports();
@@ -1076,7 +1203,7 @@ void write_exit_report() {
     if (!exit_symbols_ready && uses_shared_exit(GetModuleHandleW(nullptr))) {
         exit_symbols_missed = true;
         // With DLL destructors pending, mlt.dll prints the report when the process detaches it.
-        if (pending_dll_count() != 0) {
+        if (must_wait_for_dlls()) {
             arm_exit_trap();
             if (close_exit_gate(!guard.entered()) || !is_debug_crt_loaded()) {
                 return;
@@ -1089,7 +1216,7 @@ void write_exit_report() {
         }
         return;
     }
-    if (pending_dll_count() != 0) {
+    if (must_wait_for_dlls()) {
         // DLL destructors may still free blocks, so print after the last one.
         cache_live_symbols();
         take_exit_snapshot([] {
@@ -1106,7 +1233,7 @@ void write_exit_report() {
             return;
         }
         exit_point_passed = true;
-        if (pending_dll_count() != 0) {
+        if (must_wait_for_dlls()) {
             return;
         }
     }
@@ -1146,6 +1273,10 @@ void on_dll_destructors_starting() {
 
 void on_dll_destructors_done() {
     const ReentryGuard guard;
+    if (exit_point_passed && !detach_passed && is_static_dll_loaded()) {
+        // mlt.dll prints the report when it detaches.
+        return;
+    }
     if ((exit_point_passed || detach_passed) && pending_dll_count() == 0) {
         finish_exit_report();
     }

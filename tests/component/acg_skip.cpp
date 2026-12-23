@@ -4,6 +4,10 @@
 
 #include "wrong_delete.h"
 
+#ifndef PLUGIN_NAME
+#define PLUGIN_NAME L"unload_plugin.dll"
+#endif
+
 // Plugin host: loads mlt at runtime under ACG, so scenario.h (which imports mlt) is not used.
 namespace {
 
@@ -58,7 +62,7 @@ bool iat_points_into(HMODULE module, HMODULE target) {
 }  // namespace
 
 int main() {
-    const HMODULE plugin = LoadLibraryW(L"unload_plugin.dll");
+    const HMODULE plugin = LoadLibraryW(PLUGIN_NAME);
     check(plugin != nullptr, "plugin load");
     if (plugin == nullptr) {
         return 1;

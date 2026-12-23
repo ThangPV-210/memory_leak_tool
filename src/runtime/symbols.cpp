@@ -17,6 +17,7 @@
 #include "runtime/iat_patch.h"
 #include "runtime/registry.h"
 #include "runtime/shutdown_lock.h"
+#include "runtime/static_modules.h"
 
 namespace mlt::runtime {
 
@@ -28,10 +29,13 @@ constexpr std::size_t string_chunk_size = 64 * 1024;
 constexpr std::size_t initial_cache_capacity = 1024;
 constexpr std::size_t max_seen_modules = 1024;
 constexpr int max_refresh_tries = 20;
+constexpr DWORD max_inlined_functions = 31;
 
 // Statically linked CRT and STL code, matched in lower case against PDB source paths.
-constexpr std::string_view library_source_markers[] = {"\\vctools\\crt\\", "\\minkernel\\crts\\",
-                                                       "\\vc\\tools\\msvc\\", "\\windows kits\\"};
+// Some of these paths are relative, so they start without a backslash.
+constexpr std::string_view library_source_markers[] = {"\\vctools\\crt\\", "minkernel\\crts\\",
+                                                       "vccrt\\vcruntime\\", "\\vc\\tools\\msvc\\",
+                                                       "\\windows kits\\"};
 constexpr std::wstring_view crt_module_prefixes[] = {L"ucrtbase", L"vcruntime", L"msvcp",
                                                      L"concrt"};
 
@@ -43,6 +47,10 @@ struct DbgHelp {
     decltype(&SymFromAddrW) from_address;
     decltype(&SymGetLineFromAddrW64) line_from_address;
     decltype(&SymGetModuleInfoW64) module_info;
+    decltype(&SymAddrIncludeInlineTrace) inline_count;
+    decltype(&SymQueryInlineTrace) inline_context;
+    decltype(&SymFromInlineContextW) from_inline_context;
+    decltype(&SymGetLineFromInlineContextW) line_from_inline_context;
 };
 
 struct ModuleRange {
@@ -53,6 +61,23 @@ struct ModuleRange {
 struct CacheSlot {
     std::uintptr_t address;  // 0 marks an empty slot.
     ResolvedFrame frame;
+    // Null until code_at is asked.
+    const core::CodeFrame* code;
+    std::uint32_t code_count;
+};
+
+struct SymbolBuffer {
+    alignas(SYMBOL_INFOW) unsigned char storage[sizeof(SYMBOL_INFOW) +
+                                                max_symbol_name * sizeof(wchar_t)];
+
+    // Ready for one DbgHelp call.
+    SYMBOL_INFOW* reset() {
+        auto* const symbol = reinterpret_cast<SYMBOL_INFOW*>(storage);
+        std::memset(symbol, 0, sizeof(SYMBOL_INFOW));
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
+        symbol->MaxNameLen = max_symbol_name;
+        return symbol;
+    }
 };
 
 SRWLOCK symbol_lock = SRWLOCK_INIT;
@@ -103,7 +128,11 @@ bool load_dbghelp() {
            load_function(module, "SymRefreshModuleList", dbghelp.refresh_modules) &&
            load_function(module, "SymFromAddrW", dbghelp.from_address) &&
            load_function(module, "SymGetLineFromAddrW64", dbghelp.line_from_address) &&
-           load_function(module, "SymGetModuleInfoW64", dbghelp.module_info);
+           load_function(module, "SymGetModuleInfoW64", dbghelp.module_info) &&
+           load_function(module, "SymAddrIncludeInlineTrace", dbghelp.inline_count) &&
+           load_function(module, "SymQueryInlineTrace", dbghelp.inline_context) &&
+           load_function(module, "SymFromInlineContextW", dbghelp.from_inline_context) &&
+           load_function(module, "SymGetLineFromInlineContextW", dbghelp.line_from_inline_context);
 }
 
 void init_symbols() {
@@ -221,20 +250,19 @@ bool is_library_source(std::string_view file) {
     return false;
 }
 
+const char* store_name(const SYMBOL_INFOW& symbol) {
+    const ULONG length = symbol.NameLen < max_symbol_name ? symbol.NameLen : max_symbol_name - 1;
+    return store_wide(symbol.Name, length);
+}
+
 void resolve_symbol(std::uintptr_t address, ResolvedFrame& frame) {
     // The return address points past the call; step back into it.
     const DWORD64 lookup = address - 1;
-    alignas(SYMBOL_INFOW) unsigned char
-        symbol_storage[sizeof(SYMBOL_INFOW) + max_symbol_name * sizeof(wchar_t)];
-    auto* const symbol = reinterpret_cast<SYMBOL_INFOW*>(symbol_storage);
-    std::memset(symbol, 0, sizeof(SYMBOL_INFOW));
-    symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
-    symbol->MaxNameLen = max_symbol_name;
+    SymbolBuffer buffer;
+    SYMBOL_INFOW* const symbol = buffer.reset();
     DWORD64 symbol_displacement = 0;
     if (dbghelp.from_address(symbol_process, lookup, &symbol_displacement, symbol)) {
-        const ULONG name_length =
-            symbol->NameLen < max_symbol_name ? symbol->NameLen : max_symbol_name - 1;
-        frame.function = store_wide(symbol->Name, name_length);
+        frame.function = store_name(*symbol);
     }
     IMAGEHLP_LINEW64 line{};
     line.SizeOfStruct = sizeof(line);
@@ -277,6 +305,46 @@ bool has_loaded_pdb(HMODULE module, const wchar_t* path) {
            info.TimeDateStamp == headers.FileHeader.TimeDateStamp &&
            // DbgHelp cuts a long path; two DLLs linked in one second differ only here.
            _wcsnicmp(info.ImageName, path, std::size(info.ImageName) - 1) == 0;
+}
+
+// Fills code with at most max_inlined_functions + 1 functions and returns their count.
+std::uint32_t resolve_code(std::uintptr_t address, core::CodeFrame* code) {
+    const DWORD64 lookup = address - 1;
+    std::uint32_t count = 0;
+    SymbolBuffer buffer;
+    IMAGEHLP_LINEW64 line{};
+    line.SizeOfStruct = sizeof(line);
+    DWORD line_displacement = 0;
+    DWORD64 displacement = 0;
+    const DWORD inline_count = dbghelp.inline_count(symbol_process, lookup);
+    DWORD context = 0;
+    DWORD frame_index = 0;
+    if (inline_count != 0 &&
+        dbghelp.inline_context(symbol_process, lookup, 0, lookup, lookup, &context, &frame_index)) {
+        for (DWORD index = 0; index < inline_count && index < max_inlined_functions; ++index) {
+            SYMBOL_INFOW* const symbol = buffer.reset();
+            if (!dbghelp.from_inline_context(symbol_process, lookup, context + index, &displacement,
+                                             symbol)) {
+                return 0;
+            }
+            const char* const function = store_name(*symbol);
+            const bool has_line = dbghelp.line_from_inline_context(
+                symbol_process, lookup, context + index, 0, &line_displacement, &line);
+            code[count++] = {function,
+                             has_line ? store_wide(line.FileName, std::wcslen(line.FileName)) : ""};
+        }
+    }
+    SYMBOL_INFOW* const symbol = buffer.reset();
+    if (!dbghelp.from_address(symbol_process, lookup, &displacement, symbol)) {
+        return 0;
+    }
+    const char* const function = store_name(*symbol);
+    // The address itself may have the line of an inlined function.
+    const bool has_line =
+        dbghelp.line_from_address(symbol_process, symbol->Address, &line_displacement, &line) != 0;
+    code[count++] = {function,
+                     has_line ? store_wide(line.FileName, std::wcslen(line.FileName)) : ""};
+    return count;
 }
 
 ResolvedFrame resolve_uncached(std::uintptr_t address, bool use_dbghelp) {
@@ -344,7 +412,7 @@ void cache_frame(std::uintptr_t address, const ResolvedFrame& frame) {
     if ((cache_size + 1) * 2 > cache_capacity && !grow_cache()) {
         return;
     }
-    *probe(cache, cache_capacity, address) = {address, frame};
+    *probe(cache, cache_capacity, address) = {address, frame, nullptr, 0};
     ++cache_size;
 }
 
@@ -389,6 +457,42 @@ ResolvedFrame SymbolSession::resolve(const void* frame) {
         cache_frame(address, resolved);
     }
     return resolved;
+}
+
+FrameCode SymbolSession::code_at(const void* frame) {
+    const auto address = reinterpret_cast<std::uintptr_t>(frame);
+    // Puts the frame in the cache and loads the PDB of its module.
+    const ResolvedFrame resolved = resolve(frame);
+    CacheSlot* const cached = cache == nullptr ? nullptr : probe(cache, cache_capacity, address);
+    if (cached == nullptr || cached->address != address) {
+        return {nullptr, 0};
+    }
+    if (cached->code != nullptr || cache_only_ || *resolved.function == '\0') {
+        return {cached->code, cached->code_count};
+    }
+    core::CodeFrame code[max_inlined_functions + 1];
+    const std::uint32_t count = resolve_code(address, code);
+    const core::RawAllocator allocator = heap_allocator();
+    auto* const kept = static_cast<core::CodeFrame*>(
+        core::allocate_zeroed(allocator, count + std::size_t{1}, sizeof(core::CodeFrame)));
+    if (kept == nullptr) {
+        return {nullptr, 0};
+    }
+    std::memcpy(kept, code, count * sizeof(core::CodeFrame));
+    cached->code = kept;
+    cached->code_count = count;
+    return {kept, count};
+}
+
+bool SymbolSession::has_pdb(StaticModule& module) {
+    if (!cache_only_ && symbol_process != nullptr) {
+        load_module(reinterpret_cast<const void*>(module.base + 1));
+        IMAGEHLP_MODULEW64 info{};
+        info.SizeOfStruct = sizeof(info);
+        module.has_pdb = dbghelp.module_info(symbol_process, module.base, &info) &&
+                         info.SymType == SymPdb && !info.PdbUnmatched && info.LineNumbers;
+    }
+    return module.has_pdb;
 }
 
 void SymbolSession::load_module(const void* frame) {
