@@ -20,9 +20,10 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
   `could not hook`), kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy, nên từ lúc đó mlt chỉ
   còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
   destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
-  free và invalid free vẫn được báo. DLL người dùng đặt dưới `C:\Windows`, hoặc process có trên 1024 module, thì mlt
-  không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là báo giả. Khi `MLT003` bị tắt một phần
-  như vậy, mỗi báo cáo có một dòng `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`.
+  free và invalid free vẫn được báo. Khi `MLT003` bị tắt một phần như vậy, mỗi báo cáo có một dòng
+  `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`. DLL người dùng đặt dưới `C:\Windows`, hoặc
+  process có trên 1024 module, thì mlt không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là
+  báo giả.
 - **`MLT003` có thể là báo giả khi DLL của Windows free khối của chương trình.** Ca đã gặp: `std::ctype<char>` nhận
   bảng cấp bằng `new[]` với `del=true`, `msvcp140.dll` tự `delete[]` bảng đó, rồi `free` một khối được cấp ở nơi mlt
   không thấy (ví dụ `_strdup`) trùng địa chỉ cũ bị báo `from new[], freed with free`. Khối vẫn được free đúng. Cách
@@ -139,7 +140,7 @@ Dòng cuối chạy trong Git Bash và PowerShell; trong cmd thì gõ `build\Deb
 ==== mlt: 1 leak groups, 1 blocks, 32 bytes ====
 C:\demo\main.cpp(4): warning MLT001: 32 bytes in 1 blocks (32 B each)
     main.cpp(4) main
-Summary: 32 bytes leaked; peak about 32 B (within 1.0 MB); 1 allocations
+Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 ```
 
 `find_package(mlt 1.0)` nhận mọi bản 1.x và từ chối 2.0 trở lên.
@@ -262,9 +263,10 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 
 ## Giới hạn
 
-- Số `peak about ...` ở dòng `Summary` là số gần đúng, sai tối đa 1 MB: mỗi thread gom thay đổi rồi
-  mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Chương trình một thread có
-  peak chính xác. Số khối và số byte leak luôn chính xác.
+- Số `peak about ...` ở dòng `Summary` là số gần đúng, thường sai dưới 1 MB: mỗi thread gom thay đổi
+  rồi mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Khi có hơn 16 thread, sai số có thể
+  vượt 1 MB trong ca rất hiếm: tải thật đo được nhiều nhất 0,66 MB, còn 40 thread xếp thứ tự bằng tay thì được
+  1,19 MB. Chương trình một thread có peak chính xác. Số khối và số byte leak luôn chính xác.
 - `mlt.dll` tự pin khi nạp và không bao giờ gỡ hook, nên `FreeLibrary` không unload được nó.
   Gỡ hook lúc unload có thể ghi vào IAT của module đã unload hoặc đụng thread đang ở trong hook.
   Heap riêng của mlt sống tới khi process thoát.
@@ -277,6 +279,9 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   nên khối mà global của DLL free trong destructor không bị báo leak. Dòng
   `[mlt] exit report waits for N DLL(s) ...` thường in khi có DLL người dùng, báo rằng báo cáo sẽ
   ra muộn hơn. Khối cấp mới trong lúc destructor của DLL chạy chỉ có `module+0xOFFSET`.
+- Nếu `FreeLibrary` gỡ DLL cuối cùng đang được chờ đúng lúc thread khác đang trong `mlt_report()`, báo cáo lúc
+  thoát bị hoãn tới khi process kết thúc. Khi đó DLL đã được gỡ, nên khối cấp trong destructor của nó chỉ có địa
+  chỉ trần, không có tên DLL.
 - Chỉ chờ DLL dùng phần khởi động DLL của CRT (có import `_initterm`). DLL có phần đó nhưng đặt
   entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
 - Có DLL người dùng mà còn thread chạy lúc thoát: mlt giữ các thread khác ở cửa hook (tối đa 2 giây)

@@ -21,6 +21,11 @@
 - Debug builds can lose the exit report when another thread is ending, or is inside `fopen`, `fclose`
   or `fprintf`, as the process exits: killed with the debug CRT's heap lock held, it makes Windows end
   the process before mlt can print. Join every thread before exiting
+- The summary's peak is usually within 1 MB, but can be further off with more than 16 threads: 0.66 MB
+  at most under real load, 1.19 MB with 40 threads ordered by hand
+- When `FreeLibrary` unloads the last awaited DLL while another thread is in `mlt_report()`, the exit
+  report prints after the DLL is gone, so blocks its destructors allocated show bare addresses without
+  the DLL's name
 - No detection of buffer overruns or use after free
 - `min_bytes`, `exitcode`, `break_on_alloc` and `quiet` are parsed but have no effect;
   `mlt_set_option`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable` and the
@@ -91,7 +96,7 @@
 - Room for 65,536 remembered frame sizes (512 KB); a DLL load or unload skips the clear when none are
   stored
 - 256 registry shards, starting at 128 slots each; the summary's peak is now approximate, printed as
-  `peak about X (within 1.0 MB)`, while leaked blocks and bytes stay exact
+  `peak about X (usually within 1.0 MB)`, while leaked blocks and bytes stay exact
 - `bench_alloc` (`MLT_BUILD_BENCH`) times malloc/free with and without mlt; see `docs/perf.md`
 - `cmake --install` and `find_package(mlt)`: Debug and Release share one prefix, `mlt.pdb` is the
   separate `symbols` component, and the package does not depend on the build tree

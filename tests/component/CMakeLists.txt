@@ -219,6 +219,7 @@ target_link_options(scenario_unload_during_report PRIVATE /DELAYLOAD:mlt.dll)
 add_dependencies(scenario_unload_during_report slow_unload_plugin)
 set_tests_properties(component.unload_during_report PROPERTIES TIMEOUT 30)
 # Calls made past the exit point wait at the gate, also from _msize and from mlt::new.
+# They wait less when the gate counts a hook of the exiting thread that is not there.
 add_mlt_scenario(gate_holds_calls SOURCES gate_holds_calls.cpp LIBRARIES global_plugin mlt::new
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL.*\nSummary: "
   FAIL_REGEX "printing a snapshot")
@@ -250,7 +251,7 @@ set_tests_properties(component.dying_threads_exit PROPERTIES TIMEOUT 300)
 # 8 threads make 1,000,000 blocks each and one thread keeps every 1000th; the last digits are std::thread's own blocks.
 # No semicolon in the regex: CMake would split it into alternatives.
 add_mlt_scenario(threads_leak SOURCES threads_leak.cpp
-  PASS_REGEX "==== mlt: 1 leak groups, 1,000 blocks, 24,000 bytes ====${location}threads_leak.cpp[(]12[)]: warning MLT001: 24,000 bytes in 1,000 blocks [(]24 B each[)]\n    threads_leak.cpp[(]12[)] run_rounds[^\n]*\nSummary: 24,000 bytes leaked[^\n] peak about 2[34][.][0-9] KB [(]within 1[.]0 MB[)][^\n] 8,000,0[0-9][0-9] allocations\n.*SCENARIO OK")
+  PASS_REGEX "==== mlt: 1 leak groups, 1,000 blocks, 24,000 bytes ====${location}threads_leak.cpp[(]12[)]: warning MLT001: 24,000 bytes in 1,000 blocks [(]24 B each[)]\n    threads_leak.cpp[(]12[)] run_rounds[^\n]*\nSummary: 24,000 bytes leaked[^\n] peak about 2[34][.][0-9] KB [(]usually within 1[.]0 MB[)][^\n] 8,000,0[0-9][0-9] allocations\n.*SCENARIO OK")
 # Error report lines: location, title, details and the frame in main, inlined or not.
 set(clean_header "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====")
 set(address "0x[0-9a-f]+")

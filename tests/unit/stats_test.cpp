@@ -92,8 +92,8 @@ TEST(LiveBytes, OneThreadGetsExactPeak) {
     EXPECT_EQ(snapshot_of(live_bytes).peak_bytes, large_size + 300);
 }
 
-// Bytes the stripes still hold back use up half of the error limit, the rest is for shared stripes.
-TEST(LiveBytes, UnsharedFreesUseHalfTheErrorLimit) {
+// Bytes the stripes still hold back use up half of the usual error, the rest is for shared stripes.
+TEST(LiveBytes, UnsharedFreesUseHalfTheUsualError) {
     constexpr int thread_count = static_cast<int>(LiveBytes::stripe_count);
     constexpr std::size_t large_size = std::size_t{64} * 1024 * 1024;
     constexpr std::size_t small_size = 1024;
@@ -110,7 +110,7 @@ TEST(LiveBytes, UnsharedFreesUseHalfTheErrorLimit) {
     live_bytes.on_alloc(large_size);
     const std::uint64_t real_peak = 2 * large_size - freed_bytes;
     EXPECT_GE(snapshot_of(live_bytes).peak_bytes, real_peak);
-    EXPECT_LE(snapshot_of(live_bytes).peak_bytes, real_peak + LiveBytes::peak_error_limit / 2);
+    EXPECT_LE(snapshot_of(live_bytes).peak_bytes, real_peak + LiveBytes::usual_peak_error / 2);
 }
 
 // More threads than stripes, so some of them share one.
@@ -136,8 +136,8 @@ TEST(LiveBytes, BlocksFreedByOtherThreadsStayExact) {
     EXPECT_EQ(snapshot_of(live_bytes).live_bytes, total_bytes);
     run_on_threads(thread_count, release);
     EXPECT_EQ(snapshot_of(live_bytes).live_bytes, 0u);
-    EXPECT_GE(snapshot_of(live_bytes).peak_bytes, total_bytes - LiveBytes::peak_error_limit);
-    EXPECT_LE(snapshot_of(live_bytes).peak_bytes, total_bytes + LiveBytes::peak_error_limit);
+    EXPECT_GE(snapshot_of(live_bytes).peak_bytes, total_bytes - LiveBytes::usual_peak_error);
+    EXPECT_LE(snapshot_of(live_bytes).peak_bytes, total_bytes + LiveBytes::usual_peak_error);
 }
 
 TEST(LiveBytes, LargeBlockCountsOnceWhenThreadsShareStripe) {
@@ -175,5 +175,5 @@ TEST(LiveBytes, LargeBlockCountsOnceWhenThreadsShareStripe) {
     });
     EXPECT_EQ(snapshot_of(live_bytes).live_bytes, 0u);
     EXPECT_GE(snapshot_of(live_bytes).peak_bytes, large_size);
-    EXPECT_LE(snapshot_of(live_bytes).peak_bytes, large_size + LiveBytes::peak_error_limit);
+    EXPECT_LE(snapshot_of(live_bytes).peak_bytes, large_size + LiveBytes::usual_peak_error);
 }
