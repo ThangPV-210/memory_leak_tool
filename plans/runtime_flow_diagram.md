@@ -87,7 +87,7 @@ Không phải **mọi** cấp phát đều đi qua mlt. Hook IAT chỉ bắt l�
 
 | Bị lọt | Lý do |
 |---|---|
-| Module build `/MT` | CRT nhúng thẳng vào module, không qua IAT. mlt chỉ in cảnh báo |
+| Module build `/MT` | CRT nhúng thẳng vào module, không qua IAT. mlt chỉ in cảnh báo `MLT005` |
 | Lời gọi nội bộ trong `ucrtbase.dll` | Gọi trực tiếp trong DLL |
 | Module hệ thống | Mặc định bỏ qua; bật lại bằng `hook_system_modules=1` |
 | Cấp phát trước khi mlt patch xong | Ví dụ lúc CRT khởi động |

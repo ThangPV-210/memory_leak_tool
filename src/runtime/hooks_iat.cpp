@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <string_view>
 #include <type_traits>
@@ -21,6 +22,8 @@
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
 #include "runtime/report.h"
+#include "runtime/runtime.h"
+#include "runtime/static_crt.h"
 
 namespace mlt::runtime {
 
@@ -47,6 +50,9 @@ constexpr std::size_t max_replacements = crt_count * hooks_per_crt + 1;
 constexpr std::size_t max_patched_slots = 1024;
 constexpr DWORD max_module_count = 1024;
 constexpr DWORD max_path_length = 1024;
+// UTF-8 takes at most 3 bytes per UTF-16 unit.
+constexpr std::size_t utf8_path_capacity = max_path_length * 3;
+constexpr std::string_view unknown_module = "<unknown module>";
 
 struct CrtFunctions {
     MallocFn malloc;
@@ -77,6 +83,10 @@ Replacement replacements[max_replacements];
 std::size_t replacement_count = 0;
 std::size_t patched_slot_count = 0;
 HMODULE loaded_modules[max_module_count];
+
+// Written once in DllMain, read-only afterwards. Paths are copied, as a module may be unloaded.
+std::string_view static_crt_paths[max_module_count];
+std::size_t static_crt_count = 0;
 
 // Written once, before any DLL notification.
 wchar_t windows_dir[MAX_PATH];
@@ -414,32 +424,55 @@ bool runs_crt_dll_startup(HMODULE module) {
     return false;
 }
 
-// Runs under the loader lock, so the line is built on the stack.
-void warn_not_hooked(HMODULE module) {
-    constexpr std::string_view prefix = "[mlt] could not hook ";
-    constexpr std::string_view unknown_module = "<unknown module>";
-    // UTF-8 takes at most 3 bytes per UTF-16 unit.
-    constexpr std::size_t utf8_capacity = max_path_length * 3;
+// Writes at most utf8_path_capacity bytes, not NUL-terminated; returns their count.
+std::size_t copy_module_path(HMODULE module, char* out) {
     wchar_t path[max_path_length];
     DWORD path_length = GetModuleFileNameW(module, path, max_path_length);
     // A truncated path fills the buffer, ending in a null.
     if (path_length >= max_path_length) {
         path_length = max_path_length - 1;
     }
-    char line[prefix.size() + utf8_capacity + 1];
-    std::size_t length = prefix.copy(line, prefix.size());
     const int utf8_length =
         path_length == 0
             ? 0
-            : WideCharToMultiByte(CP_UTF8, 0, path, static_cast<int>(path_length), line + length,
-                                  static_cast<int>(utf8_capacity), nullptr, nullptr);
-    if (utf8_length > 0) {
-        length += static_cast<std::size_t>(utf8_length);
-    } else {
-        length += unknown_module.copy(line + length, unknown_module.size());
-    }
+            : WideCharToMultiByte(CP_UTF8, 0, path, static_cast<int>(path_length), out,
+                                  static_cast<int>(utf8_path_capacity), nullptr, nullptr);
+    return utf8_length > 0 ? static_cast<std::size_t>(utf8_length)
+                           : unknown_module.copy(out, unknown_module.size());
+}
+
+// Runs under the loader lock, so the line is built on the stack.
+void warn_not_hooked(HMODULE module) {
+    constexpr std::string_view prefix = "[mlt] could not hook ";
+    char line[prefix.size() + utf8_path_capacity + 2];
+    std::size_t length = prefix.copy(line, prefix.size());
+    length += copy_module_path(module, line + length);
     line[length++] = '\n';
+    line[length] = '\0';
     write_stderr({line, length});
+    if (runtime_state().options.debugger_output) {
+        OutputDebugStringA(line);
+    }
+}
+
+// A shared CRT outside the Windows directory has the same imports, but exports its startup.
+bool is_static_crt_module(HMODULE module) {
+    return links_static_crt(reinterpret_cast<const unsigned char*>(module)) &&
+           find_export<InittermFn>(module, "_initterm") == nullptr;
+}
+
+void add_static_crt_module(HMODULE module) {
+    char path[utf8_path_capacity];
+    const std::size_t length = copy_module_path(module, path);
+    const core::RawAllocator allocator = heap_allocator();
+    auto* const kept_path = static_cast<char*>(allocator.allocate(length, allocator.context));
+    std::string_view& entry = static_crt_paths[static_crt_count++];
+    if (kept_path == nullptr) {
+        entry = unknown_module;
+        return;
+    }
+    std::memcpy(kept_path, path, length);
+    entry = {kept_path, length};
 }
 
 // Returns the patched heap slots only, so banners keep their count.
@@ -508,12 +541,17 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
             continue;
         }
         bool patched_onexit = false;
-        if (patch_module(module, patched_onexit) != 0) {
+        const bool is_hooked = patch_module(module, patched_onexit) != 0;
+        if (is_hooked) {
             ++hooked_count;
         }
         // The exe runs its atexit table inside exit(), not through this import.
         if (patched_onexit && module != exe_module && !is_system && runs_crt_dll_startup(module)) {
             add_pending(module);
+        }
+        // A hooked heap call proves that the module uses the shared CRT.
+        if (!is_hooked && !is_system && is_static_crt_module(module)) {
+            add_static_crt_module(module);
         }
     }
     return hooked_count;
@@ -591,6 +629,10 @@ bool is_running_exit_handlers() {
     } while (count == std::size(frames));
     return false;
 }
+
+std::size_t static_crt_module_count() { return static_crt_count; }
+
+std::string_view static_crt_module_path(std::size_t index) { return static_crt_paths[index]; }
 
 bool has_seen_unhooked_dll() { return unhooked_dll_seen; }
 

@@ -502,6 +502,24 @@ void write_mismatch_notice(const ReportOutput& output) {
     emit_line(output, line, notice);
 }
 
+// One diagnostic per module in every report format, so an empty leak list never looks clean.
+void write_static_crt_warnings(const ReportOutput& output) {
+    for (std::size_t index = 0; index < static_crt_module_count(); ++index) {
+        char line[line_capacity];
+        core::Formatter warning(line, text_capacity);
+        warning.put("mlt : ");
+        put_style(warning, output, style_warning);
+        warning.put("warning MLT005");
+        put_style(warning, output, style_reset);
+        warning.put(": ");
+        warning.put(static_crt_module_path(index));
+        warning.put(
+            " appears to link the C runtime statically (/MT or /MTd); mlt cannot see its malloc "
+            "and free calls, so this report is incomplete");
+        emit_line(output, line, warning);
+    }
+}
+
 void write_header(const ReportOutput& output, const core::Aggregator& aggregator) {
     char line[line_capacity];
     core::Formatter header(line, text_capacity);
@@ -512,7 +530,7 @@ void write_header(const ReportOutput& output, const core::Aggregator& aggregator
     header.put_thousands(aggregator.total_blocks());
     header.put(" blocks, ");
     header.put_thousands(aggregator.total_bytes());
-    header.put(" bytes ====");
+    header.put(static_crt_module_count() == 0 ? " bytes ====" : " bytes (incomplete) ====");
     put_style(header, output, style_reset);
     emit_line(output, line, header);
 }
@@ -564,6 +582,11 @@ void write_summary(const ReportOutput& output, const core::Aggregator& aggregato
         summary.put_thousands(error_count);
         summary.put(" errors");
     }
+    if (static_crt_module_count() != 0) {
+        summary.put("; incomplete: ");
+        summary.put_thousands(static_crt_module_count());
+        summary.put(" modules not tracked");
+    }
     put_style(summary, output, style_reset);
     emit_line(output, line, summary);
 }
@@ -573,6 +596,7 @@ bool format_raw_report(const ReportOutput& output) {
     const RuntimeState& state = runtime_state();
     write_banner(output, state);
     write_mismatch_notice(output);
+    write_static_crt_warnings(output);
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
         return false;
@@ -655,6 +679,7 @@ bool format_report(const ReportOutput& output, SymbolSession& symbols) {
         write_banner(output, state);
     }
     write_mismatch_notice(output);
+    write_static_crt_warnings(output);
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
         return false;
