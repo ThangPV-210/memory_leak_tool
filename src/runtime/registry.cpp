@@ -7,6 +7,7 @@
 #include <new>
 
 #include "core/hash.h"
+#include "runtime/record_drop.h"
 #include "runtime/shutdown_lock.h"
 
 // Padding from alignas is intended.
@@ -113,6 +114,17 @@ bool release_reentry_guard() {
 
 bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id, core::BlockKind kind,
                  std::uint16_t heap_id) {
+    apply_late_drops(ptr);
+    return insert_record(ptr, size, stack_id, kind, heap_id);
+}
+
+bool untrack_block(const void* ptr, core::AllocRecord* removed) {
+    apply_late_drops();
+    return erase_record(ptr, removed);
+}
+
+bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, core::BlockKind kind,
+                   std::uint16_t heap_id) {
     // The CPU clock orders blocks across threads without a counter they would fight over.
     const core::AllocRecord record{size, __rdtsc(), stack_id, kind, 0, heap_id};
     Shard& shard = shard_of(ptr);
@@ -139,7 +151,7 @@ bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id, core
     return inserted;
 }
 
-bool untrack_block(const void* ptr, core::AllocRecord* removed) {
+bool erase_record(const void* ptr, core::AllocRecord* removed) {
     core::AllocRecord record{};
     Shard& shard = shard_of(ptr);
     if (!acquire_lock(shard.lock)) {

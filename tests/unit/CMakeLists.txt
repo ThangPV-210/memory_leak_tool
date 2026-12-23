@@ -13,6 +13,7 @@ add_executable(mlt_unit_tests
   freed_table_test.cpp
   heap_table_test.cpp
   iat_patch_test.cpp
+  late_drops_test.cpp
   option_parser_test.cpp
   ptr_table_test.cpp
   report_snapshot_test.cpp

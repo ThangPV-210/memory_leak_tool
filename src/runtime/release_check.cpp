@@ -171,8 +171,8 @@ bool is_raw_side_certain(const core::AllocRecord& record, const void* caller) {
     return has_new_layer(raw_caller) && is_direct_hook_call(raw_caller);
 }
 
-// An unhooked DLL can free a tracked block and reuse its address. At exit another thread can too,
-// as the closed gate keeps the hooks of Windows DLLs from dropping records.
+// An unhooked DLL can free a tracked block and reuse its address. At exit the hooks of Windows
+// DLLs can too, once the log for the frees of other threads is full.
 bool may_have_stale_records() { return has_seen_unhooked_dll() || has_missed_drop(); }
 
 // With stale records only aligned against plain is still certain: there the block itself tells

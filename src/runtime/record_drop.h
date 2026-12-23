@@ -2,24 +2,48 @@
 
 #include <cstddef>
 
+#include "core/late_drops.h"
 #include "core/ptr_table.h"
 
 namespace mlt::runtime {
 
 // What the hooks in Windows DLLs do: they keep the records right, but never check, skip or hold
 // a call. The calling thread may own a lock the exit needs, so none of this waits at the gate.
-struct DroppedRecord {
+// Once the gate is closed, a change goes to a log that is applied before any record is touched.
+
+// Each 64-byte entry takes memory only once it is used.
+constexpr std::size_t late_drop_capacity = 65536;
+
+extern core::LateDropLog late_drops;
+
+struct ResizedBlock {
     bool was_tracked;
     core::AllocRecord record;
+    // Set when the gate was closed.
+    core::LateDrop* late;
 };
 
+// Without its memory every change after the gate closed counts as missed.
+void init_late_drops();
+
 // Call before the real release: once the block is freed, another thread may reuse its address.
-DroppedRecord drop_record(const void* ptr);
-// Tracks a block again after a realloc, with the stack and kind it had.
-void put_back_record(const void* ptr, std::size_t size, const DroppedRecord& dropped);
-// For a release that leaves the records alone; call before it frees anything.
-void note_missed_drop();
-// True once a record may have outlived its block that way.
-bool has_missed_drop();
+void drop_record(const void* ptr);
+// Call around the real resize; a null moved leaves the old block tracked, with its old size.
+ResizedBlock begin_resize(const void* ptr);
+void end_resize(const ResizedBlock& old_block, const void* ptr, const void* moved,
+                std::size_t size);
+
+// Makes the logged changes; tracked_ptr is the address about to get a new record, or null.
+void apply_open_late_drops(const void* tracked_ptr);
+inline void apply_late_drops(const void* tracked_ptr = nullptr) {
+    if (late_drops.has_open()) {
+        apply_open_late_drops(tracked_ptr);
+    }
+}
+// See reclaim_lock.
+bool reclaim_late_drop_lock();
+
+// True once a record may have outlived its block because the log was full.
+inline bool has_missed_drop() { return late_drops.is_full(); }
 
 }  // namespace mlt::runtime

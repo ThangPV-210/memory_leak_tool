@@ -11,6 +11,7 @@
 #include "runtime/capture.h"
 #include "runtime/exit_gate.h"
 #include "runtime/hooks_iat.h"
+#include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
 #include "runtime/report_snapshot.h"
@@ -458,6 +459,7 @@ void add_block(const void* ptr, const core::AllocRecord& record, void* aggregato
 }
 
 bool collect_blocks(core::Aggregator& aggregator) {
+    apply_late_drops();
     // Blocks whose stack is newer than this count were allocated during the report; skip them.
     if (!aggregator.reset(stack_count())) {
         write_stderr("[mlt] report failed: out of memory\n");
@@ -538,6 +540,18 @@ void write_hidden_groups(const ReportOutput& output, const core::Aggregator& agg
     emit_line(output, line, hidden);
 }
 
+void write_missed_drops(const ReportOutput& output) {
+    if (!has_missed_drop()) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] other threads freed more than ");
+    notice.put_thousands(late_drop_capacity);
+    notice.put(" blocks while the process was exiting; some leaks listed here may be false");
+    emit_line(output, line, notice);
+}
+
 void write_summary(const ReportOutput& output, const core::Aggregator& aggregator) {
     const core::StatsSnapshot stats = stats_snapshot();
     char line[line_capacity];
@@ -582,6 +596,7 @@ void write_raw_report(const RuntimeState& state) {
         write_raw_group(output, aggregator.group(index));
     }
     write_hidden_groups(output, aggregator, shown_count);
+    write_missed_drops(output);
     write_errors(output, nullptr, true);
     write_summary(output, aggregator);
 }
@@ -650,6 +665,7 @@ bool write_symbolized_report(bool cache_only, ReportSnapshot* snapshot = nullptr
         write_group(output, symbols, aggregator.group(index), is_text);
     }
     write_hidden_groups(output, aggregator, shown_count);
+    write_missed_drops(output);
     write_errors(output, &symbols, is_text);
     if (is_text) {
         write_summary(output, aggregator);
@@ -686,7 +702,7 @@ void cache_live_symbols() {
 
 // ExitProcess has already killed the other threads; a lock one of them held stays held.
 bool reclaim_exit_locks(bool needs_symbols) {
-    return reclaim_registry_locks() && reclaim_depot_lock() &&
+    return reclaim_late_drop_lock() && reclaim_registry_locks() && reclaim_depot_lock() &&
            (!needs_symbols || reclaim_symbol_lock());
 }
 

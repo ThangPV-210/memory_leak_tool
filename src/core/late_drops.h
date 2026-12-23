@@ -1,0 +1,152 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+#include "core/ptr_table.h"
+
+namespace mlt::core {
+
+enum class LateDropState : std::uint32_t {
+    empty,
+    freed,
+    resizing,
+    resized,
+    resize_failed,
+    tracked,
+    heap_dying,
+    heap_destroyed,
+    heap_kept,
+    applied,
+};
+
+// One change that a thread could not make to the records itself.
+struct LateDrop {
+    std::atomic<LateDropState> state{LateDropState::empty};
+    // Both flags belong to the reader.
+    bool is_detached = false;
+    bool was_tracked = false;
+    // A block, or a heap for the heap states.
+    const void* ptr = nullptr;
+    const void* new_ptr = nullptr;
+    std::size_t size = 0;
+    AllocRecord record{};
+};
+static_assert(sizeof(LateDrop) <= 64, "the log holds one for every late call");
+
+// Fixed log that threads fill without a lock, a wait or an allocation.
+// Each change is written before the real call, so nobody can get a freed address before its entry.
+class LateDropLog {
+public:
+    // Zeroed memory is a valid empty log; without memory the log is full from the start.
+    void init(LateDrop* slots, std::size_t capacity);
+
+    // begin_resize returns null when the log is full.
+    void add_free(const void* ptr);
+    LateDrop* begin_resize(const void* ptr);
+    void add_block(const void* ptr, std::size_t size, const AllocRecord& record);
+    // The state is heap_dying, heap_destroyed or heap_kept.
+    void add_heap(const void* heap, LateDropState state);
+    // A null new_ptr means that the resize failed and the old block lives on.
+    void end_resize(LateDrop& drop, const void* new_ptr, std::size_t size);
+
+    bool has_open() const { return open_count_.load(std::memory_order_acquire) != 0; }
+    // True once a change found no room; known before its thread makes the real call.
+    bool is_full() const { return claimed_count_.load(std::memory_order_acquire) > capacity_; }
+
+    // Applies every finished entry; calls need a lock, but threads may keep adding meanwhile.
+    // tracked_ptr is the address about to get a new record, or null.
+    // The target has erase(ptr, record), insert(ptr, size, record) and apply_heap(heap, state).
+    template <class Target>
+    void apply(Target& target, const void* tracked_ptr) {
+        const std::size_t claimed_count = claimed_count_.load(std::memory_order_acquire);
+        const std::size_t end = claimed_count < capacity_ ? claimed_count : capacity_;
+        bool is_prefix_applied = true;
+        for (std::size_t index = first_open_; index < end; ++index) {
+            LateDrop& drop = slots_[index];
+            if (apply_one(target, drop, index, tracked_ptr)) {
+                drop.state.store(LateDropState::applied, std::memory_order_relaxed);
+                open_count_.fetch_sub(1, std::memory_order_release);
+            }
+            is_prefix_applied = is_prefix_applied && drop.state.load(std::memory_order_relaxed) ==
+                                                         LateDropState::applied;
+            if (is_prefix_applied) {
+                first_open_ = index + 1;
+            }
+        }
+    }
+
+private:
+    LateDrop* claim();
+    void publish(LateDrop& drop, LateDropState state);
+
+    template <class Target>
+    static void detach(Target& target, LateDrop& drop) {
+        if (!drop.is_detached) {
+            drop.was_tracked = target.erase(drop.ptr, drop.record);
+            drop.is_detached = true;
+        }
+    }
+
+    // The old address of a running resize was given out again, so its record belongs to the resize.
+    template <class Target>
+    void detach_resizes_of(Target& target, const void* ptr, std::size_t end) {
+        for (std::size_t index = first_open_; index < end; ++index) {
+            LateDrop& drop = slots_[index];
+            if (drop.state.load(std::memory_order_acquire) == LateDropState::resizing &&
+                drop.ptr == ptr) {
+                detach(target, drop);
+            }
+        }
+    }
+
+    // Returns false for an entry that stays open.
+    template <class Target>
+    bool apply_one(Target& target, LateDrop& drop, std::size_t index, const void* tracked_ptr) {
+        const LateDropState state = drop.state.load(std::memory_order_acquire);
+        AllocRecord old_record{};
+        switch (state) {
+            // Still being written: its thread has not touched the block yet, so never wait.
+            case LateDropState::empty:
+            case LateDropState::applied:
+                return false;
+            case LateDropState::freed:
+                detach_resizes_of(target, drop.ptr, index);
+                target.erase(drop.ptr, old_record);
+                return true;
+            case LateDropState::resizing:
+                if (drop.ptr == tracked_ptr) {
+                    detach(target, drop);
+                }
+                return false;
+            case LateDropState::resized:
+                detach(target, drop);
+                if (drop.was_tracked) {
+                    target.insert(drop.new_ptr, drop.size, drop.record);
+                }
+                return true;
+            case LateDropState::resize_failed:
+                return true;
+            case LateDropState::tracked:
+                target.insert(drop.ptr, drop.size, drop.record);
+                return true;
+            case LateDropState::heap_dying:
+            case LateDropState::heap_destroyed:
+            case LateDropState::heap_kept:
+                target.apply_heap(drop.ptr, state);
+                return true;
+        }
+        return false;
+    }
+
+    LateDrop* slots_ = nullptr;
+    std::size_t capacity_ = 0;
+    // Entries before this one are applied; only the reader uses it.
+    std::size_t first_open_ = 0;
+    std::atomic<std::size_t> claimed_count_{0};
+    // Can drop below zero for a moment, as an entry shows before it is counted.
+    std::atomic<std::ptrdiff_t> open_count_{0};
+};
+
+}  // namespace mlt::core

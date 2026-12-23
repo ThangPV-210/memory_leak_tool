@@ -63,6 +63,8 @@ void* WINAPI hooked_heap_alloc(HANDLE heap, DWORD flags, SIZE_T size) {
         // Raises instead of returning null with HEAP_GENERATE_EXCEPTIONS.
         ptr = real_alloc(heap, flags, size);
         if (call.entered && ptr != nullptr) {
+            // First, or a new heap at an old address could get the number of the destroyed one.
+            apply_late_drops();
             track_block(ptr, size, capture_stack(), core::BlockKind::heap_block, heap_id_of(heap));
         }
     } __finally {
@@ -177,17 +179,13 @@ void* WINAPI heap_realloc_moving_record(HANDLE heap, DWORD flags, void* ptr, SIZ
     if (is_private_heap(heap)) {
         return real_realloc(heap, flags, ptr, size);
     }
-    const DroppedRecord old_block = drop_record(ptr);
+    const ResizedBlock old_block = begin_resize(ptr);
     void* moved = nullptr;
     __try {
         moved = real_realloc(heap, flags, ptr, size);
     } __finally {
-        // The old block survives a call that failed or raised.
-        if (moved != nullptr) {
-            put_back_record(moved, size, old_block);
-        } else {
-            put_back_record(ptr, old_block.record.size, old_block);
-        }
+        // Runs for a call that raised too.
+        end_resize(old_block, ptr, moved, size);
     }
     return moved;
 }
@@ -195,20 +193,24 @@ void* WINAPI heap_realloc_moving_record(HANDLE heap, DWORD flags, void* ptr, SIZ
 template <std::size_t provider>
 std::uintptr_t WINAPI heap_destroy_dropping_records(HANDLE heap) {
     HookSlot* slot = try_enter_hook();
-    if (slot == nullptr) {
-        note_missed_drop();
-        return real_heap[provider].destroy(heap);
+    bool is_retired = false;
+    if (slot != nullptr) {
+        is_retired = begin_heap_destroy(heap);
+        leave_hook(*slot);
+    } else if (heap != GetProcessHeap()) {
+        // Windows refuses to destroy the process heap, so its blocks stay.
+        late_drops.add_heap(heap, core::LateDropState::heap_dying);
     }
-    const bool is_retired = begin_heap_destroy(heap);
-    leave_hook(*slot);
     const std::uintptr_t result = real_heap[provider].destroy(heap);
     if (is_retired) {
+        const bool destroyed = was_destroyed<provider>(result);
         // The gate may have closed during the real call.
         slot = try_enter_hook();
         if (slot == nullptr) {
-            note_missed_drop();
+            late_drops.add_heap(heap, destroyed ? core::LateDropState::heap_destroyed
+                                                : core::LateDropState::heap_kept);
         } else {
-            end_heap_destroy(heap, was_destroyed<provider>(result));
+            end_heap_destroy(heap, destroyed);
             leave_hook(*slot);
         }
     }

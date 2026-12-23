@@ -1,5 +1,6 @@
 #include <windows.h>
 
+#include "fixed_heap.h"
 #include "scenario.h"
 #include "windows_plugin.h"
 
@@ -7,32 +8,20 @@ namespace {
 
 using RtlDestroyHeapFn = void*(NTAPI*)(void*);
 
-constexpr int max_heap_count = 1000;
-
 RtlDestroyHeapFn real_destroy = nullptr;
+FixedHeapMemory heap_memory;
 HANDLE dying_heap = nullptr;
 void* old_block = nullptr;
 bool destroys_second_heap = false;
 bool is_reusing = false;
 
-HANDLE create_heap_at_old_address() {
-    for (int count = 0; count < max_heap_count; ++count) {
-        const HANDLE heap = HeapCreate(0, 0, 0);
-        if (heap == dying_heap) {
-            return heap;
-        }
-    }
-    mlt::test::check(false, "a new heap gets the old address");
-    return HeapCreate(0, 0, 0);
-}
-
 DWORD WINAPI reuse_heap_address(void*) {
     if (destroys_second_heap) {
-        const HANDLE second_heap = create_heap_at_old_address();
+        const HANDLE second_heap = heap_memory.create_heap();
         mlt::test::keep(HeapAlloc(second_heap, 0, 66));
         mlt::test::check(HeapDestroy(second_heap) != FALSE, "HeapDestroy of the second heap");
     }
-    void* const new_block = HeapAlloc(create_heap_at_old_address(), 0, 65);
+    void* const new_block = HeapAlloc(heap_memory.create_heap(), 0, 65);
     mlt::test::check(new_block == old_block, "the new block gets the address of an old one");
     return 0;
 }
@@ -51,7 +40,8 @@ void* NTAPI destroy_and_reuse(void* heap) {
 }
 
 void destroy_heap_with_blocks() {
-    dying_heap = HeapCreate(0, 0, 0);
+    heap_memory = FixedHeapMemory();
+    dying_heap = heap_memory.create_heap();
     old_block = HeapAlloc(dying_heap, 0, 65);
     mlt::test::keep(HeapAlloc(dying_heap, 0, 3000));
     mlt::test::keep(HeapAlloc(dying_heap, 0, 200'000));

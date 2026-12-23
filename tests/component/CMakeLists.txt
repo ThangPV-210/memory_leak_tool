@@ -627,11 +627,38 @@ add_mlt_scenario(windows_dll_exit SOURCES windows_dll_exit.cpp
 set_tests_properties(component.windows_dll_exit PROPERTIES TIMEOUT 60)
 # Another thread reuses the address of a destroyed heap before mlt drops its records.
 add_mlt_scenario(windows_dll_destroy SOURCES windows_dll_destroy.cpp LIBRARIES windows_plugin
-  PASS_REGEX "==== mlt: 1 leak groups, 2 blocks, 130 bytes ====${location}windows_dll_destroy.cpp[(]35[)]: warning MLT001: 130 bytes in 2 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
+  PASS_REGEX "==== mlt: 1 leak groups, 2 blocks, 130 bytes ====${location}windows_dll_destroy.cpp[(]24[)]: warning MLT001: 130 bytes in 2 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
 set_tests_properties(component.windows_dll_destroy PROPERTIES TIMEOUT 60)
-# A HeapDestroy that is still running does not hold the exit; its blocks stay listed.
+set(late_header "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: ")
+set(plugin_leak "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*\n")
+set(late_errors "MLT00[2-9]" "printing a snapshot" "exit report skipped")
+# A HeapDestroy that is still running neither holds the exit nor leaves its blocks listed.
 add_mlt_scenario(windows_dll_destroy_exit SOURCES windows_dll_destroy_exit.cpp
   LIBRARIES windows_plugin global_plugin
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, [^\n]* ====${location}windows_dll_destroy_exit.cpp[(]92[)]: warning MLT001: [^\n]* .*${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks "
-  FAIL_REGEX "MLT00[2-9]" "printing a snapshot" "exit report skipped")
+  PASS_REGEX "${late_header}1 leak groups, 1 blocks, 40 bytes ====${plugin_leak}Summary: "
+  FAIL_REGEX ${late_errors})
 set_tests_properties(component.windows_dll_destroy_exit PROPERTIES TIMEOUT 60)
+# What a thread frees inside a Windows DLL once the exit gate closed is not listed.
+set(late_free_regex "${late_header}7 leak groups, 7 blocks, 800,183 bytes ====")
+foreach(entry "44;300,001" "36;300,000" "0;200,000" "104;51" "38;46" "37;45")
+  list(GET entry 0 line)
+  list(GET entry 1 size)
+  set(place "${location}windows_dll_late_free.cpp[(]${line}[)]")
+  # Allocated after mlt cached its symbols, at the address of a block freed late.
+  if(line EQUAL 0)
+    set(place "\nmlt ")
+  endif()
+  string(APPEND late_free_regex
+    "${place}: warning MLT001: ${size} bytes in 1 blocks [^\n]*\n[^\n]*")
+endforeach()
+add_mlt_scenario(windows_dll_late_free SOURCES windows_dll_late_free.cpp
+  LIBRARIES windows_plugin global_plugin
+  PASS_REGEX "${late_free_regex}${plugin_leak}Summary: " FAIL_REGEX ${late_errors} "other threads freed")
+set_tests_properties(component.windows_dll_late_free PROPERTIES TIMEOUT 60)
+# Past the last entry of the log a freed block stays listed, and the report says so.
+# The free of a copy at the address of one array drops the record of that array.
+add_mlt_scenario(windows_dll_late_full SOURCES windows_dll_late_full.cpp
+  LIBRARIES windows_plugin global_plugin mlt::new
+  PASS_REGEX "${late_header}3 leak groups, 17 blocks, 3,000,112 bytes ====${location}windows_dll_late_full.cpp[(]57[)]: warning MLT001: 3,000,000 bytes in 15 blocks [^\n]*\n[^\n]*${location}windows_dll_late_full.cpp[(]55[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*${plugin_leak}[[]mlt[]] other threads freed more than 65,536 blocks while the process was exiting[;] some leaks listed here may be false\nSummary: "
+  FAIL_REGEX ${late_errors})
+set_tests_properties(component.windows_dll_late_full PROPERTIES TIMEOUT 60)

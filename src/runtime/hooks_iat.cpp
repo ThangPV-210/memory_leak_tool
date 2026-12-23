@@ -320,14 +320,13 @@ void __cdecl free_dbg_dropping_record(void* ptr, int block_type) {
 
 template <std::size_t crt>
 void* __cdecl realloc_moving_record(void* ptr, std::size_t size) {
-    const DroppedRecord old_block = drop_record(ptr);
-    void* const moved = real_crt[crt].realloc(ptr, size);
-    if (moved != nullptr) {
-        put_back_record(moved, size, old_block);
-    } else if (size != 0) {
-        // A failed realloc leaves the old block alive.
-        put_back_record(ptr, old_block.record.size, old_block);
+    if (size == 0) {
+        drop_record(ptr);
+        return real_crt[crt].realloc(ptr, size);
     }
+    const ResizedBlock old_block = begin_resize(ptr);
+    void* const moved = real_crt[crt].realloc(ptr, size);
+    end_resize(old_block, ptr, moved, size);
     return moved;
 }
 

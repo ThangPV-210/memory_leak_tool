@@ -62,7 +62,7 @@ struct LateUser {
 
         SetEvent(gate_closed);
         WaitForSingleObject(array_freed, INFINITE);
-        // The record of the array is still there, but its address belongs to this copy now.
+        // The churn may have filled the log, so the record of the array may still be there.
         char* copy = nullptr;
         for (int count = 0; count < max_copy_count && copy != array_block; ++count) {
             copy = _strdup(text);
