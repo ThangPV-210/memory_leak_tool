@@ -100,7 +100,8 @@
   allocate or free no longer end the process on that lock
 - At the exe's exit point other threads are held at the hooks and in-flight CRT calls get one second
   to finish, so unjoined threads that call malloc or free no longer cost the exit report; a thread
-  that owns the loader lock is let through, since `ExitProcess` waits for that lock. On timeout the
+  that owns the loader lock is let through, since `ExitProcess` waits for that lock, and so is one in a
+  `/MT` module, whose C runtime may call the heap while it owns a lock the exit needs. On timeout the
   snapshot is printed at once if the debug CRT is loaded, otherwise the report still comes last
 - `report=msbuild` no longer calls the exit report skipped when the snapshot has no leaks
 - A user DLL unloaded by a live process after the exit point gets the full report, not the snapshot

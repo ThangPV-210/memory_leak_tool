@@ -7,9 +7,11 @@ Phiên bản hiện tại: 1.0.0, chưa phát hành nên chưa có tag `v1.0.0`.
 ## mlt làm được gì
 
 - **Báo leak** của `malloc`, `calloc`, `realloc`, `_aligned_malloc`, `new`, và của `HeapAlloc` trên mọi heap, kể cả heap
-  tạo bằng `HeapCreate`. Báo cáo tự in khi chương trình thoát, hoặc lúc gọi `mlt_report()`.
+  tạo bằng `HeapCreate`. Theo dõi cả module build bằng `/MD` lẫn `/MT`, kể cả bản Debug. Báo cáo tự in khi chương trình
+  thoát, hoặc lúc gọi `mlt_report()`.
 - **Bắt free sai**: double free, free địa chỉ không hợp lệ, free sai kiểu (ví dụ `new[]` với `delete`), và trả khối cho
-  heap khác. Chương trình chạy tiếp sau khi báo lỗi. Muốn kiểm cả `new` và `delete` thì link thêm `mlt::new`, xem
+  heap khác. Chương trình chạy tiếp sau khi báo lỗi. Lỗi của `malloc`, `free`, `new`, `delete` trong module `/MT` thì
+  không bắt được. Muốn kiểm cả `new` và `delete` thì link thêm `mlt::new`, xem
   [Phát hiện lỗi new/delete](#phát-hiện-lỗi-newdelete).
 - **Chỉ đúng chỗ**: leak và lỗi in kèm `file(dòng)` và call stack khi chương trình có PDB. Click được trong Visual Studio
   và VS Code.
@@ -52,11 +54,10 @@ mlt không thấy mọi khối và không bắt được mọi lỗi. Đọc m�
 - **`MLT003` và leak vẫn có thể là báo giả khi DLL của Windows được nạp sau `mlt.dll`** (`LoadLibrary`, delay-load) và
   free khối của chương trình. Với DLL của Windows đã nạp sẵn lúc `mlt.dll` khởi động, mlt thấy các lần free đó và gỡ
   bản ghi, nên không báo giả.
-- **Chương trình có DLL người dùng có thể mất cả báo cáo lúc thoát, ở cả Debug và Release**, nếu lúc đó thread khác
-  đang `setlocale`, đang nạp hoặc gỡ DLL, hoặc đang in ra `stderr` trong khi destructor của DLL cũng in ra `stderr`.
-  Bản Debug còn mất khi thread khác đang kết thúc, đang ở trong `fopen`, `fclose`, `fprintf`, hoặc đang cấp phát ở
-  nơi mlt không hook. Nguyên nhân: thread đó bị giết khi đang giữ khóa của CRT hoặc của Windows, và Windows dừng
-  process trước khi mlt kịp in. Số đo ở mục [Giới hạn](#giới-hạn). Cách tránh: join mọi thread trước khi thoát.
+- **Chương trình có DLL người dùng có thể chỉ có bản tạm của báo cáo lúc thoát**, khi một thread bị giết lúc đang giữ khóa
+  của CRT hoặc của Windows mà destructor của DLL chờ. Bản tạm chụp trước khi destructor của DLL chạy, nên có thể liệt kê
+  khối mà destructor đó sẽ free. Vẫn có ca mất cả báo cáo, ví dụ khi DLL nạp sau `mlt.dll` gọi `ExitProcess`. Xem mục
+  [Giới hạn](#giới-hạn). Cách tránh: join mọi thread trước khi thoát.
 
 **Chưa có:**
 
