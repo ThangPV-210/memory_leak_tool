@@ -335,7 +335,7 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - Thoát bằng `ExitProcess`, `_exit`, `_Exit`, `quick_exit` lâu gần gấp đôi khi có rất nhiều stack, vì mlt chụp
   bản tạm trước rồi mới tạo báo cáo thường. Đo trước và sau: 0 stack 0,7 và 1,6 ms (Release), 0,8 và 1,8 ms
   (Debug); 100.000 stack 13,3 và 25,6 ms (Release), 50,0 và 98,1 ms (Debug). `return` và `exit` không chậm thêm.
-- Exe link mlt khởi động chậm thêm khoảng 1,3 đến 1,9 ms: mlt nạp trước vài DLL hệ thống mà `dbghelp.dll` cần,
+- Exe link mlt khởi động chậm thêm khoảng 1,3 đến 2,2 ms: mlt nạp trước vài DLL hệ thống mà `dbghelp.dll` cần,
   vì nạp lúc thoát có thể treo khi một thread đang giữ lock locale của CRT. Exe nạp trễ `mlt.dll` (`/DELAYLOAD`)
   không có bước này nên vẫn có thể treo trong ca đó.
 - Báo cáo lúc thoát nạp ký hiệu ngay trước khi gọi `exit` thật, vì nạp muộn hơn có thể treo với thread đang nạp
