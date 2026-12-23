@@ -89,7 +89,7 @@ Không phải **mọi** cấp phát đều đi qua mlt. Hook IAT chỉ bắt l�
 |---|---|
 | Module build `/MT` | CRT nhúng thẳng vào module, không qua IAT. mlt chỉ in cảnh báo |
 | Lời gọi nội bộ trong `ucrtbase.dll` | Gọi trực tiếp trong DLL |
-| Module hệ thống | Mặc định bỏ qua; bật lại bằng `hook_system_modules=1` |
+| Module hệ thống | Mặc định chỉ gỡ bản ghi khi free, realloc; theo dõi đầy đủ bằng `hook_system_modules=1` |
 | Cấp phát trước khi mlt patch xong | Ví dụ lúc CRT khởi động |
 | `VirtualAlloc` gọi trực tiếp | Ngoài danh sách hàm được hook |
 | Allocator tự viết (pool, arena) | Chỉ thấy khối lớn xin từ `malloc`, không thấy khối nhỏ bên trong |
