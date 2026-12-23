@@ -4,17 +4,21 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 
 #include "core/aggregator.h"
 #include "core/formatter.h"
 #include "core/stack_depot.h"
 #include "runtime/capture.h"
 #include "runtime/exit_gate.h"
+#include "runtime/exit_trap.h"
 #include "runtime/hooks_iat.h"
+#include "runtime/pipe_write.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
 #include "runtime/report_snapshot.h"
 #include "runtime/runtime.h"
+#include "runtime/shutdown_lock.h"
 #include "runtime/symbols.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -23,6 +27,8 @@ namespace mlt::runtime {
 
 namespace {
 
+constexpr std::string_view snapshot_cut_notice =
+    "[mlt] snapshot cut at its size limit; lower max_groups to fit it\n";
 constexpr std::size_t line_capacity = 4096;
 // Formatters stop one byte early, leaving room for the newline.
 constexpr std::size_t text_capacity = line_capacity - 1;
@@ -38,6 +44,9 @@ std::atomic<bool> exit_point_passed{false};
 // The symbols of the exit report were loaded before exit took the CRT's exit lock.
 std::atomic<bool> exit_symbols_ready{false};
 std::atomic<bool> exit_symbols_missed{false};
+// Why no symbols were loaded; a hooked exit that cannot load them changes it.
+enum class MissedSymbols { no_hooked_exit, in_exit_handler, in_dll_main };
+std::atomic<MissedSymbols> missed_symbols{MissedSymbols::no_hooked_exit};
 // mlt.dll detached while user DLL destructors were pending.
 std::atomic<bool> detach_passed{false};
 
@@ -45,6 +54,13 @@ std::atomic<bool> detach_passed{false};
 ReportSnapshot exit_snapshot{heap_allocator()};
 // Tells an empty snapshot without leaks from one that was never taken.
 std::atomic<bool> exit_snapshot_taken{false};
+SRWLOCK exit_snapshot_lock = SRWLOCK_INIT;
+constexpr ULONGLONG longest_lock_wait_ms = 1000;
+
+// Tells the exit trap whether a report is still missing.
+enum class ExitReportState { not_started, printing, printed };
+std::atomic<ExitReportState> exit_report_state{ExitReportState::not_started};
+std::atomic<bool> trap_tried{false};
 
 struct ReportOutput {
     bool use_color;
@@ -495,6 +511,20 @@ void write_mismatch_notice(const ReportOutput& output) {
     emit_line(output, line, notice);
 }
 
+// Tells symbols lost to a DbgHelp error from a missing PDB.
+void write_symbol_notice(const ReportOutput& output, const SymbolSession& symbols) {
+    const std::optional<std::uint32_t> error = symbols.error();
+    if (!error) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] DbgHelp could not list the loaded modules (error ");
+    put_hex(notice, *error);
+    notice.put("), so frames may have no file(line)");
+    emit_line(output, line, notice);
+}
+
 // One diagnostic per module in every report format, so an empty leak list never looks clean.
 void write_static_crt_warnings(const ReportOutput& output) {
     for (std::size_t index = 0; index < static_crt_module_count(); ++index) {
@@ -584,14 +614,15 @@ void write_summary(const ReportOutput& output, const core::Aggregator& aggregato
     emit_line(output, line, summary);
 }
 
-void write_raw_report(const RuntimeState& state) {
-    const ReportOutput output{false, state.options.debugger_output};
+// Returns false when the blocks could not be listed.
+bool format_raw_report(const ReportOutput& output) {
+    const RuntimeState& state = runtime_state();
     write_banner(output, state);
     write_mismatch_notice(output);
     write_static_crt_warnings(output);
     core::Aggregator aggregator(heap_allocator());
     if (!collect_blocks(aggregator)) {
-        return;
+        return false;
     }
     write_header(output, aggregator);
     const std::size_t shown_count = shown_group_count(aggregator, state.options.max_groups);
@@ -601,10 +632,34 @@ void write_raw_report(const RuntimeState& state) {
     write_hidden_groups(output, aggregator, shown_count);
     write_errors(output, nullptr, true);
     write_summary(output, aggregator);
+    return true;
+}
+
+// A delay-loaded DLL is missing from the exe's import table.
+bool exe_delay_loads_mlt() {
+    const auto* const base = reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
+    const auto* const headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(
+        base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    const DWORD offset =
+        headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT].VirtualAddress;
+    if (offset == 0) {
+        return false;
+    }
+    for (auto* import = reinterpret_cast<const IMAGE_DELAYLOAD_DESCRIPTOR*>(base + offset);
+         import->DllNameRVA != 0; ++import) {
+        if (GetModuleHandleA(reinterpret_cast<const char*>(base + import->DllNameRVA)) ==
+            reinterpret_cast<HMODULE>(&__ImageBase)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Only the mlt_lifetime object calls mlt_report_at_exit, so the exe imports it only if linked.
 bool exe_has_exit_hook() {
+    if (exe_delay_loads_mlt()) {
+        return true;
+    }
     const FARPROC exit_hook =
         GetProcAddress(reinterpret_cast<HMODULE>(&__ImageBase), "mlt_report_at_exit");
     return exit_hook != nullptr &&
@@ -640,14 +695,13 @@ void write_error_notice(const core::MemoryError& error) {
 namespace {
 
 // Returns false when the blocks could not be listed.
-bool write_symbolized_report(SymbolSession& symbols, ReportSnapshot* snapshot = nullptr) {
+bool format_report(const ReportOutput& output, SymbolSession& symbols) {
     const RuntimeState& state = runtime_state();
-    const ConsoleColor color(state.options.color);
-    const ReportOutput output{color.enabled(), state.options.debugger_output, snapshot};
     const bool is_text = state.options.report == core::ReportFormat::text;
     if (is_text) {
         write_banner(output, state);
     }
+    write_symbol_notice(output, symbols);
     write_mismatch_notice(output);
     write_static_crt_warnings(output);
     core::Aggregator aggregator(heap_allocator());
@@ -667,6 +721,12 @@ bool write_symbolized_report(SymbolSession& symbols, ReportSnapshot* snapshot = 
         write_summary(output, aggregator);
     }
     return true;
+}
+
+bool write_symbolized_report(SymbolSession& symbols, ReportSnapshot* snapshot = nullptr) {
+    const RuntimeState& state = runtime_state();
+    const ConsoleColor color(state.options.color);
+    return format_report({color.enabled(), state.options.debugger_output, snapshot}, symbols);
 }
 
 template <class Visitor>
@@ -708,9 +768,58 @@ bool reclaim_exit_locks(bool needs_symbols) {
            (!needs_symbols || reclaim_symbol_lock());
 }
 
+template <class Visitor>
+void visit_lines(std::string_view text, Visitor visit) {
+    while (!text.empty()) {
+        const std::size_t length = text.find('\n') + 1;
+        char line[line_capacity];
+        line[text.copy(line, length)] = '\0';
+        visit(line, length);
+        text.remove_prefix(length);
+    }
+}
+
+// The debugger gets its copy last, since sending it can take locks of Windows.
+void print_lines(const ReportOutput& output, std::string_view text) {
+    visit_lines(text, [](const char* line, std::size_t length) { write_stderr({line, length}); });
+    exit_report_state = ExitReportState::printed;
+    if (output.to_debugger) {
+        visit_lines(text, [&output](const char* line, std::size_t length) {
+            send_to_debugger(output, line, length);
+        });
+    }
+}
+
+// Formats the whole report before the first line is printed, so a process that Windows ends
+// meanwhile has printed nothing and still gets the provisional report. Null symbols print raw.
+void write_late_report(SymbolSession* symbols) {
+    const RuntimeState& state = runtime_state();
+    const ConsoleColor color(symbols != nullptr ? state.options.color : core::ColorMode::never);
+    ReportSnapshot text(heap_allocator(), SIZE_MAX);
+    ReportOutput output{color.enabled(), state.options.debugger_output, &text};
+    const auto format = [&output, symbols] {
+        if (symbols != nullptr) {
+            format_report(output, *symbols);
+        } else {
+            format_raw_report(output);
+        }
+    };
+    format();
+    exit_report_state = ExitReportState::printing;
+    output.snapshot = nullptr;
+    if (text.truncated()) {
+        // Out of memory, so print line by line.
+        format();
+    } else {
+        print_lines(output, text.text());
+    }
+    exit_report_state = ExitReportState::printed;
+}
+
 // Takes no mlt lock and allocates nothing, so orphaned locks cannot stop it.
 void write_exit_snapshot(std::string_view reason) {
-    std::string_view text = exit_snapshot.text();
+    exit_report_state = ExitReportState::printing;
+    const std::string_view text = exit_snapshot.text();
     const bool is_skipped = !exit_snapshot_taken || (text.empty() && exit_snapshot.truncated());
     char notice[line_capacity];
     core::Formatter notice_out(notice, text_capacity);
@@ -725,29 +834,35 @@ void write_exit_snapshot(std::string_view reason) {
     notice_out.put('\n');
     write_stderr({notice, notice_out.length()});
     if (is_skipped) {
+        exit_report_state = ExitReportState::printed;
         return;
     }
     const RuntimeState& state = runtime_state();
     const ConsoleColor color(state.options.color);
-    const ReportOutput output{color.enabled(), state.options.debugger_output};
-    while (!text.empty()) {
-        const std::size_t length = text.find('\n');
-        char line[line_capacity];
-        core::Formatter out(line, text_capacity);
-        out.put(text.substr(0, length));
-        emit_line(output, line, out);
-        text.remove_prefix(length + 1);
-    }
+    print_lines({color.enabled(), state.options.debugger_output}, text);
     if (exit_snapshot.truncated()) {
-        write_stderr("[mlt] snapshot cut at its size limit; lower max_groups to fit it\n");
+        write_stderr(snapshot_cut_notice);
     }
 }
 
 void write_fallback_reason() {
     if (exit_symbols_missed) {
-        write_stderr(
-            "[mlt] exit was not called through mlt's hook, or came from DllMain during mlt_report; "
-            "loading symbols now could hang, so the report has no symbols\n");
+        char line[line_capacity];
+        core::Formatter notice(line, text_capacity);
+        notice.put("[mlt] ");
+        switch (missed_symbols) {
+            case MissedSymbols::no_hooked_exit:
+                notice.put("the exit handlers run without a call to exit that mlt hooks");
+                break;
+            case MissedSymbols::in_exit_handler:
+                notice.put("exit was called while exit handlers were running");
+                break;
+            case MissedSymbols::in_dll_main:
+                notice.put("exit was called from DllMain during mlt_report");
+                break;
+        }
+        notice.put("; loading symbols now could hang, so the report has no symbols\n");
+        write_stderr({line, notice.length()});
         return;
     }
     write_stderr(exe_has_exit_hook()
@@ -772,7 +887,7 @@ void finish_exit_report() {
         // FreeLibrary owns the loader lock, which the report that holds the symbols may wait for.
         SymbolSession symbols(true, SymbolWait::never);
         if (symbols.is_open()) {
-            write_symbolized_report(symbols);
+            write_late_report(&symbols);
         } else {
             // mlt.dll prints the report when the process detaches it.
             exit_report_done = false;
@@ -783,12 +898,94 @@ void finish_exit_report() {
     if (!detach_passed) {
         write_fallback_reason();
     }
-    write_raw_report(runtime_state());
+    write_late_report(nullptr);
 }
 
-bool take_exit_snapshot() {
-    SymbolSession symbols(true);
-    return write_symbolized_report(symbols, &exit_snapshot);
+// The first snapshot stays; format returns false when it could not list the blocks.
+template <class Format>
+void take_exit_snapshot(Format format) {
+    if (!try_lock_until(exit_snapshot_lock, GetTickCount64() + longest_lock_wait_ms)) {
+        return;
+    }
+    if (!exit_snapshot_taken) {
+        exit_snapshot_taken = format();
+    }
+    ReleaseSRWLockExclusive(&exit_snapshot_lock);
+}
+
+// For a report printed with every thread alive; another thread may still end the process.
+template <class Print>
+void print_exit_report(Print print) {
+    exit_report_state = ExitReportState::printing;
+    print();
+    exit_report_state = ExitReportState::printed;
+}
+
+void write_trapped(std::string_view text) {
+    const HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
+    if (GetFileType(handle) == FILE_TYPE_PIPE) {
+        write_to_pipe(handle, text);
+    } else {
+        write_stderr(text);
+    }
+}
+
+// Runs in the exit trap: no allocation, no lock, and stderr is complete before the debugger copy.
+void write_trapped_report() {
+    if (exit_report_state == ExitReportState::printed) {
+        return;
+    }
+    if (exit_report_state == ExitReportState::printing) {
+        write_trapped(
+            "\n[mlt] Windows ended the process while mlt was printing: a terminated thread holds a "
+            "lock; the report above is not complete\n");
+        return;
+    }
+    if (!exit_snapshot_taken) {
+        write_trapped(
+            "[mlt] exit report skipped: a terminated thread holds a lock of Windows or the CRT\n");
+        return;
+    }
+    const std::string_view text = exit_snapshot.text();
+    // Reading NO_COLOR again could wait for a lock of Windows.
+    const bool has_color = text.find('\x1b') != std::string_view::npos;
+    const ConsoleColor color(has_color ? core::ColorMode::always : core::ColorMode::never);
+    const std::string_view parts[] = {
+        "[mlt] provisional exit report, taken before DLL destructors ran, so blocks they free may "
+        "be listed; Windows is ending the process, because a terminated thread holds a lock\n",
+        text.empty() ? "[mlt] no leaks\n" : text,
+        exit_snapshot.truncated() ? snapshot_cut_notice : ""};
+    for (const std::string_view part : parts) {
+        write_trapped(part);
+    }
+    if (runtime_state().options.debugger_output && IsDebuggerPresent()) {
+        const ReportOutput output{has_color, true};
+        for (const std::string_view part : parts) {
+            visit_lines(part, [&output](const char* line, std::size_t length) {
+                send_to_debugger(output, line, length);
+            });
+        }
+    }
+}
+
+void set_report_trap() {
+    if (trap_tried.exchange(true)) {
+        return;
+    }
+    switch (set_exit_trap(&write_trapped_report)) {
+        case PatchState::unknown_code:
+            write_stderr(
+                "[mlt] NtTerminateProcess has unknown code, so mlt does not patch it; the exit "
+                "report can be lost\n");
+            break;
+        case PatchState::blocked:
+            write_stderr(
+                "[mlt] Windows does not let mlt patch NtTerminateProcess; the exit report can be "
+                "lost\n");
+            break;
+        case PatchState::set:
+            break;
+    }
 }
 
 void write_pending_warning(std::size_t pending_count) {
@@ -814,6 +1011,9 @@ void write_report() {
     write_symbolized_report(symbols);
 }
 
+namespace {
+
+// Loads what the exit report needs from DbgHelp.
 void prepare_exit_symbols() {
     const ReentryGuard guard;
     if (exit_symbols_ready || exit_report_done || !runtime_state().is_active) {
@@ -822,16 +1022,54 @@ void prepare_exit_symbols() {
     const bool owns_loader_lock = holds_loader_lock();
     // Another thread that owns the loader lock may be waiting for the exit lock.
     if (!owns_loader_lock && is_running_exit_handlers()) {
+        missed_symbols = MissedSymbols::in_exit_handler;
         return;
     }
     // In DllMain, the report that holds the symbols may be waiting for this thread.
     SymbolSession symbols(false, owns_loader_lock ? SymbolWait::never : SymbolWait::until_free);
     if (!symbols.is_open()) {
+        missed_symbols = MissedSymbols::in_dll_main;
+        return;
+    }
+    // Another thread that called exit may have loaded them while this one waited.
+    if (exit_symbols_ready) {
         return;
     }
     visit_live_frames([&symbols](const void* frame) { symbols.load_module(frame); });
     symbols.stop_loading();
     exit_symbols_ready = true;
+}
+
+}  // namespace
+
+void prepare_at_start() {
+    const ReentryGuard guard;
+    if (runtime_state().is_active) {
+        preload_dbghelp_imports();
+    }
+}
+
+void on_exit_called() {
+    if (exe_has_exit_hook()) {
+        prepare_exit_symbols();
+    } else {
+        // mlt.dll prints without symbols, when it detaches.
+        arm_exit_trap();
+    }
+}
+
+void arm_exit_trap() {
+    const ReentryGuard guard;
+    if (exit_report_state == ExitReportState::printed || !runtime_state().is_active ||
+        process_is_exiting()) {
+        return;
+    }
+    const ULONGLONG deadline = GetTickCount64() + longest_lock_wait_ms;
+    if (!exit_report_done && !exit_snapshot_taken && wait_for_registry_locks(deadline) &&
+        wait_for_depot_lock(deadline)) {
+        take_exit_snapshot([] { return format_raw_report({false, false, &exit_snapshot}); });
+    }
+    set_report_trap();
 }
 
 void write_exit_report() {
@@ -843,20 +1081,27 @@ void write_exit_report() {
     if (!exit_symbols_ready && uses_shared_exit(GetModuleHandleW(nullptr))) {
         exit_symbols_missed = true;
         // With DLL destructors pending, mlt.dll prints the report when the process detaches it.
-        if (pending_dll_count() != 0 &&
-            (close_exit_gate(!guard.entered()) || !is_debug_crt_loaded())) {
-            return;
+        if (pending_dll_count() != 0) {
+            arm_exit_trap();
+            if (close_exit_gate(!guard.entered()) || !is_debug_crt_loaded()) {
+                return;
+            }
         }
         if (!exit_report_done.exchange(true)) {
             write_fallback_reason();
-            write_raw_report(runtime_state());
+            print_exit_report(
+                [] { format_raw_report({false, runtime_state().options.debugger_output}); });
         }
         return;
     }
     if (pending_dll_count() != 0) {
         // DLL destructors may still free blocks, so print after the last one.
         cache_live_symbols();
-        exit_snapshot_taken = take_exit_snapshot();
+        take_exit_snapshot([] {
+            SymbolSession symbols(true);
+            return write_symbolized_report(symbols, &exit_snapshot);
+        });
+        set_report_trap();
         // The symbols are cached first, since loading them may outlast the gate.
         if (!close_exit_gate(!guard.entered()) && is_debug_crt_loaded()) {
             // A stuck thread killed with the debug heap lock would end the process silently.
@@ -871,7 +1116,7 @@ void write_exit_report() {
         }
     }
     if (!exit_report_done.exchange(true)) {
-        write_report();
+        print_exit_report(&write_report);
     }
 }
 

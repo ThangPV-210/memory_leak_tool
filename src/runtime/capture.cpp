@@ -99,4 +99,6 @@ std::uint32_t copy_stack(std::uint32_t stack_id, const void** frames, std::uint3
 
 bool reclaim_depot_lock() { return reclaim_lock(depot_lock); }
 
+bool wait_for_depot_lock(ULONGLONG deadline) { return wait_until_free(depot_lock, deadline); }
+
 }  // namespace mlt::runtime

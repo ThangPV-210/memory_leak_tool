@@ -211,6 +211,15 @@ bool reclaim_registry_locks() {
     return true;
 }
 
+bool wait_for_registry_locks(ULONGLONG deadline) {
+    for (std::size_t index = 0; index < shard_count; ++index) {
+        if (!wait_until_free(shards[index].lock, deadline)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 core::StatsSnapshot stats_snapshot() {
     core::StatsSnapshot snapshot{};
     for (std::size_t index = 0; index < shard_count; ++index) {

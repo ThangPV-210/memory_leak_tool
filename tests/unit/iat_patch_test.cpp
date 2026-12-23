@@ -25,7 +25,7 @@ constexpr CrtHook all_crt_hooks[] = {
     CrtHook::malloc, CrtHook::calloc,         CrtHook::realloc,
     CrtHook::free,   CrtHook::aligned_malloc, CrtHook::aligned_free,
     CrtHook::msize,  CrtHook::free_dbg,       CrtHook::execute_onexit_table,
-    CrtHook::exit,
+    CrtHook::exit,   CrtHook::process_end,
 };
 constexpr std::size_t crt_hook_count = std::size(all_crt_hooks);
 constexpr std::size_t unlimited_slots = 1024;
@@ -185,7 +185,7 @@ std::vector<std::vector<void*>> two_dll_imports() {
     std::vector<void*> crt_imports =
         exports_of({CrtHook::malloc, CrtHook::calloc, CrtHook::aligned_malloc, CrtHook::realloc,
                     CrtHook::free, CrtHook::aligned_free, CrtHook::free_dbg, CrtHook::msize,
-                    CrtHook::execute_onexit_table, CrtHook::exit});
+                    CrtHook::execute_onexit_table, CrtHook::exit, CrtHook::process_end});
     crt_imports.insert(crt_imports.begin() + 2, &unrelated_export);
     return {crt_imports, {&unrelated_export, export_of(CrtHook::malloc), export_of(CrtHook::free)}};
 }
@@ -221,8 +221,8 @@ TEST(IatPatch, PatchesEveryCrtSlotAndLeavesOtherImports) {
     const PatchResult result = patch(image, writer);
     EXPECT_EQ(result.status, PatchStatus::patched);
     EXPECT_EQ(result.slot_count, two_dll_crt_slot_count);
-    // Onexit and exit are left out of the heap count.
-    EXPECT_EQ(result.heap_slot_count, two_dll_crt_slot_count - 2);
+    // Onexit, exit and process_end are left out of the heap count.
+    EXPECT_EQ(result.heap_slot_count, two_dll_crt_slot_count - 3);
     EXPECT_TRUE(result.imports_onexit);
     for (std::size_t dll = 0; dll < imports.size(); ++dll) {
         for (std::size_t index = 0; index < imports[dll].size(); ++index) {
@@ -316,11 +316,11 @@ TEST(IatPatch, LeavesBufferWithoutPeHeaders) {
 }
 
 TEST(IatPatch, ExitOnlyImageHasNoHeapSlots) {
-    FakeImage image({exports_of({CrtHook::exit})});
+    FakeImage image({exports_of({CrtHook::exit, CrtHook::process_end})});
     RecordingWriter writer;
     const PatchResult result = patch(image, writer);
     EXPECT_EQ(result.status, PatchStatus::patched);
-    EXPECT_EQ(result.slot_count, 1u);
+    EXPECT_EQ(result.slot_count, 2u);
     EXPECT_EQ(result.heap_slot_count, 0u);
     EXPECT_FALSE(result.imports_onexit);
 }

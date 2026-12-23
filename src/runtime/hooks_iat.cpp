@@ -41,13 +41,15 @@ using IsValidPointerFn = int(__cdecl*)(const void*);
 using ExecuteOnexitFn = int(__cdecl*)(_onexit_table_t*);
 using InittermFn = void(__cdecl*)(_PVFV*, _PVFV*);
 using ExitFn = void(__cdecl*)(int);
+using ExitProcessFn = void(WINAPI*)(UINT);
 
 // One hook set per CRT, so every block goes back to the heap it came from.
 constexpr const wchar_t* crt_module_names[] = {L"ucrtbase.dll", L"ucrtbased.dll"};
 constexpr std::size_t crt_count = std::size(crt_module_names);
-constexpr std::size_t hooks_per_crt = 10;
+constexpr std::size_t hooks_per_crt = 13;
 constexpr std::size_t max_crt_replacements = crt_count * hooks_per_crt;
-constexpr std::size_t max_replacements = max_crt_replacements + max_heap_replacements;
+// ExitProcess is the one that belongs to neither group.
+constexpr std::size_t max_replacements = max_crt_replacements + max_heap_replacements + 1;
 constexpr std::size_t max_patched_slots = 1024;
 constexpr DWORD max_module_count = 1024;
 constexpr DWORD max_path_length = 1024;
@@ -66,6 +68,9 @@ struct CrtFunctions {
     FreeDbgFn free_dbg;
     ExecuteOnexitFn execute_onexit_table;
     ExitFn exit;
+    ExitFn _exit;
+    ExitFn c99_exit;
+    ExitFn quick_exit;
     // Never hooked; debug CRT only, checks a pointer without freeing it.
     IsValidPointerFn is_valid_pointer;
     // Never hooked; only tells which modules use the CRT's DLL startup.
@@ -73,6 +78,7 @@ struct CrtFunctions {
 };
 
 CrtFunctions real_crt[crt_count];
+ExitProcessFn real_exit_process = nullptr;
 
 // Everything below is only touched under patch_lock.
 SRWLOCK patch_lock = SRWLOCK_INIT;
@@ -284,8 +290,27 @@ template <std::size_t crt>
     if (release_reentry_guard()) {
         leave_hook(current_hook_slot());
     }
-    prepare_exit_symbols();
+    on_exit_called();
     real_crt[crt].exit(status);
+}
+
+// These end the process without the exe's exit report, so mlt.dll prints it when it detaches.
+void prepare_process_end() {
+    if (release_reentry_guard()) {
+        leave_hook(current_hook_slot());
+    }
+    arm_exit_trap();
+}
+
+template <std::size_t crt, ExitFn CrtFunctions::* end_process>
+[[noreturn]] void __cdecl hooked_quick_end(int status) {
+    prepare_process_end();
+    (real_crt[crt].*end_process)(status);
+}
+
+[[noreturn]] void WINAPI hooked_exit_process(UINT status) {
+    prepare_process_end();
+    real_exit_process(status);
 }
 
 // Pass-through while blocks keep the CRT's own layout.
@@ -341,6 +366,9 @@ void resolve_crt() {
     real.is_valid_pointer = find_export<IsValidPointerFn>(module, "_CrtIsValidHeapPointer");
     real.execute_onexit_table = find_export<ExecuteOnexitFn>(module, "_execute_onexit_table");
     real.exit = find_export<ExitFn>(module, "exit");
+    real._exit = find_export<ExitFn>(module, "_exit");
+    real.c99_exit = find_export<ExitFn>(module, "_Exit");
+    real.quick_exit = find_export<ExitFn>(module, "quick_exit");
     real.initterm = find_export<InittermFn>(module, "_initterm");
     const Replacement crt_replacements[] = {
         make_replacement(real.malloc, &hooked_malloc<crt>, CrtHook::malloc),
@@ -354,6 +382,12 @@ void resolve_crt() {
         make_replacement(real.execute_onexit_table, &hooked_execute_onexit_table<crt>,
                          CrtHook::execute_onexit_table),
         make_replacement(real.exit, &hooked_exit<crt>, CrtHook::exit),
+        make_replacement(real._exit, &hooked_quick_end<crt, &CrtFunctions::_exit>,
+                         CrtHook::process_end),
+        make_replacement(real.c99_exit, &hooked_quick_end<crt, &CrtFunctions::c99_exit>,
+                         CrtHook::process_end),
+        make_replacement(real.quick_exit, &hooked_quick_end<crt, &CrtFunctions::quick_exit>,
+                         CrtHook::process_end),
     };
     static_assert(std::extent_v<decltype(crt_replacements)> == hooks_per_crt);
     add_replacements(crt_replacements);
@@ -363,6 +397,11 @@ template <std::size_t... crt>
 void resolve_crts(std::index_sequence<crt...>) {
     replacement_count = 0;
     (resolve_crt<crt>(), ...);
+    real_exit_process =
+        find_export<ExitProcessFn>(GetModuleHandleW(L"kernel32.dll"), "ExitProcess");
+    const Replacement end_replacement[] = {
+        make_replacement(real_exit_process, &hooked_exit_process, CrtHook::process_end)};
+    add_replacements(end_replacement);
 }
 
 void add_heap_replacements() {
@@ -457,7 +496,7 @@ bool is_crt_module(HMODULE module) {
     return find_export<InittermFn>(module, "_initterm") != nullptr;
 }
 
-// Returns the patched heap slots; onexit and exit slots are left out, so banners keep their count.
+// Returns the patched heap slots only, so banners keep their count.
 std::size_t patch_module(HMODULE module, bool is_system, bool& patched_onexit) {
     const SlotWriter writer{&write_slot, nullptr};
     // Windows DLLs keep HeapAlloc blocks for the life of the process, or let ntdll free them.

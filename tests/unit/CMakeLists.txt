@@ -1,5 +1,3 @@
-enable_language(ASM_MASM)
-
 # Its own library, because the C++ warning flags mean nothing to the assembler.
 add_library(mlt_unit_asm OBJECT frame_pointer_call.asm)
 
@@ -13,6 +11,7 @@ add_executable(mlt_unit_tests
   heap_table_test.cpp
   iat_patch_test.cpp
   option_parser_test.cpp
+  pipe_write_test.cpp
   ptr_table_test.cpp
   registry_test.cpp
   report_snapshot_test.cpp
@@ -21,11 +20,12 @@ add_executable(mlt_unit_tests
   stack_walk_test.cpp
   static_crt_test.cpp
   stats_test.cpp
+  stub_patch_test.cpp
   version_test.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/registry.cpp)
 target_compile_definitions(mlt_unit_tests PRIVATE MLT_EXPECTED_VERSION="${PROJECT_VERSION}")
-target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_iat_patch mlt_report_snapshot
-  mlt_stack_walk mlt_compile_options GTest::gtest_main)
+target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_iat_patch mlt_pipe_write
+  mlt_report_snapshot mlt_stack_walk mlt_stub_patch mlt_compile_options GTest::gtest_main ws2_32)
 
 # Two DLLs that differ in one frame size and always load at the same address.
 foreach(plugin small_frame_plugin large_frame_plugin)

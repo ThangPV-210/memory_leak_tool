@@ -1,10 +1,13 @@
 # Runs the scenario with the optional scenario_argument.
-# Passes only when the scenario exits with 0 and its last line is SCENARIO OK.
+# Passes only when the scenario exits with expected_exit_code, 0 by default, and its last line is SCENARIO OK.
 # With exit_message set, SCENARIO OK must be followed by an mlt exit report starting with it.
 execute_process(COMMAND "${scenario}" ${scenario_argument} RESULT_VARIABLE exit_code
   OUTPUT_VARIABLE output ERROR_VARIABLE output)
 message("${output}")
-if(NOT exit_code STREQUAL "0")
+if(NOT DEFINED expected_exit_code)
+  set(expected_exit_code 0)
+endif()
+if(NOT exit_code STREQUAL expected_exit_code)
   message(FATAL_ERROR "scenario exited with '${exit_code}'")
 endif()
 set(expected_ending "SCENARIO OK\n$")

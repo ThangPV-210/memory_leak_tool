@@ -92,6 +92,7 @@ PatchResult patch_image(unsigned char* base, const Replacement* replacements,
             if (replacement->kind == HookKind::onexit) {
                 result.imports_onexit = true;
             } else if (replacement->kind != HookKind::exit &&
+                       replacement->kind != HookKind::process_end &&
                        replacement->kind != HookKind::heap_api_release) {
                 ++result.heap_slot_count;
             }
