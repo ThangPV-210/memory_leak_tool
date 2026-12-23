@@ -91,11 +91,11 @@ target_link_libraries(scenario_acg_skip PRIVATE mlt_compile_options)
 add_dependencies(scenario_acg_skip mlt unload_plugin)
 add_test(NAME component.acg_skip
   COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_acg_skip>
-          "-Dexit_message=no exit hook in the exe"
+          "-Dexit_message=Windows does not let mlt patch NtTerminateProcess"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
 # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
 set_tests_properties(component.acg_skip PROPERTIES
-  PASS_REGULAR_EXPRESSION "\n[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n.*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}===="
+  PASS_REGULAR_EXPRESSION "\n[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n(.*\n)?[[]mlt[]] Windows does not let mlt patch NtTerminateProcess[;] the exit report can be lost\n[[]mlt[]] no exit hook in the exe[^\n]*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}===="
   FAIL_REGULAR_EXPRESSION "CMake Error;(double|mismatched|invalid) free")
 target_include_directories(scenario_acg_skip PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
@@ -178,6 +178,23 @@ set_tests_properties(component.large_snapshot_exit PROPERTIES TIMEOUT 60
   ENVIRONMENT "MLT_OPTIONS=max_groups=0"
   PASS_REGULAR_EXPRESSION "\n[[]mlt[]] snapshot cut at its size limit[;] lower max_groups to fit it\nSCENARIO OK\n"
   FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;\nSummary: ")
+
+# The late report is formatted in memory first; it has no size limit and does without the memory.
+foreach(argument large_late_report little_memory)
+  add_test(NAME component.${argument}_exit COMMAND scenario_orphan_lock_exit ${argument})
+endforeach()
+set_tests_properties(component.large_late_report_exit component.little_memory_exit PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "MLT_OPTIONS=max_groups=0"
+  PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 4,098 leak groups, .*\nSummary: "
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;snapshot;Summary: .*Summary: ")
+# _exit takes a snapshot with every thread alive, but must not wait for a suspended one.
+foreach(lock depot shard)
+  add_test(NAME component.suspended_${lock}_lock_exit
+    COMMAND scenario_orphan_lock_exit ${lock} _exit)
+  set_tests_properties(component.suspended_${lock}_lock_exit PROPERTIES TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "[[]mlt[]] exit report skipped: a terminated thread holds an mlt lock\n"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;Summary: ")
+endforeach()
 
 # The exit gate keeps unjoined threads out of the CRT, so killing them costs no report.
 # held_lock_exit also proves a held thread is released when the exiting thread waits for it.
@@ -500,3 +517,90 @@ set_tests_properties(component.loader_lock_exit component.exit_in_crt_callback
   component.unhooked_exit component.exit_in_atexit component.unload_loop_exit
   component.dll_main_alloc_exit component.dll_main_exit component.double_exit
   component.reused_base_exit component.static_crt_exit PROPERTIES TIMEOUT 30)
+
+# A DLL destructor waits for a lock that a killed thread holds, so Windows ends the process at once.
+# mlt then prints the report it took before the destructors, which still lists the 48 B block.
+add_library(lock_waiting_plugin SHARED lock_waiting_plugin.cpp)
+target_link_libraries(lock_waiting_plugin PRIVATE mlt_compile_options)
+keep_pdb(lock_waiting_plugin)
+foreach(name trapped_exit trapped_exit_static_crt trapped_exit_late_mlt)
+  add_executable(scenario_${name} trapped_exit.cpp)
+  target_link_libraries(scenario_${name} PRIVATE lock_waiting_plugin mlt_compile_options)
+  keep_pdb(scenario_${name})
+endforeach()
+target_link_libraries(scenario_trapped_exit PRIVATE mlt::mlt)
+target_link_libraries(scenario_trapped_exit_static_crt PRIVATE mlt::mlt)
+set_target_properties(scenario_trapped_exit_static_crt PROPERTIES
+  MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+target_link_options(scenario_trapped_exit_static_crt PRIVATE
+  /NODEFAULTLIB:$<IF:$<CONFIG:Debug>,msvcrtd,msvcrt>)
+# This exe has no exit hook, and calls FreeLibrary for mlt.dll before the trap is set.
+target_compile_definitions(scenario_trapped_exit_late_mlt PRIVATE LATE_MLT)
+add_dependencies(scenario_trapped_exit_late_mlt mlt)
+
+set(waits_notice "[[]mlt[]] exit report waits for 1 DLL[(]s[)] to finish their destructors\n")
+set(provisional_notice "[[]mlt[]] provisional exit report, taken before DLL destructors ran, so blocks they free may be listed[;] Windows is ending the process, because a terminated thread holds a lock\n")
+# name, scenario, arguments, output between SCENARIO OK and the provisional report, first stack
+function(add_trapped_exit_test name scenario arguments notices report)
+  add_test(NAME component.trapped_${name}
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_${scenario}>
+            "-Dscenario_argument=${arguments}" -Dexpected_exit_code=7 "-Dexit_message="
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+  # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
+  set_tests_properties(component.trapped_${name} PROPERTIES TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${notices}${provisional_notice}[[]mlt[]] active: [^\n]*\n==== mlt: ${report}"
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;plugin detached;Summary: .*Summary: ")
+endfunction()
+set(plugin_file "lock_waiting_plugin.cpp[(][0-9]+[)]: warning MLT001: ")
+set(three_leaks "3 leak groups, 3 blocks, 112 bytes ====")
+set(two_leaks "2 leak groups, 2 blocks, 88 bytes ====")
+set(with_symbols "${location}${plugin_file}48 bytes in 1 blocks ")
+set(without_symbols "\n48 bytes in 1 blocks [(]48 B each[)]\n    lock_waiting_plugin.dll[+]0x")
+set(no_atexit_notice "[[]mlt[]] process ended without running atexit[;] report has no symbols\n")
+foreach(end return exit thread_local)
+  add_trapped_exit_test(${end} trapped_exit ${end}
+    "${waits_notice}" "${three_leaks}${with_symbols}")
+endforeach()
+foreach(end _exit _Exit quick_exit ExitProcess plugin)
+  add_trapped_exit_test(${end} trapped_exit ${end}
+    "${no_atexit_notice}${waits_notice}" "${three_leaks}${without_symbols}")
+endforeach()
+foreach(end return exit)
+  add_trapped_exit_test(static_crt_${end} trapped_exit_static_crt ${end}
+    "${waits_notice}" "${two_leaks}${with_symbols}")
+endforeach()
+foreach(end _exit _Exit quick_exit ExitProcess plugin)
+  add_trapped_exit_test(static_crt_${end} trapped_exit_static_crt ${end}
+    "${no_atexit_notice}${waits_notice}" "${two_leaks}${without_symbols}")
+endforeach()
+foreach(end return ExitProcess)
+  add_trapped_exit_test(late_mlt_${end} trapped_exit_late_mlt ${end}
+    "[[]mlt[]] no exit hook in the exe[;] report has no symbols\n${waits_notice}"
+    "${three_leaks}${without_symbols}")
+endforeach()
+add_trapped_exit_test(unhooked_exit trapped_exit unhooked_exit
+  "${no_symbols_notice}${waits_notice}" "${three_leaks}${without_symbols}")
+add_trapped_exit_test(child trapped_exit "return$<SEMICOLON>child"
+  "${waits_notice}child ended\n" "${three_leaks}${with_symbols}")
+# With no lock to wait for, the DLL still detaches and only the usual report is printed.
+foreach(end return ExitProcess)
+  add_test(NAME component.untrapped_${end}
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_trapped_exit>
+            "-Dscenario_argument=${end}$<SEMICOLON>no_lock$<SEMICOLON>child"
+            -Dexpected_exit_code=7 "-Dexit_message="
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+  set_tests_properties(component.untrapped_${end} PROPERTIES TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "${waits_notice}child ended\nplugin detached\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====\n"
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;provisional;Summary: .*Summary: ")
+endforeach()
+
+# The process ends while mlt still formats the late report, so none of it is printed yet.
+add_trapped_exit_test(in_report trapped_exit "return$<SEMICOLON>no_lock$<SEMICOLON>in_report"
+  "${waits_notice}plugin detached\n" "${three_leaks}${with_symbols}")
+set_property(TEST component.trapped_in_report PROPERTY
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;Summary: .*Summary: ")
+# Another thread ends the process while mlt prints the report line by line.
+add_mlt_scenario(interrupted_exit SOURCES interrupted_exit.cpp
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}==== [^\n]*\n\n[[]mlt[]] Windows ended the process while mlt was printing: a terminated thread holds a lock[;] the report above is not complete\n$")
+add_dependencies(scenario_interrupted_exit lock_waiting_plugin)
+set_tests_properties(component.interrupted_exit PROPERTIES TIMEOUT 30)
