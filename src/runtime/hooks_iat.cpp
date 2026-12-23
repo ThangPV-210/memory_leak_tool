@@ -20,6 +20,7 @@
 #include "runtime/heap_hooks.h"
 #include "runtime/hook_guard.h"
 #include "runtime/iat_patch.h"
+#include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
 #include "runtime/report.h"
@@ -37,6 +38,9 @@ using FreeFn = void(__cdecl*)(void*);
 using AlignedMallocFn = void*(__cdecl*)(std::size_t, std::size_t);
 using MsizeFn = std::size_t(__cdecl*)(void*);
 using FreeDbgFn = void(__cdecl*)(void*, int);
+using RecallocFn = void*(__cdecl*)(void*, std::size_t, std::size_t);
+using AlignedReallocFn = void*(__cdecl*)(void*, std::size_t, std::size_t);
+using ReallocDbgFn = void*(__cdecl*)(void*, std::size_t, int, const char*, int);
 using IsValidPointerFn = int(__cdecl*)(const void*);
 using ExecuteOnexitFn = int(__cdecl*)(_onexit_table_t*);
 using InittermFn = void(__cdecl*)(_PVFV*, _PVFV*);
@@ -50,6 +54,8 @@ constexpr std::size_t hooks_per_crt = 13;
 constexpr std::size_t max_crt_replacements = crt_count * hooks_per_crt;
 // ExitProcess is the one that belongs to neither group.
 constexpr std::size_t max_replacements = max_crt_replacements + max_heap_replacements + 1;
+constexpr std::size_t record_drops_per_crt = 8;
+constexpr std::size_t max_record_drops = crt_count * record_drops_per_crt + max_heap_record_drops;
 constexpr std::size_t max_patched_slots = 1024;
 constexpr DWORD max_module_count = 1024;
 constexpr DWORD max_path_length = 1024;
@@ -71,6 +77,11 @@ struct CrtFunctions {
     ExitFn _exit;
     ExitFn c99_exit;
     ExitFn quick_exit;
+    // Hooked in Windows DLLs only.
+    RecallocFn recalloc;
+    ReallocFn expand;
+    AlignedReallocFn aligned_realloc;
+    ReallocDbgFn realloc_dbg;
     // Never hooked; debug CRT only, checks a pointer without freeing it.
     IsValidPointerFn is_valid_pointer;
     // Never hooked; only tells which modules use the CRT's DLL startup.
@@ -86,6 +97,9 @@ Replacement replacements[max_replacements];
 std::size_t replacement_count = 0;
 // How many come before the HeapAlloc hooks, which not every module gets.
 std::size_t shared_replacement_count = 0;
+// The hooks of Windows DLLs, which only keep the records right.
+Replacement record_drops[max_record_drops];
+std::size_t record_drop_count = 0;
 std::size_t patched_slot_count = 0;
 HMODULE loaded_modules[max_module_count];
 
@@ -295,21 +309,21 @@ template <std::size_t crt>
 }
 
 // These end the process without the exe's exit report, so mlt.dll prints it when it detaches.
-void prepare_process_end() {
+void prepare_end_hook() {
     if (release_reentry_guard()) {
         leave_hook(current_hook_slot());
     }
-    arm_exit_trap();
+    prepare_process_end();
 }
 
 template <std::size_t crt, ExitFn CrtFunctions::* end_process>
 [[noreturn]] void __cdecl hooked_quick_end(int status) {
-    prepare_process_end();
+    prepare_end_hook();
     (real_crt[crt].*end_process)(status);
 }
 
 [[noreturn]] void WINAPI hooked_exit_process(UINT status) {
-    prepare_process_end();
+    prepare_end_hook();
     real_exit_process(status);
 }
 
@@ -318,6 +332,70 @@ template <std::size_t crt>
 std::size_t __cdecl hooked_msize(void* ptr) {
     const HookGuard guard;
     return real_crt[crt].msize(ptr);
+}
+
+template <std::size_t crt>
+void __cdecl free_dropping_record(void* ptr) {
+    drop_record(ptr);
+    real_crt[crt].free(ptr);
+}
+
+template <std::size_t crt>
+void __cdecl aligned_free_dropping_record(void* ptr) {
+    drop_record(ptr);
+    real_crt[crt].aligned_free(ptr);
+}
+
+template <std::size_t crt>
+void __cdecl free_dbg_dropping_record(void* ptr, int block_type) {
+    drop_record(ptr);
+    real_crt[crt].free_dbg(ptr, block_type);
+}
+
+// The size counts only when the call succeeds; frees tells that it releases the block instead.
+template <class Resize>
+void* resize_moving_record(void* ptr, std::size_t size, bool frees, Resize&& real_resize) {
+    if (frees) {
+        drop_record(ptr);
+        return real_resize();
+    }
+    const ResizedBlock old_block = begin_resize(ptr);
+    void* const moved = real_resize();
+    end_resize(old_block, ptr, moved, size);
+    return moved;
+}
+
+template <std::size_t crt>
+void* __cdecl realloc_moving_record(void* ptr, std::size_t size) {
+    return resize_moving_record(ptr, size, size == 0,
+                                [=] { return real_crt[crt].realloc(ptr, size); });
+}
+
+template <std::size_t crt>
+void* __cdecl recalloc_moving_record(void* ptr, std::size_t count, std::size_t size) {
+    // A product that wraps to zero fails and frees nothing.
+    return resize_moving_record(ptr, count * size, count == 0 || size == 0,
+                                [=] { return real_crt[crt].recalloc(ptr, count, size); });
+}
+
+// Never moves or frees the block, not even for size zero.
+template <std::size_t crt>
+void* __cdecl expand_resizing_record(void* ptr, std::size_t size) {
+    return resize_moving_record(ptr, size, false, [=] { return real_crt[crt].expand(ptr, size); });
+}
+
+template <std::size_t crt>
+void* __cdecl aligned_realloc_moving_record(void* ptr, std::size_t size, std::size_t alignment) {
+    return resize_moving_record(
+        ptr, size, size == 0, [=] { return real_crt[crt].aligned_realloc(ptr, size, alignment); });
+}
+
+template <std::size_t crt>
+void* __cdecl realloc_dbg_moving_record(void* ptr, std::size_t size, int block_type,
+                                        const char* file, int line) {
+    return resize_moving_record(ptr, size, size == 0, [=] {
+        return real_crt[crt].realloc_dbg(ptr, size, block_type, file, line);
+    });
 }
 
 template <class Function>
@@ -332,11 +410,12 @@ Replacement make_replacement(Function original, Function hook, CrtHook crt_hook)
 }
 
 // Skips exports the module lacks, such as _free_dbg in the release CRT.
-template <std::size_t count>
-void add_replacements(const Replacement (&entries)[count]) {
+template <std::size_t count, std::size_t capacity>
+void add_replacements(const Replacement (&entries)[count], Replacement (&table)[capacity],
+                      std::size_t& table_count) {
     for (const Replacement& entry : entries) {
-        if (entry.original != nullptr && replacement_count < max_replacements) {
-            replacements[replacement_count++] = entry;
+        if (entry.original != nullptr && table_count < capacity) {
+            table[table_count++] = entry;
         }
     }
 }
@@ -369,6 +448,10 @@ void resolve_crt() {
     real._exit = find_export<ExitFn>(module, "_exit");
     real.c99_exit = find_export<ExitFn>(module, "_Exit");
     real.quick_exit = find_export<ExitFn>(module, "quick_exit");
+    real.recalloc = find_export<RecallocFn>(module, "_recalloc");
+    real.expand = find_export<ReallocFn>(module, "_expand");
+    real.aligned_realloc = find_export<AlignedReallocFn>(module, "_aligned_realloc");
+    real.realloc_dbg = find_export<ReallocDbgFn>(module, "_realloc_dbg");
     real.initterm = find_export<InittermFn>(module, "_initterm");
     const Replacement crt_replacements[] = {
         make_replacement(real.malloc, &hooked_malloc<crt>, CrtHook::malloc),
@@ -390,18 +473,33 @@ void resolve_crt() {
                          CrtHook::process_end),
     };
     static_assert(std::extent_v<decltype(crt_replacements)> == hooks_per_crt);
-    add_replacements(crt_replacements);
+    add_replacements(crt_replacements, replacements, replacement_count);
+    const Replacement crt_record_drops[] = {
+        make_replacement(real.realloc, &realloc_moving_record<crt>, CrtHook::realloc),
+        make_replacement(real.free, &free_dropping_record<crt>, CrtHook::free),
+        make_replacement(real.aligned_free, &aligned_free_dropping_record<crt>,
+                         CrtHook::aligned_free),
+        make_replacement(real.free_dbg, &free_dbg_dropping_record<crt>, CrtHook::free_dbg),
+        make_replacement(real.recalloc, &recalloc_moving_record<crt>, CrtHook::realloc),
+        make_replacement(real.expand, &expand_resizing_record<crt>, CrtHook::realloc),
+        make_replacement(real.aligned_realloc, &aligned_realloc_moving_record<crt>,
+                         CrtHook::realloc),
+        make_replacement(real.realloc_dbg, &realloc_dbg_moving_record<crt>, CrtHook::realloc),
+    };
+    static_assert(std::extent_v<decltype(crt_record_drops)> == record_drops_per_crt);
+    add_replacements(crt_record_drops, record_drops, record_drop_count);
 }
 
 template <std::size_t... crt>
 void resolve_crts(std::index_sequence<crt...>) {
     replacement_count = 0;
+    record_drop_count = 0;
     (resolve_crt<crt>(), ...);
     real_exit_process =
         find_export<ExitProcessFn>(GetModuleHandleW(L"kernel32.dll"), "ExitProcess");
     const Replacement end_replacement[] = {
         make_replacement(real_exit_process, &hooked_exit_process, CrtHook::process_end)};
-    add_replacements(end_replacement);
+    add_replacements(end_replacement, replacements, replacement_count);
 }
 
 void add_heap_replacements() {
@@ -411,6 +509,11 @@ void add_heap_replacements() {
     shared_replacement_count = replacement_count + release_count;
     for (std::size_t index = 0; index < count; ++index) {
         replacements[replacement_count++] = heap_replacements[index];
+    }
+    Replacement heap_record_drops[max_heap_record_drops];
+    const std::size_t drop_count = resolve_heap_record_drops(heap_record_drops);
+    for (std::size_t index = 0; index < drop_count; ++index) {
+        record_drops[record_drop_count++] = heap_record_drops[index];
     }
 }
 
@@ -519,6 +622,50 @@ std::size_t patch_module(HMODULE module, bool is_system, bool& patched_onexit) {
     return result.heap_slot_count;
 }
 
+// Its callers' hooks saw the block already. Hooking its own HeapFree as well would slow every free
+// down, and only help in release builds: the debug CRT frees another address than it handed out.
+bool is_hooked_crt(HMODULE module) {
+    for (const wchar_t* const name : crt_module_names) {
+        if (module == GetModuleHandleW(name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// After the exit handlers, exit ends the process through this import. No heap function is hooked,
+// and without the hook the process ends as before.
+void patch_end_of_crt(HMODULE module) {
+    constexpr const wchar_t* exporters[] = {L"kernel32.dll", L"kernelbase.dll"};
+    Replacement ends[std::size(exporters)];
+    std::size_t count = 0;
+    for (const wchar_t* const exporter : exporters) {
+        const auto end_process =
+            find_export<ExitProcessFn>(GetModuleHandleW(exporter), "ExitProcess");
+        if (end_process != nullptr) {
+            ends[count++] =
+                make_replacement(end_process, &hooked_exit_process, CrtHook::process_end);
+        }
+    }
+    const SlotWriter writer{&write_slot, nullptr};
+    patch_image(reinterpret_cast<unsigned char*>(module), ends, count, SIZE_MAX, writer);
+}
+
+// Not limited or counted: such a module adds no records, and mlt keeps nothing per slot.
+void patch_record_drops(HMODULE module) {
+    if (is_hooked_crt(module)) {
+        patch_end_of_crt(module);
+        return;
+    }
+    const SlotWriter writer{&write_slot, nullptr};
+    const PatchResult result = patch_image(reinterpret_cast<unsigned char*>(module), record_drops,
+                                           record_drop_count, SIZE_MAX, writer);
+    if (result.status == PatchStatus::write_failed) {
+        warn_not_hooked(module);
+        unhooked_dll_seen = true;
+    }
+}
+
 bool is_system_path(const wchar_t* path, std::size_t path_length) {
     return path_length > windows_dir_length && path[windows_dir_length] == L'\\' &&
            CompareStringOrdinal(path, static_cast<int>(windows_dir_length), windows_dir,
@@ -565,6 +712,7 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
         }
         const bool is_system = is_system_module(module);
         if (!hook_system_modules && is_system) {
+            patch_record_drops(module);
             continue;
         }
         bool patched_onexit = false;

@@ -27,8 +27,9 @@ Function unhooked(const wchar_t* module, const char* name) {
 
 const auto unseen_heap_alloc =
     unhooked<void*(WINAPI*)(HANDLE, DWORD, SIZE_T)>(L"kernel32.dll", "HeapAlloc");
+// mlt also hooks the imports of kernel32 and kernelbase.
 const auto unseen_heap_free =
-    unhooked<BOOL(WINAPI*)(HANDLE, DWORD, void*)>(L"kernel32.dll", "HeapFree");
+    unhooked<BOOLEAN(NTAPI*)(HANDLE, DWORD, void*)>(L"ntdll.dll", "RtlFreeHeap");
 const auto unseen_aligned_malloc =
     unhooked<void*(__cdecl*)(std::size_t, std::size_t)>(crt_name, "_aligned_malloc");
 const auto unseen_aligned_free = unhooked<void(__cdecl*)(void*)>(crt_name, "_aligned_free");

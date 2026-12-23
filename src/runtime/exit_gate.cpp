@@ -6,6 +6,7 @@ namespace mlt::runtime {
 
 HookSlot hook_slots[hook_slot_count];
 std::atomic<DWORD> exiting_thread_id{0};
+std::atomic<DWORD> record_gate_thread_id{0};
 
 namespace {
 
@@ -18,9 +19,18 @@ std::atomic<ULONGLONG> hold_deadline{0};
 int active_call_count() {
     int count = 0;
     for (const HookSlot& slot : hook_slots) {
-        count += slot.active_calls;
+        count += slot.active_calls + slot.active_record_calls;
     }
     return count;
+}
+
+bool has_active_record_call() {
+    for (const HookSlot& slot : hook_slots) {
+        if (slot.active_record_calls != 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace
@@ -62,6 +72,7 @@ void hold_at_gate(HookSlot& slot) {
 bool close_exit_gate(bool caller_in_hook) {
     const ULONGLONG start = GetTickCount64();
     hold_deadline = start + hold_timeout_ms;
+    record_gate_thread_id = GetCurrentThreadId();
     exiting_thread_id = GetCurrentThreadId();
     const int own_calls = caller_in_hook ? 1 : 0;
     while (active_call_count() != own_calls) {
@@ -69,6 +80,17 @@ bool close_exit_gate(bool caller_in_hook) {
             return false;
         }
         Sleep(1);
+    }
+    return true;
+}
+
+bool close_record_gate(ULONGLONG deadline) {
+    record_gate_thread_id = GetCurrentThreadId();
+    while (has_active_record_call()) {
+        if (GetTickCount64() >= deadline) {
+            return false;
+        }
+        Sleep(0);
     }
     return true;
 }

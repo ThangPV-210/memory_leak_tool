@@ -155,13 +155,14 @@ int main(int argc, char** argv) {
     exit_in_thread_local.enabled = has_argument("thread_local");
     if (has_argument("exit")) {
         std::exit(exit_code);
-    } else if (has_argument("unhooked_exit")) {
+    } else if (has_argument("unhooked_exit") || has_argument("unhooked__exit")) {
 #ifdef _DEBUG
         const HMODULE crt = GetModuleHandleW(L"ucrtbased.dll");
 #else
         const HMODULE crt = GetModuleHandleW(L"ucrtbase.dll");
 #endif
-        reinterpret_cast<void (*)(int)>(GetProcAddress(crt, "exit"))(exit_code);
+        reinterpret_cast<void (*)(int)>(
+            GetProcAddress(crt, has_argument("unhooked_exit") ? "exit" : "_exit"))(exit_code);
     } else if (has_argument("_exit")) {
         _exit(exit_code);
     } else if (has_argument("_Exit")) {
