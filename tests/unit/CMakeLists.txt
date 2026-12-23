@@ -18,6 +18,7 @@ add_executable(mlt_unit_tests
   shutdown_lock_test.cpp
   stack_depot_test.cpp
   stack_walk_test.cpp
+  static_crt_test.cpp
   stats_test.cpp
   version_test.cpp)
 target_compile_definitions(mlt_unit_tests PRIVATE MLT_EXPECTED_VERSION="${PROJECT_VERSION}")
