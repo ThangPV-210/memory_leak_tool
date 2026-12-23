@@ -1,12 +1,14 @@
 #include <windows.h>
 
+#include <cstdlib>
 #include <iterator>
 
 #include "late_user.h"
 #include "scenario.h"
 #include "windows_plugin.h"
 
-extern "C" __declspec(dllimport) void plugin_leak_block();
+// Unlike the other plugins this one frees nothing when it detaches.
+extern "C" __declspec(dllimport) void* owner_alloc(HANDLE heap, SIZE_T size);
 
 namespace {
 
@@ -62,7 +64,7 @@ void run_on_exiting_thread() {}
 
 // The exit gate closes with one thread inside HeapDestroy and one inside HeapReAlloc.
 int main() {
-    plugin_leak_block();
+    mlt::test::keep(std::malloc(40));
     real_destroy = reinterpret_cast<RtlDestroyHeapFn>(
         GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDestroyHeap"));
     windows_replace_rtl_destroy_heap(reinterpret_cast<void*>(&destroy_past_gate));
@@ -73,7 +75,7 @@ int main() {
     }
     start_late_thread();
     const HANDLE heap = HeapCreate(0, 0, 0);
-    mlt::test::keep(HeapAlloc(heap, 0, 88));
+    mlt::test::keep(owner_alloc(heap, 88));
     resize_heap = HeapCreate(0, 0, 0);
     CreateThread(nullptr, 0, &destroy_heap, heap, 0, nullptr);
     CreateThread(nullptr, 0, &resize_block, HeapAlloc(resize_heap, 0, 89), 0, nullptr);

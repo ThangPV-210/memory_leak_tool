@@ -45,8 +45,9 @@ void run_on_exiting_thread() {
         found = std::find(std::begin(missed_arrays), std::end(missed_arrays), copy) !=
                 std::end(missed_arrays);
     }
-    mlt::test::check(found, "_strdup reuses the address of an array");
+    // Not a tail call, or mlt cannot tell which module called free.
     std::free(copy);
+    mlt::test::check(found, "_strdup reuses the address of an array");
 }
 
 int main() {
