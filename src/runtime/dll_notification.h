@@ -20,7 +20,9 @@ struct DllNotificationData {
 using DllNotificationFn = void(CALLBACK*)(ULONG reason, const DllNotificationData* data,
                                           void* context);
 
-// The callback runs under the loader lock, before the code of a loaded DLL.
+// The callback runs before the code of a loaded DLL, with its imports filled in. Only an unload
+// holds the loader lock, but the loader runs one callback at a time.
+// Seen on Windows 11 26200; the documentation promises neither, and the API may change.
 inline bool register_dll_notification(DllNotificationFn callback) {
     using RegisterFn =
         LONG(NTAPI*)(ULONG flags, DllNotificationFn callback, void* context, void** cookie);

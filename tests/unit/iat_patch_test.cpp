@@ -7,17 +7,21 @@
 #include <iterator>
 #include <vector>
 
+#include "named_import_image.h"
 #include "runtime/iat_patch.h"
 
 using mlt::runtime::crt_hook_kind;
 using mlt::runtime::CrtHook;
+using mlt::runtime::has_unknown_heap_import;
 using mlt::runtime::HookKind;
+using mlt::runtime::HookTable;
 using mlt::runtime::patch_image;
 using mlt::runtime::PatchResult;
 using mlt::runtime::PatchStatus;
 using mlt::runtime::Replacement;
 using mlt::runtime::SlotWriter;
 using mlt::runtime::writable_protection;
+using mlt::test::NamedImportImage;
 
 namespace {
 
@@ -159,7 +163,7 @@ private:
 
 PatchResult patch(FakeImage& image, RecordingWriter& writer) {
     const std::vector<Replacement> replacements = crt_replacements();
-    return patch_image(image.base(), replacements.data(), replacements.size(),
+    return patch_image(image.base(), {replacements.data(), replacements.size(), true},
                        writer.slot_writer());
 }
 
@@ -306,8 +310,8 @@ TEST(IatPatch, LeavesBufferWithoutPeHeaders) {
     alignas(IMAGE_DOS_HEADER) unsigned char not_an_image[sizeof(IMAGE_DOS_HEADER)] = {};
     const std::vector<Replacement> replacements = crt_replacements();
     RecordingWriter writer;
-    const PatchResult result =
-        patch_image(not_an_image, replacements.data(), replacements.size(), writer.slot_writer());
+    const PatchResult result = patch_image(
+        not_an_image, {replacements.data(), replacements.size(), true}, writer.slot_writer());
     EXPECT_EQ(result.status, PatchStatus::nothing_to_patch);
     EXPECT_TRUE(writer.written_values().empty());
 }
@@ -332,13 +336,67 @@ TEST(IatPatch, PatchesHeapApiReleasesBeforeHeapAlloc) {
     FakeImage image({{&heap_exports[1], &heap_exports[0]}});
     RecordingWriter writer;
     const PatchResult result =
-        patch_image(image.base(), heap_replacements, 2, writer.slot_writer());
+        patch_image(image.base(), {heap_replacements, 2, true}, writer.slot_writer());
     EXPECT_EQ(result.status, PatchStatus::patched);
     EXPECT_EQ(result.slot_count, 2u);
     // A module with only release hooks tracks nothing, so banners must not count it.
     EXPECT_EQ(result.heap_slot_count, 1u);
     const std::vector<void*> expected_writes = {&heap_hooks[0], &heap_hooks[1]};
     EXPECT_EQ(writer.written_values(), expected_writes);
+}
+
+TEST(IatPatch, LeavesHeapAllocWithoutItsHook) {
+    char heap_exports[2];
+    char heap_hooks[2];
+    const Replacement heap_replacements[] = {
+        {&heap_exports[0], &heap_hooks[0], HookKind::heap_api_release},
+        {&heap_exports[1], &heap_hooks[1], HookKind::heap_api_allocate},
+    };
+    FakeImage image({{&heap_exports[1], &heap_exports[0]}});
+    RecordingWriter writer;
+    const PatchResult result =
+        patch_image(image.base(), {heap_replacements, 2, false}, writer.slot_writer());
+    EXPECT_EQ(result.slot_count, 1u);
+    EXPECT_EQ(*image.slot(0, 0), &heap_exports[1]);
+    EXPECT_EQ(*image.slot(0, 1), &heap_hooks[0]);
+}
+
+// The loader promises no order between filling in the imports and telling mlt about the DLL.
+TEST(IatPatch, FindsHeapImportsTheLoaderHasNotFilledIn) {
+    const std::vector<Replacement> replacements = crt_replacements();
+    const HookTable table{replacements.data(), replacements.size(), false};
+    NamedImportImage image({"malloc", "puts", "free", ""});
+    image.set_dll("api-ms-win-crt-heap-l1-1-0.dll");
+    image.slot(0) = export_of(CrtHook::malloc);
+    image.slot(1) = &unrelated_export;
+    image.slot(2) = hook_of(CrtHook::free);
+    image.slot(3) = &unrelated_export;
+    EXPECT_FALSE(has_unknown_heap_import(image.base(), table));
+    // An unfilled slot still holds the offset of the name.
+    image.slot(0) = reinterpret_cast<const void*>(std::uintptr_t{0x1234});
+    EXPECT_TRUE(has_unknown_heap_import(image.base(), table));
+    image.set_dll("UCRTBASED.dll");
+    EXPECT_TRUE(has_unknown_heap_import(image.base(), table));
+    // mlt does not track these CRTs, and the README says so.
+    image.set_dll("msvcrt.dll");
+    EXPECT_FALSE(has_unknown_heap_import(image.base(), table));
+}
+
+TEST(IatPatch, KnowsHeapAllocOfModulesWithoutItsHook) {
+    char heap_exports[2];
+    char heap_hooks[2];
+    const Replacement heap_replacements[] = {
+        {&heap_exports[0], &heap_hooks[0], HookKind::heap_api_release},
+        {&heap_exports[1], &heap_hooks[1], HookKind::heap_api_allocate},
+    };
+    const HookTable table{heap_replacements, 2, false};
+    NamedImportImage image({"HeapFree", "HeapAlloc"});
+    image.set_dll("KERNEL32.dll");
+    image.slot(0) = &heap_hooks[0];
+    image.slot(1) = &heap_exports[1];
+    EXPECT_FALSE(has_unknown_heap_import(image.base(), table));
+    image.slot(0) = &unrelated_export;
+    EXPECT_TRUE(has_unknown_heap_import(image.base(), table));
 }
 
 TEST(IatPatch, WritableProtectionKeepsExecute) {

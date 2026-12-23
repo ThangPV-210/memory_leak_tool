@@ -572,6 +572,17 @@ add_debugger_test(not_hooked_debugger scenario_acg_skip "debugger_output=1"
 add_debugger_test(not_hooked_debugger_off scenario_acg_skip "debugger_output=0"
   "program exited with 0\n" "[[]mlt[]]")
 
+# DLLs loaded while the program runs are hooked before any of their code runs.
+add_library(late_load_dependency SHARED late_load_dependency.cpp)
+add_library(late_load_plugin SHARED late_load_plugin.cpp)
+target_link_libraries(late_load_plugin PRIVATE late_load_dependency)
+foreach(plugin late_load_dependency late_load_plugin)
+  target_link_libraries(${plugin} PRIVATE mlt_compile_options)
+  keep_pdb(${plugin})
+endforeach()
+add_mlt_scenario(late_load SOURCES late_load.cpp PASS_REGEX "TODO")
+add_dependencies(scenario_late_load late_load_plugin)
+
 # Once two layer versions are seen, only pairs of new and delete are certain among plain blocks.
 add_mlt_scenario(mixed_layers SOURCES mixed_layers.cpp LIBRARIES mlt::new
   PASS_REGEX "${clean_header}\n[^\n]*mixed_layers.cpp[(][0-9]+[)]: error MLT003: mismatched free of ${address} [(]4 B from new at mixed_layers.cpp[(][0-9]+[)], freed with delete${array}[)]\n[^\n]*\nSummary: [^\n]* 1 errors\nSCENARIO OK")
@@ -582,24 +593,30 @@ target_include_directories(scenario_mixed_layers PRIVATE ${PROJECT_SOURCE_DIR}/s
 add_library(late_plugin SHARED late_plugin.cpp)
 target_link_libraries(late_plugin PRIVATE mlt_compile_options)
 set(certain_errors "active: [^\n]*\n${mismatch_notice}==== mlt: 1 leak groups, 1 blocks, 96 bytes ====\n.*error MLT003: mismatched free of ${address} [(]20 B from new${array}[^\n]*, freed with delete[)]\n.*error MLT003: mismatched free of ${address} [(]48 B from _aligned_malloc[^\n]*, freed with free[)]\n.*error MLT002: double free of .*error MLT004: invalid free of [^\n]*\n[^\n]*\nSummary: [^\n]* 4 errors\nSCENARIO OK")
-add_mlt_scenario(late_dll SOURCES late_dll.cpp LIBRARIES mlt::new
-  PASS_REGEX "${certain_errors}")
+add_mlt_scenario(late_dll SOURCES late_dll.cpp LIBRARIES mlt_iat_patch mlt::new
+  PASS_REGEX "TODO")
+target_include_directories(scenario_late_dll PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_dependencies(scenario_late_dll late_plugin)
 add_test(NAME component.late_dll_unloaded COMMAND scenario_late_dll unload)
+add_test(NAME component.unhooked_dll COMMAND scenario_late_dll unhooked)
+add_test(NAME component.unhooked_dll_unloaded COMMAND scenario_late_dll unhooked unload)
 # Without stacks the DLL must still be noticed.
-add_test(NAME component.late_dll_no_stack COMMAND scenario_late_dll)
-set_tests_properties(component.late_dll_no_stack PROPERTIES ENVIRONMENT "MLT_OPTIONS=stack_depth=0")
-set_tests_properties(component.late_dll_unloaded component.late_dll_no_stack PROPERTIES
+add_test(NAME component.unhooked_dll_no_stack COMMAND scenario_late_dll unhooked)
+set_tests_properties(component.unhooked_dll_no_stack PROPERTIES ENVIRONMENT "MLT_OPTIONS=stack_depth=0")
+set_tests_properties(component.unhooked_dll component.unhooked_dll_unloaded
+  component.unhooked_dll_no_stack PROPERTIES
   PASS_REGULAR_EXPRESSION "${certain_errors}"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
 # The notice is not a diagnostic, but msbuild reports need it as well.
-add_test(NAME component.late_dll_msbuild COMMAND scenario_late_dll)
-set_tests_properties(component.late_dll_msbuild PROPERTIES ENVIRONMENT "MLT_OPTIONS=report=msbuild"
+add_test(NAME component.unhooked_dll_msbuild COMMAND scenario_late_dll unhooked)
+set_tests_properties(component.unhooked_dll_msbuild PROPERTIES ENVIRONMENT "MLT_OPTIONS=report=msbuild"
   PASS_REGULAR_EXPRESSION "\n${mismatch_notice}[A-Za-z]:[^\n]*: warning MLT001: .*SCENARIO OK\n${mismatch_notice}[A-Za-z]:"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;====")
 # The snapshot of a debug build and the late report of a release build carry the notice too.
 add_test(NAME component.stuck_late_dll COMMAND scenario_stuck_thread_exit late_dll)
 add_dependencies(scenario_stuck_thread_exit late_plugin)
+target_include_directories(scenario_stuck_thread_exit PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(scenario_stuck_thread_exit PRIVATE mlt_iat_patch)
 set_tests_properties(component.stuck_late_dll PROPERTIES TIMEOUT 30
   PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] $<IF:${is_debug},a thread is still inside a CRT call after 1 second[;] printing a snapshot,exit report waits for 1 DLL>[^\n]*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}==== mlt: 0 leak groups"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")

@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <cstddef>
+#include <cstring>
+#include <string_view>
 
 namespace mlt::runtime {
 
@@ -22,6 +24,13 @@ struct Replacement {
     void* original;
     void* hook;
     HookKind kind;
+};
+
+// What a module gets: the hooks of the entries, with or without those of HeapAlloc.
+struct HookTable {
+    const Replacement* entries;
+    std::size_t count;
+    bool hooks_heap_alloc;
 };
 
 enum class CrtHook {
@@ -96,8 +105,69 @@ bool for_each_import_slot(unsigned char* base, Visitor visit) {
     return true;
 }
 
+struct NamedImport {
+    std::string_view dll;
+    std::string_view name;
+    const void* const* slot;
+};
+
+// Headers of the image, or null when it is not PE64.
+const IMAGE_OPTIONAL_HEADER64* find_optional_header(const unsigned char* base);
+
+// Skips ordinals and DLLs without a name table. Returns false when the visitor rejects an import or
+// a name lies outside the image; the loader accepts that, so nothing in the table can be trusted.
+template <class Visitor>
+bool for_each_named_import(const unsigned char* base, Visitor visit) {
+    const IMAGE_IMPORT_DESCRIPTOR* descriptor = find_import_descriptors(base);
+    if (descriptor == nullptr) {
+        return true;
+    }
+    const IMAGE_OPTIONAL_HEADER64& header = *find_optional_header(base);
+    const auto text_at = [&](std::size_t offset) {
+        const char* const text = reinterpret_cast<const char*>(base + offset);
+        return std::string_view(text, strnlen(text, header.SizeOfImage - offset));
+    };
+    for (; descriptor->Name != 0; ++descriptor) {
+        if (descriptor->OriginalFirstThunk < header.SizeOfHeaders ||
+            descriptor->OriginalFirstThunk >= header.SizeOfImage ||
+            descriptor->Name >= header.SizeOfImage) {
+            continue;
+        }
+        for (std::size_t index = 0;; ++index) {
+            const std::size_t thunk_offset =
+                descriptor->OriginalFirstThunk + index * sizeof(IMAGE_THUNK_DATA64);
+            if (thunk_offset + sizeof(IMAGE_THUNK_DATA64) > header.SizeOfImage) {
+                return false;
+            }
+            const auto* const thunk =
+                reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + thunk_offset);
+            if (thunk->u1.AddressOfData == 0) {
+                break;
+            }
+            if (IMAGE_SNAP_BY_ORDINAL64(thunk->u1.Ordinal)) {
+                continue;
+            }
+            const std::size_t name_offset =
+                thunk->u1.AddressOfData + offsetof(IMAGE_IMPORT_BY_NAME, Name);
+            if (name_offset >= header.SizeOfImage) {
+                return false;
+            }
+            const auto* const slots =
+                reinterpret_cast<const void* const*>(base + descriptor->FirstThunk);
+            if (!visit(
+                    NamedImport{text_at(descriptor->Name), text_at(name_offset), slots + index})) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // All or none: a failed write puts back every slot of the image that holds a hook.
-PatchResult patch_image(unsigned char* base, const Replacement* replacements,
-                        std::size_t replacement_count, const SlotWriter& writer);
+PatchResult patch_image(unsigned char* base, const HookTable& table, const SlotWriter& writer);
+
+// True when a slot that is named after an allocation or release function mlt hooks holds neither
+// the function nor its hook, e.g. because the loader has not filled it in yet.
+bool has_unknown_heap_import(const unsigned char* base, const HookTable& table);
 
 }  // namespace mlt::runtime

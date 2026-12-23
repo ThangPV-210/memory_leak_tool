@@ -278,10 +278,8 @@ void add_allocate_hook(Replacement* out, std::size_t& count) {
 
 }  // namespace
 
-std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
-                               std::size_t& release_count) {
+std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements]) {
     std::size_t count = 0;
-    release_count = 0;
     // All or nothing: a forwarded HeapAlloc must not be hooked without the HeapFree beside it.
     if (!resolve_provider<0>() || !resolve_provider<1>() || !resolve_provider<2>()) {
         return 0;
@@ -290,7 +288,6 @@ std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
     add_release_hooks<0>(out, count);
     add_release_hooks<1>(out, count);
     add_release_hooks<2>(out, count);
-    release_count = count;
     add_allocate_hook<0>(out, count);
     add_allocate_hook<1>(out, count);
     add_allocate_hook<2>(out, count);

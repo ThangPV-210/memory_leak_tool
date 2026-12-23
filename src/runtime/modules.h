@@ -14,6 +14,8 @@ void init_modules();
 const core::ModuleList& module_list();
 // Lists the module as loaded; the path is UTF-8. Returns nullptr without memory.
 core::ModuleEntry* add_module(HMODULE module, std::string_view path);
+// The entry stays, so its leaks keep a name.
+void mark_module_unloaded(HMODULE module);
 
 // Counts a module once, however often it is loaded; entry may be null.
 void note_hooked_module(core::ModuleEntry* entry);

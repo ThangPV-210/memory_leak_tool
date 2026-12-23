@@ -46,6 +46,12 @@ core::ModuleEntry* add_module(HMODULE module, std::string_view path) {
     return entry;
 }
 
+void mark_module_unloaded(HMODULE module) {
+    AcquireSRWLockExclusive(&modules_lock);
+    modules.mark_unloaded(reinterpret_cast<std::uintptr_t>(module));
+    ReleaseSRWLockExclusive(&modules_lock);
+}
+
 void note_hooked_module(core::ModuleEntry* entry) {
     if (entry == nullptr || !entry->is_hooked.exchange(true)) {
         ++hooked_count;

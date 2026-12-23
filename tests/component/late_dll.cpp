@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "refuse_patching.h"
 #include "scenario.h"
 
 namespace {
@@ -60,6 +61,7 @@ void pass_through_plugin(const char* what, AllocateFn allocate_here, const char*
         blocks.push_back(allocate_there());
     }
     mlt::test::check(blocks.back() == expected, what);
+    find_export<void (*)()>(plugin, "late_leak")();
     if (unloads_plugin) {
         FreeLibrary(plugin);
         mlt::test::check(GetModuleHandleW(L"late_plugin.dll") == nullptr, "plugin unloads");
@@ -97,9 +99,16 @@ void release_with_free(void* block) {
 
 }  // namespace
 
-// Every free of a plugin block is valid; only the last four calls that are wrong get reported.
+// Every free of a plugin block is valid. The calls after that are wrong, but the last of them is
+// only certain when the plugin has hooks.
 int main(int argument_count, char** arguments) {
-    unloads_plugin = argument_count > 1 && std::string_view(arguments[1]) == "unload";
+    for (int index = 1; index < argument_count; ++index) {
+        const std::string_view argument = arguments[index];
+        unloads_plugin = unloads_plugin || argument == "unload";
+        if (argument == "unhooked") {
+            mlt::test::check(mlt::test::refuse_patching(), "patching is refused");
+        }
+    }
     const auto allocate_scalar = [] { return ::operator new(24); };
     const auto allocate_array = [] { return ::operator new[](24); };
     const auto release_scalar = [](void* block) { ::operator delete(block); };
@@ -128,6 +137,8 @@ int main(int argument_count, char** arguments) {
     std::free(mlt::test::kept_block);
     int local = 0;
     mlt::test::keep(&local);
+    std::free(mlt::test::kept_block);
+    mlt::test::keep(::operator new(52));
     std::free(mlt::test::kept_block);
     mlt_report();
     return mlt::test::finish();
