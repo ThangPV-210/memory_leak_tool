@@ -58,7 +58,7 @@
 | Hook `LoadLibrary*` + `GetProcAddress` | Patch được DLL nạp sau; trả hàm hook khi code lấy địa chỉ động | Thêm bề mặt lỗi khi có loader lock. Phải test kỹ |
 | Bỏ qua module hệ thống và `mlt.dll` | Giảm nhiễu, tránh đệ quy | Bỏ sót leak do API hệ thống cấp cho người dùng. Có tùy chọn `hook_system_modules` để bật lại |
 | Chụp stack lúc cấp phát, resolve lúc báo cáo | Hot path không cấp phát, không lock (F.7) | Nếu DLL đã bị unload trước lúc báo cáo thì mất symbol. Cách xử lý: lưu module base + offset |
-| Báo cáo kích hoạt từ EXE (`init_seg(lib)` được ép link); resolve symbol ở atexit của exe, in sau khi destructor global của DLL người dùng chạy xong (hook `_execute_onexit_table`) | Resolve symbol **ngoài** loader lock (E.5, G.6); khối do global của DLL người dùng free trong destructor không bị báo leak giả | Thoát bằng `ExitProcess`/`_exit` thì không chạy. Fallback rút gọn ở `DLL_PROCESS_DETACH`. Báo cáo có thể in từ `DllMain` của DLL người dùng (chỉ đọc cache symbol, không gọi DbgHelp) |
+| Báo cáo kích hoạt từ EXE (`init_seg(lib)` được ép link); nạp symbol trong hook `exit` của exe (trước khi CRT lấy khóa exit), resolve ở atexit, in sau khi destructor global của DLL người dùng chạy xong (hook `_execute_onexit_table`) | Resolve symbol **ngoài** loader lock (E.5, G.6); khối do global của DLL người dùng free trong destructor không bị báo leak giả | Thoát bằng `ExitProcess`/`_exit` thì không chạy. Fallback rút gọn ở `DLL_PROCESS_DETACH`. Báo cáo có thể in từ `DllMain` của DLL người dùng (chỉ đọc cache symbol, không gọi DbgHelp) |
 
 ## Cấu trúc repo
 ```

@@ -31,6 +31,10 @@ public:
     // False only when another session held the lock and this one must never wait.
     bool is_open() const { return is_open_; }
     ResolvedFrame resolve(const void* frame);
+    // Resolves one frame per module; that loads its PDB, so later lookups there load no DLL.
+    void load_module(const void* frame);
+    // From here on DbgHelp is only asked about modules whose PDB is loaded.
+    void stop_loading();
 
 private:
     bool is_open_;

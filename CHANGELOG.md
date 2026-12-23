@@ -18,9 +18,16 @@
 - MLT003 can be false when a Windows DLL frees a block of the program, e.g. `msvcp140.dll` deleting
   the table of a `std::ctype<char>` built with `del=true`, and `free` later gets a block mlt did not
   see allocated at that address; `MLT_OPTIONS=hook_system_modules=1` avoids it
-- Debug builds can lose the exit report when another thread is ending, or is inside `fopen`, `fclose`
-  or `fprintf`, as the process exits: killed with the debug CRT's heap lock held, it makes Windows end
-  the process before mlt can print. Join every thread before exiting
+- Programs with a user DLL can lose the exit report, in Debug and Release, when another thread is in
+  `setlocale`, loads or unloads a DLL, or prints to `stderr` while a DLL's destructor does too, as the
+  process exits; in Debug also when it is ending, inside `fopen`, `fclose` or `fprintf`, or allocates
+  where mlt has no hook. Killed with a lock of the CRT or of Windows held, it makes Windows end the
+  process before mlt can print. Join every thread before exiting
+- When `exit` is not called through mlt's hook, e.g. by a DLL loaded after mlt.dll, or comes from
+  `DllMain` during another thread's `mlt_report()`, the exit report has only `module+0xOFFSET` and no
+  snapshot to fall back on; a line says why
+- Blocks allocated after `exit` has started, in a DLL that had no live block or error before, show only
+  `module+0xOFFSET`
 - The summary's peak is usually within 1 MB, but can be further off with more than 16 threads: 0.66 MB
   at most under real load, 1.19 MB with 40 threads ordered by hand
 - When `FreeLibrary` unloads the last awaited DLL while another thread is in `mlt_report()`, the exit
@@ -65,12 +72,12 @@
   to finish, so unjoined threads that call malloc or free no longer cost the exit report; a thread
   that owns the loader lock is let through, since `ExitProcess` waits for that lock. On timeout the
   snapshot is printed at once if the debug CRT is loaded, otherwise the report still comes last
-- With the debug CRT the exit report can still be lost when another thread is ending, or is inside
-  `fopen`, `fclose` or `fprintf`, as the process exits
 - `report=msbuild` no longer calls the exit report skipped when the snapshot has no leaks
 - A user DLL unloaded by a live process after the exit point gets the full report, not the snapshot
 - `FreeLibrary` during exit no longer deadlocks with a concurrent `mlt_report()`; the exit report then
   prints when the process ends
+- Exit no longer deadlocks with a thread that loads or unloads a DLL: the exit report's symbols are
+  loaded before `exit` takes the CRT's exit lock
 - Hooks hold the reentry guard across the real CRT call and reports hold it throughout, so a hook
   nested inside the CRT only passes through; `exit` is hooked to drop the guard, so global
   destructors stay tracked when a CRT callback such as a new handler calls `exit`

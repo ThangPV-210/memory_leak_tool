@@ -270,6 +270,7 @@ template <std::size_t crt>
     if (release_reentry_guard()) {
         leave_hook(current_hook_slot());
     }
+    prepare_exit_symbols();
     real_crt[crt].exit(status);
 }
 
@@ -510,6 +511,18 @@ std::size_t pending_dll_count() {
 bool module_imports(HMODULE module, const void* function) {
     return !for_each_import_slot(reinterpret_cast<unsigned char*>(module),
                                  [function](void** slot) { return *slot != function; });
+}
+
+bool uses_shared_exit(HMODULE module) {
+    AcquireSRWLockShared(&patch_lock);
+    bool found = false;
+    for (std::size_t index = 0; index < replacement_count && !found; ++index) {
+        const Replacement& entry = replacements[index];
+        found = entry.kind == HookKind::exit &&
+                (module_imports(module, entry.original) || module_imports(module, entry.hook));
+    }
+    ReleaseSRWLockShared(&patch_lock);
+    return found;
 }
 
 bool has_seen_unhooked_dll() { return unhooked_dll_seen; }
