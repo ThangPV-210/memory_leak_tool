@@ -10,6 +10,7 @@
 #include "runtime/capture.h"
 #include "runtime/heap_ids.h"
 #include "runtime/hook_guard.h"
+#include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
 
@@ -48,6 +49,7 @@ struct HeapFunctions {
 };
 
 HeapFunctions real_heap[heap_provider_count];
+bool heap_functions_resolved = false;
 
 template <std::size_t provider>
 void* WINAPI hooked_heap_alloc(HANDLE heap, DWORD flags, SIZE_T size) {
@@ -61,6 +63,8 @@ void* WINAPI hooked_heap_alloc(HANDLE heap, DWORD flags, SIZE_T size) {
         // Raises instead of returning null with HEAP_GENERATE_EXCEPTIONS.
         ptr = real_alloc(heap, flags, size);
         if (call.entered && ptr != nullptr) {
+            // First, or a new heap at an old address could get the number of the destroyed one.
+            apply_late_drops();
             track_block(ptr, size, capture_stack(), core::BlockKind::heap_block, heap_id_of(heap));
         }
     } __finally {
@@ -145,23 +149,80 @@ BOOL WINAPI hooked_heap_free(HANDLE heap, DWORD flags, void* ptr) {
 }
 
 template <std::size_t provider>
+bool was_destroyed(std::uintptr_t result) {
+    // BOOL leaves the upper half of the register undefined.
+    return providers[provider].destroy_returns_null ? result == 0
+                                                    : static_cast<BOOL>(result) != FALSE;
+}
+
+template <std::size_t provider>
 std::uintptr_t WINAPI hooked_heap_destroy(HANDLE heap) {
-    const HeapDestroyFn real_destroy = real_heap[provider].destroy;
     const HookCall call = open_hook();
-    const bool retired = begin_heap_destroy(heap);
+    const bool is_retired = begin_heap_destroy(heap);
     bool destroyed = false;
     std::uintptr_t result = 0;
     __try {
         // Raises for a handle that is no heap or no longer one.
-        result = real_destroy(heap);
-        // BOOL leaves the upper half of the register undefined.
-        destroyed = providers[provider].destroy_returns_null ? result == 0
-                                                             : static_cast<BOOL>(result) != FALSE;
+        result = real_heap[provider].destroy(heap);
+        destroyed = was_destroyed<provider>(result);
     } __finally {
-        if (retired) {
+        if (is_retired) {
             end_heap_destroy(heap, destroyed);
         }
         close_hook(call);
+    }
+    return result;
+}
+
+template <std::size_t provider>
+BOOL WINAPI heap_free_dropping_record(HANDLE heap, DWORD flags, void* ptr) {
+    // Checked first: mlt frees its own blocks while it holds its locks.
+    if (!is_private_heap(heap)) {
+        drop_record(ptr);
+    }
+    return real_heap[provider].free(heap, flags, ptr);
+}
+
+template <std::size_t provider>
+void* WINAPI heap_realloc_moving_record(HANDLE heap, DWORD flags, void* ptr, SIZE_T size) {
+    const HeapReAllocFn real_realloc = real_heap[provider].reallocate;
+    if (is_private_heap(heap)) {
+        return real_realloc(heap, flags, ptr, size);
+    }
+    const ResizedBlock old_block = begin_resize(ptr);
+    void* moved = nullptr;
+    __try {
+        moved = real_realloc(heap, flags, ptr, size);
+    } __finally {
+        // Runs for a call that raised too.
+        end_resize(old_block, ptr, moved, size);
+    }
+    return moved;
+}
+
+template <std::size_t provider>
+std::uintptr_t WINAPI heap_destroy_dropping_records(HANDLE heap) {
+    HookSlot* slot = try_enter_hook();
+    bool is_retired = false;
+    if (slot != nullptr) {
+        is_retired = begin_heap_destroy(heap);
+        leave_hook(*slot);
+    } else if (heap != GetProcessHeap()) {
+        // Windows refuses to destroy the process heap, so its blocks stay.
+        late_drops.add_heap(heap, core::LateDropState::heap_dying);
+    }
+    const std::uintptr_t result = real_heap[provider].destroy(heap);
+    if (is_retired) {
+        const bool destroyed = was_destroyed<provider>(result);
+        // The gate may have closed during the real call.
+        slot = try_enter_hook();
+        if (slot == nullptr) {
+            late_drops.add_heap(heap, destroyed ? core::LateDropState::heap_destroyed
+                                                : core::LateDropState::heap_kept);
+        } else {
+            end_heap_destroy(heap, destroyed);
+            leave_hook(*slot);
+        }
     }
     return result;
 }
@@ -199,6 +260,17 @@ void add_release_hooks(Replacement* out, std::size_t& count) {
 }
 
 template <std::size_t provider>
+void add_record_drops(Replacement* out, std::size_t& count) {
+    const HeapFunctions& real = real_heap[provider];
+    out[count++] = make_replacement(real.reallocate, &heap_realloc_moving_record<provider>,
+                                    HookKind::heap_api_release);
+    out[count++] = make_replacement(real.free, &heap_free_dropping_record<provider>,
+                                    HookKind::heap_api_release);
+    out[count++] = make_replacement(real.destroy, &heap_destroy_dropping_records<provider>,
+                                    HookKind::heap_api_release);
+}
+
+template <std::size_t provider>
 void add_allocate_hook(Replacement* out, std::size_t& count) {
     out[count++] = make_replacement(real_heap[provider].allocate, &hooked_heap_alloc<provider>,
                                     HookKind::heap_api_allocate);
@@ -214,6 +286,7 @@ std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
     if (!resolve_provider<0>() || !resolve_provider<1>() || !resolve_provider<2>()) {
         return 0;
     }
+    heap_functions_resolved = true;
     add_release_hooks<0>(out, count);
     add_release_hooks<1>(out, count);
     add_release_hooks<2>(out, count);
@@ -221,6 +294,16 @@ std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
     add_allocate_hook<0>(out, count);
     add_allocate_hook<1>(out, count);
     add_allocate_hook<2>(out, count);
+    return count;
+}
+
+std::size_t resolve_heap_record_drops(Replacement (&out)[max_heap_record_drops]) {
+    std::size_t count = 0;
+    if (heap_functions_resolved) {
+        add_record_drops<0>(out, count);
+        add_record_drops<1>(out, count);
+        add_record_drops<2>(out, count);
+    }
     return count;
 }
 

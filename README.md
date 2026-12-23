@@ -34,13 +34,12 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
   còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
   destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
   free và invalid free vẫn được báo. Khi `MLT003` bị tắt một phần như vậy, mỗi báo cáo có một dòng
-  `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`. DLL người dùng đặt dưới `C:\Windows`, hoặc
-  process có trên 1024 module, thì mlt không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là
-  báo giả.
-- **`MLT003` có thể là báo giả khi DLL của Windows free khối của chương trình.** Ca đã gặp: `std::ctype<char>` nhận
-  bảng cấp bằng `new[]` với `del=true`, `msvcp140.dll` tự `delete[]` bảng đó, rồi `free` một khối được cấp ở nơi mlt
-  không thấy (ví dụ `_strdup`) trùng địa chỉ cũ bị báo `from new[], freed with free`. Khối vẫn được free đúng. Cách
-  tránh: chạy với `MLT_OPTIONS=hook_system_modules=1`.
+  `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`. DLL người dùng nằm dưới `C:\Windows` và nạp
+  sau `mlt.dll`, hoặc process có trên 1024 module, thì mlt không nhận ra DLL chưa được hook, nên các cặp này vẫn được
+  báo và có thể là báo giả.
+- **`MLT003` và leak vẫn có thể là báo giả khi DLL của Windows được nạp sau `mlt.dll`** (`LoadLibrary`, delay-load) và
+  free khối của chương trình. Với DLL của Windows đã nạp sẵn lúc `mlt.dll` khởi động, mlt thấy các lần free đó và gỡ
+  bản ghi, nên không báo giả.
 - **Chương trình có DLL người dùng có thể mất cả báo cáo lúc thoát, ở cả Debug và Release**, nếu lúc đó thread khác
   đang `setlocale`, đang nạp hoặc gỡ DLL, hoặc đang in ra `stderr` trong khi destructor của DLL cũng in ra `stderr`.
   Bản Debug còn mất khi thread khác đang kết thúc, đang ở trong `fopen`, `fclose`, `fprintf`, hoặc đang cấp phát ở
@@ -370,6 +369,13 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   trong CRT, thì báo cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng
   `printing a snapshot ...` ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác
   free sau đó, và bị cắt ở 1 MiB. Không có debug CRT thì hết 1 giây vẫn in báo cáo muộn như thường.
+- DLL nằm dưới `C:\Windows` chỉ được gỡ hoặc cập nhật bản ghi khi nó free hay realloc khối của chương trình. Khối do nó
+  tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`.
+- Cửa chặn không giữ thread đang ở trong DLL của Windows, vì thread đó có thể cầm khoá mà process cần để thoát. Sau khi
+  cửa đóng, mỗi lần thread đó free, realloc hoặc huỷ heap được ghi vào một bảng 65.536 ô, không khoá và không chờ. mlt
+  làm theo bảng này trước khi ghi hay gỡ bản ghi khác và trước khi in báo cáo, nên khối đã free không thành leak giả.
+  Mỗi ô chỉ dùng một lần và tốn 64 byte khi được ghi tới. Bảng đầy thì báo cáo có dòng `[mlt] other threads freed more
+  than 65,536 blocks ...`: vài leak trong đó có thể là giả, và `MLT003` bị tắt một phần như khi có DLL chưa được hook.
 - Thread chết ngay trong lời gọi CRT đã hook (`ExitThread` trong new handler, `TerminateThread`) vẫn bị
   tính là đang dở, nên lúc thoát mlt chờ đủ 1 giây.
 - Cửa chặn đó không phủ module không được hook (module hệ thống, DLL nạp sau `mlt.dll`, module bị bỏ

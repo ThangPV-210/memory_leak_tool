@@ -16,4 +16,8 @@ constexpr std::size_t max_heap_replacements = heap_provider_count * hooks_per_he
 std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
                                std::size_t& release_count);
 
+constexpr std::size_t max_heap_record_drops = heap_provider_count * (hooks_per_heap_provider - 1);
+// Hooks for Windows DLLs, which only keep the records right; call after resolve_heap_hooks.
+std::size_t resolve_heap_record_drops(Replacement (&out)[max_heap_record_drops]);
+
 }  // namespace mlt::runtime

@@ -35,11 +35,12 @@
   aligned blocks freed as plain ones, the reverse, and `delete` or `free` on a `new T[n]` array with
   destructors; other `new`/`free`, `malloc`/`delete` and `new`/`delete[]` mismatches are no longer
   reported. MLT002 and MLT004 are not affected. The report then says `MLT003 is partly off`
-- A user DLL below `C:\Windows`, or a process with more than 1024 modules, goes unnoticed by that
-  rule, so MLT003 can then be false
-- MLT003 can be false when a Windows DLL frees a block of the program, e.g. `msvcp140.dll` deleting
-  the table of a `std::ctype<char>` built with `del=true`, and `free` later gets a block mlt did not
-  see allocated at that address; `MLT_OPTIONS=hook_system_modules=1` avoids it
+- A user DLL below `C:\Windows` loaded after `mlt.dll`, or a process with more than 1024 modules, goes
+  unnoticed by that rule, so MLT003 can then be false
+- MLT003 and leaks can be false when a Windows DLL loaded after `mlt.dll` frees a block of the program;
+  frees in Windows DLLs loaded before it are seen
+- While the process exits, mlt keeps up to 65,536 releases that other threads make inside Windows DLLs.
+  Past that, blocks they free are still listed as leaks and the report says so
 - Programs with a user DLL get a provisional exit report, taken before DLL destructors ran, when a thread
   killed at exit held a lock of the CRT or of Windows that a DLL destructor waits for. The report is still
   lost when the process ends where mlt cannot see it: `_exit`, `quick_exit` or `ExitProcess` called by a
@@ -76,7 +77,8 @@
 - mlt_core: PtrTable, StackDepot, Stats, Aggregator, Formatter, option parser
 - Component test harness: `add_mlt_scenario` builds a scenario exe and checks its output in CTest
 - mlt.dll: IAT hooks for malloc, calloc, realloc, free, _aligned_malloc, _aligned_free, _msize
-  (plus _free_dbg of the debug CRT); system modules and mlt.dll are skipped
+  (plus _free_dbg of the debug CRT); mlt.dll is skipped, and system modules only get hooks that drop
+  or move the records of blocks they release
 - mlt.dll pins itself on load and never unhooks, so `FreeLibrary` cannot unload it
 - Sharded block registry on a private heap; allocation stacks interned in StackDepot
 - `mlt_report()` prints a raw report with `module+0xOFFSET` frames

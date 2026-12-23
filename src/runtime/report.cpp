@@ -15,6 +15,7 @@
 #include "runtime/hooks_iat.h"
 #include "runtime/leak_lists.h"
 #include "runtime/pipe_write.h"
+#include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
 #include "runtime/report_snapshot.h"
@@ -660,6 +661,18 @@ void write_hidden_groups(const ReportOutput& output, const GroupQuota& quota) {
     emit_line(output, line, hidden);
 }
 
+void write_missed_drops(const ReportOutput& output) {
+    if (!has_missed_drop()) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] other threads freed more than ");
+    notice.put_thousands(late_drop_capacity);
+    notice.put(" blocks while the process was exiting; some leaks listed here may be false");
+    emit_line(output, line, notice);
+}
+
 void write_unlisted_blocks(const ReportOutput& output, const core::Aggregator& list,
                            std::string_view text, bool is_listed) {
     if (list.total_blocks() == 0) {
@@ -695,6 +708,7 @@ void write_lists(const ReportOutput& output, SymbolSession* symbols, const LeakL
         write_groups(output, symbols, lists.crt, {false, with_stack, crt_note}, note_quota);
         write_hidden_groups(output, note_quota);
     }
+    write_missed_drops(output);
     write_unlisted_blocks(output, lists.crt, "are held by the C runtime", options.crt_blocks);
     write_unlisted_blocks(output, lists.before_start,
                           "come from before the global constructors ran, and without symbols mlt "
@@ -884,7 +898,7 @@ void cache_live_symbols() {
 
 // ExitProcess has already killed the other threads; a lock one of them held stays held.
 bool reclaim_exit_locks(bool needs_symbols) {
-    return reclaim_registry_locks() && reclaim_depot_lock() &&
+    return reclaim_late_drop_lock() && reclaim_registry_locks() && reclaim_depot_lock() &&
            (!needs_symbols || reclaim_symbol_lock());
 }
 

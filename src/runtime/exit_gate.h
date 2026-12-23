@@ -38,6 +38,27 @@ inline HookSlot& enter_hook() {
     return slot;
 }
 
+// For hooks in Windows DLLs, whose caller may own a lock the exit needs: never holds the thread.
+// Null once another thread is exiting; the caller must then log its change instead.
+// Between this and leave_hook only mlt locks may be taken, so close_exit_gate never waits long.
+inline HookSlot* try_enter_hook() {
+    const auto is_shut_out = [] {
+        const DWORD exiting_thread = exiting_thread_id;
+        return exiting_thread != 0 && exiting_thread != GetCurrentThreadId();
+    };
+    if (is_shut_out()) {
+        return nullptr;
+    }
+    HookSlot& slot = current_hook_slot();
+    ++slot.active_calls;
+    // The gate may have closed before this thread was counted.
+    if (is_shut_out()) {
+        --slot.active_calls;
+        return nullptr;
+    }
+    return &slot;
+}
+
 inline void leave_hook(HookSlot& slot) { --slot.active_calls; }
 
 bool holds_loader_lock();

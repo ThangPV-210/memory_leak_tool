@@ -842,7 +842,7 @@ add_test(NAME component.heap_destroy_raise_unseen COMMAND scenario_heap_destroy_
 set_tests_properties(component.heap_destroy_raise_unseen PROPERTIES
   PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 72 bytes ====\n.*SCENARIO OK"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
-# The killed thread still owns the lock that HeapDestroy takes in the DLL's detach.
+# The thread killed inside HeapDestroy must not keep the DLL from calling it on detach.
 add_library(heap_detach_plugin SHARED heap_detach_plugin.cpp)
 target_link_libraries(heap_detach_plugin PRIVATE mlt_compile_options)
 add_mlt_scenario(heap_orphan_lock SOURCES heap_orphan_lock.cpp LIBRARIES heap_detach_plugin
@@ -1069,3 +1069,70 @@ set_tests_properties(component.own_dbghelp_exit PROPERTIES
 set_tests_properties(component.interrupted_exit
   component.held_locale_exit component.held_locale_exit_static_crt component.own_dbghelp_exit
   PROPERTIES TIMEOUT 30)
+
+# Windows DLLs only keep the records right. This one frees the table of a std::ctype.
+set(msvcp_free_regex "hooked 1 modules\n${clean_header}")
+expect_error(msvcp_free_regex msvcp_free.cpp 38
+  "MLT003: mismatched free of ${address} [(]24 B from new${array} at msvcp_free.cpp[(]37[)], freed with free[)]")
+add_mlt_scenario(msvcp_free SOURCES msvcp_free.cpp LIBRARIES mlt::new
+  PASS_REGEX "${msvcp_free_regex}\nSummary: [^\n]* 1 errors\nSCENARIO OK")
+# mlt takes this DLL for one below the Windows directory.
+add_library(windows_plugin SHARED windows_plugin.cpp)
+target_link_libraries(windows_plugin PRIVATE mlt_compile_options)
+keep_pdb(windows_plugin)
+# Resized blocks keep their first stack; blocks and errors of the DLL itself are never listed.
+set(windows_release_regex "hooked 1 modules\n==== mlt: 6 leak groups, 6 blocks, 600,343 bytes ====")
+foreach(entry "42;300,001" "22;300,000" "45;91" "25;90" "49;81" "27;80")
+  list(GET entry 0 line)
+  list(GET entry 1 size)
+  string(APPEND windows_release_regex
+    "${location}windows_dll_release.cpp[(]${line}[)]: warning MLT001: ${size} bytes in 1 blocks [^\n]*\n[^\n]*")
+endforeach()
+add_mlt_scenario(windows_dll_release SOURCES windows_dll_release.cpp
+  LIBRARIES windows_plugin mlt::new
+  PASS_REGEX "${windows_release_regex}\nSummary: [^\n]*\n.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]" "could not hook")
+# The threads inside the DLL run on past the exit gate, and cost neither time nor a false MLT003.
+add_mlt_scenario(windows_dll_exit SOURCES windows_dll_exit.cpp
+  LIBRARIES windows_plugin global_plugin mlt::new
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}windows_dll_exit.cpp[(]85[)]: warning MLT001: 24 bytes in 1 blocks "
+  FAIL_REGEX "MLT00[2-9]" "printing a snapshot" "exit report skipped")
+set_tests_properties(component.windows_dll_exit PROPERTIES TIMEOUT 60)
+# Another thread reuses the address of a destroyed heap before mlt drops its records.
+add_mlt_scenario(windows_dll_destroy SOURCES windows_dll_destroy.cpp LIBRARIES windows_plugin
+  PASS_REGEX "==== mlt: 1 leak groups, 2 blocks, 130 bytes ====${location}windows_dll_destroy.cpp[(]24[)]: warning MLT001: 130 bytes in 2 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
+set_tests_properties(component.windows_dll_destroy PROPERTIES TIMEOUT 60)
+set(late_header "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: ")
+set(plugin_leak "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*\n")
+set(late_errors "MLT00[2-9]" "printing a snapshot" "exit report skipped")
+# Calls that are still running do not hold the exit: the blocks of a destroyed heap are not listed,
+# and the block of a failed HeapReAlloc still is. mlt_report prints it during exit, then exit does.
+set(call_exit_report "[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 129 bytes ====${location}windows_dll_call_exit.cpp[(]81[)]: warning MLT001: 89 bytes in 1 blocks [^\n]*\n[^\n]*${plugin_leak}Summary: [^\n]*\n")
+add_mlt_scenario(windows_dll_call_exit SOURCES windows_dll_call_exit.cpp
+  LIBRARIES windows_plugin global_plugin
+  PASS_REGEX "SCENARIO OK\n${call_exit_report}[[]mlt[]] exit report waits for 1 DLL[^\n]*\n${call_exit_report}"
+  FAIL_REGEX ${late_errors})
+set_tests_properties(component.windows_dll_call_exit PROPERTIES TIMEOUT 60)
+# What a thread frees inside a Windows DLL once the exit gate closed is not listed.
+set(late_free_regex "${late_header}7 leak groups, 7 blocks, 800,183 bytes ====")
+foreach(entry "49;300,001" "41;300,000" "0;200,000" "147;51" "43;46" "42;45")
+  list(GET entry 0 line)
+  list(GET entry 1 size)
+  set(place "${location}windows_dll_late_free.cpp[(]${line}[)]")
+  # Allocated after mlt cached its symbols, at the address of a block freed late.
+  if(line EQUAL 0)
+    set(place "\nmlt ")
+  endif()
+  string(APPEND late_free_regex
+    "${place}: warning MLT001: ${size} bytes in 1 blocks [^\n]*\n[^\n]*")
+endforeach()
+add_mlt_scenario(windows_dll_late_free SOURCES windows_dll_late_free.cpp
+  LIBRARIES windows_plugin global_plugin mlt::new
+  PASS_REGEX "${late_free_regex}${plugin_leak}Summary: " FAIL_REGEX ${late_errors} "other threads freed")
+set_tests_properties(component.windows_dll_late_free PROPERTIES TIMEOUT 60)
+# Past the last entry of the log a freed block stays listed, and the report says so.
+# The free of a copy at the address of one array drops the record of that array.
+add_mlt_scenario(windows_dll_late_full SOURCES windows_dll_late_full.cpp
+  LIBRARIES windows_plugin global_plugin mlt::new
+  PASS_REGEX "${late_header}3 leak groups, 17 blocks, 3,000,112 bytes ====${location}windows_dll_late_full.cpp[(]58[)]: warning MLT001: 3,000,000 bytes in 15 blocks [^\n]*\n[^\n]*${location}windows_dll_late_full.cpp[(]56[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*${plugin_leak}[[]mlt[]] other threads freed more than 65,536 blocks while the process was exiting[;] some leaks listed here may be false\nSummary: "
+  FAIL_REGEX ${late_errors})
+set_tests_properties(component.windows_dll_late_full PROPERTIES TIMEOUT 60)

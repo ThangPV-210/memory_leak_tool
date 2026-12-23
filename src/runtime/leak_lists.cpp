@@ -8,6 +8,7 @@
 #include "core/crt_owner.h"
 #include "core/stack_depot.h"
 #include "runtime/capture.h"
+#include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/static_modules.h"
 #include "runtime/symbols.h"
@@ -198,6 +199,7 @@ LeakLists::LeakLists()
       crt(heap_allocator()) {}
 
 bool collect_leaks(LeakLists& lists, SymbolSession* symbols) {
+    apply_late_drops();
     // Blocks whose stack is newer than this count were allocated during the report; skip them.
     const std::uint32_t limit = stack_count();
     if (!lists.leaks.reset(limit)) {

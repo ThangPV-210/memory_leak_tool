@@ -51,6 +51,11 @@ bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id,
 bool untrack_block(const void* ptr, core::AllocRecord* removed = nullptr);
 bool find_block(const void* ptr, core::AllocRecord& found);
 
+// The same without the late drops, for the code that applies them.
+bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, core::BlockKind kind,
+                   std::uint16_t heap_id);
+bool erase_record(const void* ptr, core::AllocRecord* removed);
+
 using BlockFilter = bool (*)(const core::AllocRecord& record, void* context);
 // Untracks every matching block; holds one shard lock at a time.
 void untrack_blocks(BlockFilter matches, void* context);
