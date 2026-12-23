@@ -34,6 +34,7 @@ inline bool want_shard_lock = false;
 inline HANDLE worker = nullptr;
 inline HANDLE worker_started = nullptr;
 inline std::atomic<unsigned> worker_rounds{0};
+inline HANDLE short_timer = nullptr;
 inline Probe shard_probe;
 inline Probe depot_probe;
 inline void* depot_probe_block = nullptr;
@@ -210,10 +211,14 @@ inline bool worker_holds_wanted_lock() {
 
 // On a busy PC, a worker stopped again too early would never leave its place.
 inline void let_worker_run() {
+    LARGE_INTEGER half_millisecond;
+    half_millisecond.QuadPart = -5000;
     const unsigned stopped_round = worker_rounds;
     ResumeThread(worker);
     while (worker_rounds == stopped_round) {
-        Sleep(1);
+        // Sleep(1) often takes 15 ms, which leaves too few tries.
+        SetWaitableTimer(short_timer, &half_millisecond, 0, nullptr, nullptr, FALSE);
+        WaitForSingleObject(short_timer, INFINITE);
     }
 }
 
@@ -276,6 +281,8 @@ inline void create_probe(Probe& probe, LPTHREAD_START_ROUTINE run) {
 inline void start_lock_workers() {
     fill_shard_blocks();
     worker_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    short_timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                         TIMER_ALL_ACCESS);
     create_probe(shard_probe, &probe_shard_locks);
     create_probe(depot_probe, &probe_depot_lock);
     worker = CreateThread(nullptr, 0, &churn_blocks, nullptr, 0, nullptr);
