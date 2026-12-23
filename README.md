@@ -2,7 +2,21 @@
 
 Thư viện C++ dò memory leak cho Windows/MSVC.
 
-Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CHANGELOG.md).
+Phiên bản hiện tại: 1.0.0, chưa phát hành nên chưa có tag `v1.0.0`. Các thay đổi nằm trong [CHANGELOG.md](CHANGELOG.md).
+
+## mlt làm được gì
+
+- **Báo leak** của `malloc`, `calloc`, `realloc`, `_aligned_malloc`, `new`, và của `HeapAlloc` trên mọi heap, kể cả heap
+  tạo bằng `HeapCreate`. Báo cáo tự in khi chương trình thoát, hoặc lúc gọi `mlt_report()`.
+- **Theo dõi cả DLL nạp trong lúc chạy** (`LoadLibrary`, plugin, delay-load) và hàm lấy bằng `GetProcAddress`. Leak của
+  DLL đã gỡ vẫn được báo.
+- **Bắt free sai**: double free, free địa chỉ không hợp lệ, free sai kiểu (ví dụ `new[]` với `delete`), và trả khối cho
+  heap khác. Chương trình chạy tiếp sau khi báo lỗi. Muốn kiểm cả `new` và `delete` thì link thêm `mlt::new`, xem
+  [Phát hiện lỗi new/delete](#phát-hiện-lỗi-newdelete).
+- **Chỉ đúng chỗ**: leak và lỗi in kèm `file(dòng)` và call stack khi chương trình có PDB. Click được trong Visual Studio
+  và VS Code.
+
+mlt không thấy mọi khối và không bắt được mọi lỗi. Đọc mục hạn chế ngay dưới đây trước khi dùng.
 
 ## Hạn chế đã biết ở 1.0.0
 
@@ -28,11 +42,10 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
   destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
   free và invalid free vẫn được báo. Khi `MLT003` bị tắt một phần như vậy, mỗi báo cáo có một dòng
   `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`.
-- **Chương trình có DLL người dùng có thể mất cả báo cáo lúc thoát, ở cả Debug và Release**, nếu lúc đó thread khác
-  đang `setlocale`, đang nạp hoặc gỡ DLL, hoặc đang in ra `stderr` trong khi destructor của DLL cũng in ra `stderr`.
-  Bản Debug còn mất khi thread khác đang kết thúc, đang ở trong `fopen`, `fclose`, `fprintf`, hoặc đang cấp phát ở
-  nơi mlt không hook. Nguyên nhân: thread đó bị giết khi đang giữ khóa của CRT hoặc của Windows, và Windows dừng
-  process trước khi mlt kịp in. Số đo ở mục [Giới hạn](#giới-hạn). Cách tránh: join mọi thread trước khi thoát.
+- **Báo cáo lúc thoát có thể chỉ là bản tạm khi chương trình có DLL người dùng**, nếu lúc đó thread khác bị giết khi
+  đang giữ khóa của CRT hoặc của Windows (đang `setlocale`, nạp hoặc gỡ DLL, in ra `stderr`...) mà destructor của DLL
+  chờ khóa đó. Bản tạm có thể liệt kê khối mà DLL sắp trả. Vài đường thoát vẫn mất cả báo cáo, xem mục
+  [Giới hạn](#giới-hạn). Cách tránh: join mọi thread trước khi thoát.
 
 **Chưa có:**
 
@@ -154,9 +167,12 @@ Không cần cài. Giữ nguyên `CMakeLists.txt` và `main.cpp` ở trên, ch�
 include(FetchContent)
 FetchContent_Declare(mlt
   GIT_REPOSITORY https://github.com/ThangPV-210/memory_leak_tool.git
-  GIT_TAG v1.0.0)
+  GIT_TAG develop)
 FetchContent_MakeAvailable(mlt)
 ```
+
+Chưa có tag `v1.0.0`, nên tạm thời dùng nhánh `develop`. Nhánh này còn thay đổi; muốn cố định một bản thì đặt `GIT_TAG`
+bằng SHA của một commit.
 
 Rồi configure không cần `CMAKE_PREFIX_PATH`:
 
