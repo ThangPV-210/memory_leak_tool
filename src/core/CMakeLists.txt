@@ -1,6 +1,7 @@
 add_library(mlt_core STATIC
   aggregator.cpp
   block_kind.cpp
+  crt_owner.cpp
   error_log.cpp
   formatter.cpp
   freed_table.cpp

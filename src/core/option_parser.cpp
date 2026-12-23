@@ -91,6 +91,8 @@ OptionStatus set_option(Options& options, std::string_view key, std::string_view
         parsed = parse_bool(value, options.hook_system_modules);
     } else if (key == "quiet") {
         parsed = parse_bool(value, options.quiet);
+    } else if (key == "crt_blocks") {
+        parsed = parse_bool(value, options.crt_blocks);
     } else {
         return OptionStatus::unknown_key;
     }

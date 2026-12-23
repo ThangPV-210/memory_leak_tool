@@ -39,13 +39,15 @@ TEST(OptionParser, DefaultsMatchPlan) {
     EXPECT_EQ(options.break_on_alloc, 0u);
     EXPECT_FALSE(options.hook_system_modules);
     EXPECT_FALSE(options.quiet);
+    EXPECT_FALSE(options.crt_blocks);
 }
 
 TEST(OptionParser, ParsesEveryKey) {
     Options options;
     const std::size_t error_count = parse_options(
         "enabled=0:stack_depth=32:max_groups=10:min_bytes=100:report=msbuild:debugger_output=0:"
-        "color=1:exitcode=3:break_on_alloc=42:hook_system_modules=1:quiet=1",
+        "color=1:exitcode=3:break_on_alloc=42:hook_system_modules=1:quiet=1:"
+        "crt_blocks=1",
         options);
     EXPECT_EQ(error_count, 0u);
     EXPECT_FALSE(options.enabled);
@@ -59,6 +61,7 @@ TEST(OptionParser, ParsesEveryKey) {
     EXPECT_EQ(options.break_on_alloc, 42u);
     EXPECT_TRUE(options.hook_system_modules);
     EXPECT_TRUE(options.quiet);
+    EXPECT_TRUE(options.crt_blocks);
 }
 
 TEST(OptionParser, ReportsUnknownKey) {
