@@ -6,6 +6,7 @@
 #include <cstring>
 #include <initializer_list>
 
+#include "raw_export.h"
 #include "scenario.h"
 
 namespace {
@@ -20,18 +21,15 @@ constexpr SIZE_T aligned_size = 30'000;
 constexpr SIZE_T max_header_size = 4096;
 constexpr int max_shift_count = 24;
 
-template <class Function>
-Function unhooked(const wchar_t* module, const char* name) {
-    return reinterpret_cast<Function>(GetProcAddress(GetModuleHandleW(module), name));
-}
-
 const auto unseen_heap_alloc =
-    unhooked<void*(WINAPI*)(HANDLE, DWORD, SIZE_T)>(L"kernel32.dll", "HeapAlloc");
+    mlt::test::raw_export<void*(WINAPI*)(HANDLE, DWORD, SIZE_T)>(L"kernel32.dll", "HeapAlloc");
+// mlt also hooks the imports of kernel32 and kernelbase.
 const auto unseen_heap_free =
-    unhooked<BOOL(WINAPI*)(HANDLE, DWORD, void*)>(L"kernel32.dll", "HeapFree");
+    mlt::test::raw_export<BOOLEAN(NTAPI*)(HANDLE, DWORD, void*)>(L"ntdll.dll", "RtlFreeHeap");
 const auto unseen_aligned_malloc =
-    unhooked<void*(__cdecl*)(std::size_t, std::size_t)>(crt_name, "_aligned_malloc");
-const auto unseen_aligned_free = unhooked<void(__cdecl*)(void*)>(crt_name, "_aligned_free");
+    mlt::test::raw_export<void*(__cdecl*)(std::size_t, std::size_t)>(crt_name, "_aligned_malloc");
+const auto unseen_aligned_free =
+    mlt::test::raw_export<void(__cdecl*)(void*)>(crt_name, "_aligned_free");
 
 // Returns an aligned block at an address where mlt still has the record of a HeapAlloc block.
 void* allocate_at_stale_address() {

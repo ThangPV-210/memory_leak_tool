@@ -781,7 +781,7 @@ add_test(NAME component.heap_destroy_raise_unseen COMMAND scenario_heap_destroy_
 set_tests_properties(component.heap_destroy_raise_unseen PROPERTIES
   PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 72 bytes ====\n.*SCENARIO OK"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
-# The killed thread still owns the lock that HeapDestroy takes in the DLL's detach.
+# The thread killed inside HeapDestroy must not keep the DLL from calling it on detach.
 add_library(heap_detach_plugin SHARED heap_detach_plugin.cpp)
 target_link_libraries(heap_detach_plugin PRIVATE mlt_compile_options)
 add_mlt_scenario(heap_orphan_lock SOURCES heap_orphan_lock.cpp LIBRARIES heap_detach_plugin
