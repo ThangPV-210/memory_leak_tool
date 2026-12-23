@@ -16,6 +16,7 @@
 #include "runtime/capture.h"
 #include "runtime/dll_notification.h"
 #include "runtime/exit_gate.h"
+#include "runtime/heap_hooks.h"
 #include "runtime/hook_guard.h"
 #include "runtime/iat_patch.h"
 #include "runtime/registry.h"
@@ -42,7 +43,8 @@ using ExitFn = void(__cdecl*)(int);
 constexpr const wchar_t* crt_module_names[] = {L"ucrtbase.dll", L"ucrtbased.dll"};
 constexpr std::size_t crt_count = std::size(crt_module_names);
 constexpr std::size_t hooks_per_crt = 10;
-constexpr std::size_t max_replacements = crt_count * hooks_per_crt;
+constexpr std::size_t max_crt_replacements = crt_count * hooks_per_crt;
+constexpr std::size_t max_replacements = max_crt_replacements + max_heap_replacements;
 constexpr std::size_t max_patched_slots = 1024;
 constexpr DWORD max_module_count = 1024;
 constexpr DWORD max_path_length = 1024;
@@ -70,6 +72,8 @@ CrtFunctions real_crt[crt_count];
 SRWLOCK patch_lock = SRWLOCK_INIT;
 Replacement replacements[max_replacements];
 std::size_t replacement_count = 0;
+// How many come before the HeapAlloc hooks, which not every module gets.
+std::size_t shared_replacement_count = 0;
 std::size_t patched_slot_count = 0;
 HMODULE loaded_modules[max_module_count];
 
@@ -148,7 +152,7 @@ void* nested_realloc(ReallocFn real_realloc, void* ptr, std::size_t size) {
     const bool was_tracked = ptr != nullptr && untrack_block(ptr, &record);
     void* const moved = real_realloc(ptr, size);
     if (moved == nullptr && was_tracked && size != 0) {
-        track_block(ptr, record.size, record.stack_id, record.kind);
+        track_block(ptr, record.size, record.stack_id, record.kind, record.heap_id);
     }
     return moved;
 }
@@ -203,7 +207,7 @@ void* __cdecl hooked_realloc(void* ptr, std::size_t size) {
         track_block(moved, size, capture_stack());
     } else if (old_block.was_tracked && size != 0) {
         // A failed realloc leaves the old block alive.
-        track_block(ptr, old_record.size, old_record.stack_id, old_record.kind);
+        track_block(ptr, old_record.size, old_record.stack_id, old_record.kind, old_record.heap_id);
     }
     return moved;
 }
@@ -350,6 +354,16 @@ void resolve_crts(std::index_sequence<crt...>) {
     (resolve_crt<crt>(), ...);
 }
 
+void add_heap_replacements() {
+    Replacement heap_replacements[max_heap_replacements];
+    std::size_t release_count = 0;
+    const std::size_t count = resolve_heap_hooks(heap_replacements, release_count);
+    shared_replacement_count = replacement_count + release_count;
+    for (std::size_t index = 0; index < count; ++index) {
+        replacements[replacement_count++] = heap_replacements[index];
+    }
+}
+
 bool write_slot(void** slot, void* value, void*) {
     MEMORY_BASIC_INFORMATION page{};
     if (VirtualQuery(slot, &page, sizeof(page)) == 0) {
@@ -403,11 +417,20 @@ void warn_not_hooked(HMODULE module) {
     write_stderr({line, length});
 }
 
+// A CRT takes its own bookkeeping and the blocks of its malloc from HeapAlloc.
+// Both would be listed as leaks or listed twice, so such a module only gets the release hooks.
+bool is_crt_module(HMODULE module) {
+    return find_export<InittermFn>(module, "_initterm") != nullptr;
+}
+
 // Returns the patched heap slots; onexit and exit slots are left out, so banners keep their count.
-std::size_t patch_module(HMODULE module, bool& patched_onexit) {
+std::size_t patch_module(HMODULE module, bool is_system, bool& patched_onexit) {
     const SlotWriter writer{&write_slot, nullptr};
+    // Windows DLLs keep HeapAlloc blocks for the life of the process, or let ntdll free them.
+    const bool hooks_heap_alloc = !is_system && !is_crt_module(module);
     const PatchResult result =
-        patch_image(reinterpret_cast<unsigned char*>(module), replacements, replacement_count,
+        patch_image(reinterpret_cast<unsigned char*>(module), replacements,
+                    hooks_heap_alloc ? replacement_count : shared_replacement_count,
                     max_patched_slots - patched_slot_count, writer);
     if (result.status == PatchStatus::over_limit || result.status == PatchStatus::write_failed) {
         warn_not_hooked(module);
@@ -442,6 +465,7 @@ void CALLBACK on_dll_load(ULONG reason, const DllNotificationData* data, void*) 
 
 std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) {
     resolve_crts(std::make_index_sequence<crt_count>{});
+    add_heap_replacements();
     windows_dir_length = GetSystemWindowsDirectoryW(windows_dir, MAX_PATH);
     if (windows_dir_length == 0 || windows_dir_length >= MAX_PATH) {
         return 0;
@@ -469,7 +493,7 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
             continue;
         }
         bool patched_onexit = false;
-        if (patch_module(module, patched_onexit) != 0) {
+        if (patch_module(module, is_system, patched_onexit) != 0) {
             ++hooked_count;
         }
         // The exe runs its atexit table inside exit(), not through this import.
