@@ -406,12 +406,13 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   làm lần thoát đó chậm thêm tối đa khoảng 1 giây, và chỉ còn dòng `[mlt] exit report skipped: ...`.
 - DLL nạp trong lúc chương trình chạy (`LoadLibrary`, plugin, delay-load) được hook trước khi bất kỳ dòng code nào của
   nó chạy, kể cả constructor của biến global và `DllMain`. `GetProcAddress` trả về hook của mlt khi được hỏi một hàm mlt
-  theo dõi. `hooked N modules` đếm mọi module từng được hook, kể cả DLL đã gỡ.
+  theo dõi, hoặc `exit`, `_exit`, `_Exit`, `quick_exit`, `ExitProcess`. `hooked N modules` đếm mọi module từng được
+  hook, kể cả DLL đã gỡ.
 - mlt vá DLL nạp sau trong callback của `LdrRegisterDllNotification`, lúc import của DLL đã gắn xong. Tài liệu của
   Microsoft không hứa thứ tự này; đã thử trên Windows 11 bản 26200, chưa thử trên Windows 10. Gặp import chưa gắn thì
   mlt in `could not hook` thay vì im lặng bỏ qua, trừ hàm import theo số thứ tự.
-- `GetProcAddress` gọi từ chính DLL của Windows vẫn trả về hàm gốc. Khối do chương trình cấp mà một DLL như vậy free qua
-  con trỏ đó sẽ bị báo leak giả. Đã tìm tên các hàm trả bộ nhớ (kể cả `_free_dbg`) trong 3.564 DLL nằm ngay ở System32
+- `GetProcAddress` gọi từ chính DLL của Windows vẫn trả về hàm gốc, trừ khi đặt `hook_system_modules=1`. Khối do
+  chương trình cấp mà một DLL như vậy free qua con trỏ đó sẽ bị báo leak giả. Đã tìm tên các hàm trả bộ nhớ (kể cả `_free_dbg`) trong 3.564 DLL nằm ngay ở System32
   và 13 DLL common controls, GDI+, CRT của WinSxS (amd64), Windows 11 bản 26200: chưa thấy DLL nào có dấu hiệu làm vậy
   với khối của chương trình. Đây là suy từ chuỗi trong file, chưa chạy thử. Chưa phủ: các thư mục con khác của
   System32, phần còn lại của WinSxS, tên được ghép hoặc mã hóa lúc chạy, và chương trình đang bật Application Verifier

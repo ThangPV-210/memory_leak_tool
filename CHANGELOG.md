@@ -14,7 +14,8 @@
 - `LocalAlloc`, `GlobalAlloc` and `VirtualAlloc` are not tracked, and a `HeapAlloc` block given to
   `LocalFree` shows as a false leak
 - `GetProcAddress` called by a Windows DLL still returns the original function, so a block of the program
-  freed through it shows as a false leak; none of the 3,564 DLLs in System32 seems to do that
+  freed through it shows as a false leak; judging by the names in their files, none of the 3,564 DLLs
+  directly in System32 does that
 - Hooking late DLLs relies on their imports being filled in when the loader notifies mlt, which Microsoft
   does not promise; tested on Windows 11 build 26200, not on Windows 10. mlt prints `could not hook` when
   it finds an import that is not filled in, unless it is imported by ordinal
@@ -103,8 +104,8 @@
 - Hooks hold the reentry guard across the real CRT call and reports hold it throughout, so a hook
   nested inside the CRT only passes through; `exit` is hooked to drop the guard, so global
   destructors stay tracked when a CRT callback such as a new handler calls `exit`
-- A module that cannot be fully hooked (an IAT write fails, e.g. under ACG, or an import is not filled in yet) is
-  skipped whole and named in `[mlt] could not hook <path>`
+- A module that cannot be fully hooked (an IAT write fails, e.g. under ACG, or an import is not filled in
+  yet) is skipped whole and named in `[mlt] could not hook <path>`
 - `mlt::new`: opt-in target that replaces every `operator new`/`delete` variant of the module it is
   linked into, so blocks remember whether they came from `new`, `new[]` or their aligned forms
 - Error detection: MLT002 double free, MLT003 mismatched free, MLT004 invalid free; the program goes
@@ -143,5 +144,7 @@
 - DLLs loaded while the program runs are hooked before any of their code runs, with the DLLs they bring
   along; a debug or release CRT that arrives this way is tracked too. The number of modules has no limit
 - `GetProcAddress` returns mlt's hook for every function mlt tracks, which also covers delay-loaded imports
+- The provisional exit report also covers `_exit`, `_Exit`, `quick_exit` and `ExitProcess` when a DLL loaded
+  later calls them or `GetProcAddress` returned them
 - Leaks of an unloaded DLL keep its name, and a DLL loaded at the address of another one gets its own source
   lines
