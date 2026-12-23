@@ -547,6 +547,11 @@ add_mlt_scenario(static_crt_exe_static_dll SOURCES static_dll_exit.cpp STATIC_CR
 # The library that is linked first starts first.
 target_link_libraries(scenario_shared_crt_exe_static_dll PRIVATE static_crt_plugin)
 target_link_libraries(scenario_static_crt_exe_static_dll PRIVATE static_crt_plugin)
+# A /MD DLL that starts last finishes first; the report still waits for the /MT one.
+add_mlt_scenario(static_dll_after_shared_dll SOURCES static_dll_exit.cpp
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 3 modules\n${two_leaks}(${crt_line})?Summary: [^\n]* allocations\n$")
+target_link_libraries(scenario_static_dll_after_shared_dll PRIVATE static_crt_plugin heap_owner_plugin)
+target_link_options(scenario_static_dll_after_shared_dll PRIVATE /INCLUDE:__imp_owner_alloc)
 # A DLL that starts first detaches last. mlt waits for a /MD one, but a /MT one gives no sign when its
 # destructors have run, so its 48 B are listed.
 function(starts_first_notice out module)

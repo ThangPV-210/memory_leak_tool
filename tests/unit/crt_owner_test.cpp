@@ -214,6 +214,11 @@ TEST(OwnerSearch, NothingButRunnersIsUnknown) {
     EXPECT_EQ(owner_of({malloc_frame, initterm_frame}), BlockOwner::unknown);
     EXPECT_EQ(owner_of({malloc_frame, {"qsort", ucrt + "stdlib\\qsort.cpp"}, main_frame}),
               BlockOwner::unknown);
+    // Not the entry of a run of CRT functions, though its name looks internal.
+    EXPECT_EQ(owner_of({malloc_frame,
+                        {"new_crt_function", stdio_file},
+                        {"__scrt_common_main_seh", ucrt + "startup\\exe_common.inl"}}),
+              BlockOwner::unknown);
 }
 
 TEST(OwnerSearch, MissingSymbolsAreUnknown) {
