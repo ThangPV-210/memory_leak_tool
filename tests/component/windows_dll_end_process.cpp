@@ -2,19 +2,24 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
 
-#include "dll_main_plugin.h"
+#ifdef NO_EXIT_OBJECT
+// Without the pragmas of mlt.h the exe imports mlt.dll but does not link the exit object.
+#define MLT_BUILDING_DLL
+#pragma comment(linker, "/include:__imp_mlt_report")
+#endif
 #include "lock_holder.h"
 #include "scenario.h"
 #include "windows_plugin.h"
 
 namespace {
 
+using ExitUserProcessFn = void(NTAPI*)(NTSTATUS status);
+
 constexpr ULONGLONG search_ms = 3000;
 
-DWORD main_thread_id = 0;
-HANDLE holds_loader_lock = nullptr;
-HANDLE is_ending = nullptr;
+ExitUserProcessFn exit_user_process = nullptr;
 HANDLE worker_parked = nullptr;
 std::atomic<bool> should_park{false};
 
@@ -30,68 +35,56 @@ DWORD WINAPI churn_in_windows_dll(void*) {
     return 0;
 }
 
-// True once the main thread is inside the real ExitProcess, which waits for the loader lock.
-bool main_waits_in_exit_process(HANDLE main_thread) {
-    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    DWORD64 image_base = 0;
-    const auto exit_address =
-        reinterpret_cast<DWORD64>(GetProcAddress(ntdll, "RtlExitUserProcess"));
-    const RUNTIME_FUNCTION* const exit_function =
-        RtlLookupFunctionEntry(exit_address, &image_base, nullptr);
-    SuspendThread(main_thread);
-    CONTEXT context{};
-    context.ContextFlags = CONTEXT_FULL;
-    GetThreadContext(main_thread, &context);
-    bool found = false;
-    while (!found && context.Rip != 0) {
-        RUNTIME_FUNCTION* const function =
-            RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
-        found = function != nullptr && function == exit_function;
-        if (function == nullptr) {
-            context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);
-            context.Rsp += sizeof(DWORD64);
-            continue;
-        }
-        void* handler_data = nullptr;
-        DWORD64 frame = 0;
-        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function, &context,
-                         &handler_data, &frame, nullptr);
-    }
-    ResumeThread(main_thread);
-    return found;
-}
-
-// Runs in DllMain, so ExitProcess waits. Then tries to stop the worker inside a registry lock,
-// which only works while the hooks of Windows DLLs still take one.
-void stop_worker_during_exit() {
-    SetEvent(holds_loader_lock);
-    WaitForSingleObject(is_ending, INFINITE);
-    const HANDLE main_thread = OpenThread(THREAD_ALL_ACCESS, FALSE, main_thread_id);
-    while (!main_waits_in_exit_process(main_thread)) {
-        Sleep(1);
-    }
+// Runs right before Windows kills the other threads. Tries to stop the worker inside a registry
+// lock, which only works while the hooks of Windows DLLs still take one.
+void NTAPI stop_worker_and_exit(NTSTATUS status) {
     if (!mlt::test::suspend_lock_holder(search_ms)) {
         // Killed inside the CRT, the worker could cost the report for another reason.
         should_park = true;
         WaitForSingleObject(worker_parked, INFINITE);
     }
+    exit_user_process(status);
+}
+
+// ExitProcess calls ntdll through this import.
+bool replace_exit_import(const wchar_t* module_name) {
+    auto* const base = reinterpret_cast<unsigned char*>(GetModuleHandleW(module_name));
+    const auto* const headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(
+        base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY& table =
+        headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT];
+    auto** const slots = reinterpret_cast<void**>(base + table.VirtualAddress);
+    for (DWORD index = 0; index < table.Size / sizeof(void*); ++index) {
+        if (slots[index] == reinterpret_cast<void*>(exit_user_process)) {
+            DWORD protection = 0;
+            VirtualProtect(&slots[index], sizeof(void*), PAGE_READWRITE, &protection);
+            slots[index] = reinterpret_cast<void*>(&stop_worker_and_exit);
+            VirtualProtect(&slots[index], sizeof(void*), protection, &protection);
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace
 
-int main() {
-    main_thread_id = GetCurrentThreadId();
+// Usage: return, exit, or nothing for ExitProcess.
+int main(int argc, char** argv) {
     mlt::test::want_shard_lock = true;
     mlt::test::keep(std::malloc(24));
-    holds_loader_lock = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    is_ending = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     worker_parked = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    mlt::test::load_dll_main_plugin();
-    mlt::test::on_plugin_unload(&stop_worker_during_exit);
+    exit_user_process = reinterpret_cast<ExitUserProcessFn>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlExitUserProcess"));
+    mlt::test::check(replace_exit_import(L"kernel32.dll"), "ExitProcess import of kernel32");
+    mlt::test::check(replace_exit_import(L"kernelbase.dll"), "ExitProcess import of kernelbase");
     mlt::test::start_lock_workers(&churn_in_windows_dll);
-    mlt::test::start_thread(&mlt::test::unload_plugin_and_stay);
-    WaitForSingleObject(holds_loader_lock, INFINITE);
     mlt::test::finish();
-    SetEvent(is_ending);
+    const char* const end = argc > 1 ? argv[1] : "ExitProcess";
+    if (std::strcmp(end, "return") == 0) {
+        return 0;
+    }
+    if (std::strcmp(end, "exit") == 0) {
+        std::exit(0);
+    }
     ExitProcess(0);
 }

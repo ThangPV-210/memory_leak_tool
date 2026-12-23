@@ -633,9 +633,28 @@ bool is_hooked_crt(HMODULE module) {
     return false;
 }
 
+// After the exit handlers, exit ends the process through this import. No heap function is hooked,
+// and without the hook the process ends as before.
+void patch_end_of_crt(HMODULE module) {
+    constexpr const wchar_t* exporters[] = {L"kernel32.dll", L"kernelbase.dll"};
+    Replacement ends[std::size(exporters)];
+    std::size_t count = 0;
+    for (const wchar_t* const exporter : exporters) {
+        const auto end_process =
+            find_export<ExitProcessFn>(GetModuleHandleW(exporter), "ExitProcess");
+        if (end_process != nullptr) {
+            ends[count++] =
+                make_replacement(end_process, &hooked_exit_process, CrtHook::process_end);
+        }
+    }
+    const SlotWriter writer{&write_slot, nullptr};
+    patch_image(reinterpret_cast<unsigned char*>(module), ends, count, SIZE_MAX, writer);
+}
+
 // Not limited or counted: such a module adds no records, and mlt keeps nothing per slot.
 void patch_record_drops(HMODULE module) {
     if (is_hooked_crt(module)) {
+        patch_end_of_crt(module);
         return;
     }
     const SlotWriter writer{&write_slot, nullptr};

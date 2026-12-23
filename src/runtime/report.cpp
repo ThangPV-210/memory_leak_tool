@@ -1070,8 +1070,11 @@ void arm_exit_trap_until(ULONGLONG deadline) {
         process_is_exiting()) {
         return;
     }
-    if (!exit_report_done && !exit_snapshot_taken && wait_for_late_drop_lock(deadline) &&
-        wait_for_registry_locks(deadline) && wait_for_depot_lock(deadline)) {
+    // An exe without the exit object gets here in exit and once more when the CRT ends the process.
+    static std::atomic<bool> has_waited{false};
+    if (!exit_report_done && !exit_snapshot_taken && !has_waited.exchange(true) &&
+        wait_for_late_drop_lock(deadline) && wait_for_registry_locks(deadline) &&
+        wait_for_depot_lock(deadline)) {
         take_exit_snapshot([] { return format_raw_report({false, false, &exit_snapshot}); });
     }
     set_report_trap();
@@ -1098,6 +1101,12 @@ void on_exit_called() {
 void arm_exit_trap() { arm_exit_trap_until(GetTickCount64() + longest_lock_wait_ms); }
 
 void prepare_process_end() {
+    static std::atomic<DWORD> prepared_thread_id{0};
+    const DWORD thread_id = GetCurrentThreadId();
+    // exit gets here after it closed the gate, and _exit gets here twice.
+    if (exiting_thread_id == thread_id || prepared_thread_id.exchange(thread_id) == thread_id) {
+        return;
+    }
     const ULONGLONG deadline = GetTickCount64() + longest_lock_wait_ms;
     arm_exit_trap_until(deadline);
     // Not before the snapshot: a thread that applies the log could be killed with its lock.
