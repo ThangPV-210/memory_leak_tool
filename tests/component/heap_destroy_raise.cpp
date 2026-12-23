@@ -8,6 +8,7 @@
 namespace {
 
 using HeapDestroyFn = BOOL(WINAPI*)(HANDLE);
+using RtlDestroyHeapFn = void*(NTAPI*)(void*);
 
 constexpr DWORD longest_wait_ms = 5000;
 
@@ -28,19 +29,23 @@ DWORD WINAPI destroy_heap(void* heap) { return HeapDestroy(heap) != FALSE ? 1 : 
 // end.
 int main(int argument_count, char** arguments) {
     const std::string_view kind = argument_count > 1 ? arguments[1] : "garbage";
-    const auto unseen_destroy = reinterpret_cast<HeapDestroyFn>(
+    const auto system_destroy = reinterpret_cast<HeapDestroyFn>(
         GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapDestroy"));
+    // mlt also hooks the imports of kernel32 and kernelbase.
+    const auto unseen_destroy = reinterpret_cast<RtlDestroyHeapFn>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDestroyHeap"));
     const HANDLE other_heap = HeapCreate(0, 0, 0);
     mlt::test::keep(HeapAlloc(other_heap, 0, 24));
     HANDLE heap = VirtualAlloc(nullptr, 1, MEM_RESERVE, PAGE_NOACCESS);
     if (kind != "garbage") {
         heap = HeapCreate(0, 0, 0);
         mlt::test::keep(HeapAlloc(heap, 0, 32));
-        const HeapDestroyFn destroy = kind == "dead" ? &HeapDestroy : unseen_destroy;
-        mlt::test::check(destroy(heap) != FALSE, "the first HeapDestroy");
+        const bool destroyed =
+            kind == "dead" ? HeapDestroy(heap) != FALSE : unseen_destroy(heap) == nullptr;
+        mlt::test::check(destroyed, "the first HeapDestroy");
     }
 
-    const DWORD expected_code = catch_destroy(unseen_destroy, heap);
+    const DWORD expected_code = catch_destroy(system_destroy, heap);
     mlt::test::check(expected_code != 0, "Windows raises an exception");
     mlt::test::check(catch_destroy(&HeapDestroy, heap) == expected_code,
                      "the program gets the same exception");
