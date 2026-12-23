@@ -15,6 +15,8 @@
   names the DLL. Link `mlt::mlt` before it
 - With `/MTd`, a block from `mlt::new` that is released with `free` is listed as a leak
 - Packed modules, or others that hide their import table, are not tracked and there is no warning
+- Telling the C runtime's blocks apart makes a `/MT` program with a PDB exit more slowly: 28 ms after
+  `main` against 6.5 ms with `/MD`, for one that uses much of the C++ library
 - Tracking of `/MT` modules is untested on Windows 10
 - Modules that use an older shared CRT (`msvcrt.dll`, `msvcr120.dll` and other `msvcr*.dll`) are not
   tracked and there is no warning yet, so the report can still say `0 leak groups` when they leak

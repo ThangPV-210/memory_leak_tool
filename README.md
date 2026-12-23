@@ -245,6 +245,8 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
 - DLL `/MT` nạp trước `mlt.dll` trong bảng import thì chạy destructor sau báo cáo, nên khối nó free lúc đó có thể bị
   liệt kê. Báo cáo có một dòng `... starts before mlt.dll ...` nêu tên DLL. Cách tránh: đặt `mlt::mlt` trước DLL đó trong
   `target_link_libraries`. DLL `/MD` không bị vậy.
+- Tách khối của CRT làm bản `/MT` có PDB thoát chậm hơn. Đo từ cuối `main` tới lúc process kết thúc, ở một chương trình
+  dùng iostream, locale, regex và thread: 28 ms với `/MT`, 6,5 ms với `/MD`, 3,2 ms với `/MT` không có PDB.
 - DLL `/MT` nạp bằng `LoadLibrary` lúc chương trình đang chạy chưa được theo dõi, giống mọi DLL nạp muộn khác.
 - Đã thử trên Windows 11; chưa thử trên Windows 10.
 
