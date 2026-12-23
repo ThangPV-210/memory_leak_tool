@@ -39,7 +39,7 @@ __declspec(noinline) void allocate_blocks() {
     crt_blocks[1] = std::malloc(42);
     aligned_block = _aligned_malloc(43, 64);
     moving_block = std::malloc(44);
-    shrinking_block = std::malloc(100);
+    shrinking_block = std::malloc(20'000);  // Large blocks always shrink in place.
     unmovable_block = std::malloc(46);
     for (void*& block : reused_blocks) {
         block = std::malloc(reused_size);
