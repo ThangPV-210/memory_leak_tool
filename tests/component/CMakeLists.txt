@@ -287,9 +287,17 @@ set(unload_report "[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 
 add_mlt_scenario(unload_during_report SOURCES unload_during_report.cpp LIBRARIES delayimp
   PASS_REGEX "^${unload_report}(SCENARIO OK\n${unload_report}|${unload_report}SCENARIO OK\n)$"
   FAIL_REGEX "printing a snapshot" "exit report skipped")
-target_link_options(scenario_unload_during_report PRIVATE /DELAYLOAD:mlt.dll)
-add_dependencies(scenario_unload_during_report slow_unload_plugin)
-set_tests_properties(component.unload_during_report PROPERTIES TIMEOUT 30)
+# Nothing hooks the exit of an /MT exe, so only there does the report still wait for the loader lock.
+set(static_crt_report "[[]mlt[]] active: [^\n]*\nmlt : warning MLT005: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 40 bytes [(]incomplete[)] ====${location}slow_unload_plugin.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\n")
+add_mlt_scenario(unload_during_report_static_crt STATIC_CRT SOURCES unload_during_report.cpp
+  LIBRARIES delayimp
+  PASS_REGEX "^${static_crt_report}(SCENARIO OK\n${static_crt_report}|${static_crt_report}SCENARIO OK\n)$"
+  FAIL_REGEX "printing a snapshot" "exit report skipped")
+foreach(name unload_during_report unload_during_report_static_crt)
+  target_link_options(scenario_${name} PRIVATE /DELAYLOAD:mlt.dll)
+  add_dependencies(scenario_${name} slow_unload_plugin)
+  set_tests_properties(component.${name} PROPERTIES TIMEOUT 30)
+endforeach()
 # Calls made past the exit point wait at the gate, also from _msize and from mlt::new.
 # They wait less when the gate counts a hook of the exiting thread that is not there.
 add_mlt_scenario(gate_holds_calls SOURCES gate_holds_calls.cpp LIBRARIES global_plugin mlt::new
