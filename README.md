@@ -411,8 +411,11 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   Microsoft không hứa thứ tự này; đã thử trên Windows 11 bản 26200, chưa thử trên Windows 10. Gặp import chưa gắn thì
   mlt in `could not hook` thay vì im lặng bỏ qua, trừ hàm import theo số thứ tự.
 - `GetProcAddress` gọi từ chính DLL của Windows vẫn trả về hàm gốc. Khối do chương trình cấp mà một DLL như vậy free qua
-  con trỏ đó sẽ bị báo leak giả. Quét chuỗi trong 3.564 DLL ở System32 của Windows 11 bản 26200 thì chưa thấy DLL nào có
-  dấu hiệu làm vậy; cách quét này không thấy tên được ghép lúc chạy.
+  con trỏ đó sẽ bị báo leak giả. Đã tìm tên các hàm trả bộ nhớ (kể cả `_free_dbg`) trong 3.564 DLL nằm ngay ở System32
+  và 13 DLL common controls, GDI+, CRT của WinSxS (amd64), Windows 11 bản 26200: chưa thấy DLL nào có dấu hiệu làm vậy
+  với khối của chương trình. Đây là suy từ chuỗi trong file, chưa chạy thử. Chưa phủ: các thư mục con khác của
+  System32, phần còn lại của WinSxS, tên được ghép hoặc mã hóa lúc chạy, và chương trình đang bật Application Verifier
+  hay chế độ tương thích.
 - Khối leak của DLL đã gỡ được báo bằng `module+0xOFFSET`, trừ khi một báo cáo trước đó đã tra ra dòng của nó. DLL khác
   nạp vào đúng địa chỉ cũ không bị nhầm với DLL đã gỡ.
 - Thư viện tự hook (ví dụ Detours) lên địa chỉ nhận từ `GetProcAddress("malloc")` sẽ hook vào hàm của mlt, không phải
