@@ -42,11 +42,10 @@ inline HookSlot& enter_hook() {
     return slot;
 }
 
-// For hooks in Windows DLLs and /MT modules, whose caller may own a lock the exit needs: never holds
-// the thread.
-// Null once another thread is exiting; the caller must then log its change instead.
-// Between this and leave_record_hook only mlt locks may be taken, and by /MT modules those of the heap,
-// so closing never waits long.
+// For hooks in Windows DLLs and /MT modules, whose caller may own a lock the exit needs: never
+// holds the thread. Null once another thread is exiting; the caller must then log its change
+// instead. Between this and leave_record_hook only mlt locks may be taken, and by /MT modules those
+// of the heap, so closing never waits long.
 inline HookSlot* try_enter_hook() {
     const auto is_shut_out = [] {
         const DWORD exiting_thread = record_gate_thread_id;
@@ -73,8 +72,8 @@ bool holds_loader_lock();
 // False when threads other than the caller are still inside a hook after one second.
 bool close_exit_gate(bool caller_in_hook);
 
-// Turns away only the hooks that try_enter_hook opens, so no thread is held. ExitProcess then kills none of
-// them inside a registry lock. False when a call is still running at the deadline.
+// Turns away only the hooks that try_enter_hook opens, so no thread is held. ExitProcess then kills
+// none of them inside a registry lock. False when a call is still running at the deadline.
 bool close_record_gate(ULONGLONG deadline);
 
 }  // namespace mlt::runtime

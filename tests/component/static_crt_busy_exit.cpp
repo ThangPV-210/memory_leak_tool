@@ -5,6 +5,11 @@
 #include <cstdlib>
 #include <cstring>
 
+#ifdef NO_EXIT_OBJECT
+// Without the pragmas of mlt.h the exe imports mlt.dll but does not link the exit object.
+#define MLT_BUILDING_DLL
+#pragma comment(linker, "/include:__imp_mlt_report")
+#endif
 #include "scenario.h"
 
 extern "C" __declspec(dllimport) void plugin_keep_block();

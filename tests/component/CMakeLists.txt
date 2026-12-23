@@ -1256,16 +1256,47 @@ keep_pdb(scenario_static_crt_busy_exit)
 add_executable(repeat_exit repeat_exit.cpp)
 target_link_libraries(repeat_exit PRIVATE mlt_compile_options)
 foreach(work setlocale printf allocate)
-  # The debug CRT itself can fail when setlocale runs during exit, with or without mlt.
+  # The debug CRT itself can crash when another thread uses it during exit, with or without mlt.
   set(configurations Debug Release RelWithDebInfo MinSizeRel)
-  if(work STREQUAL "setlocale")
+  if(NOT work STREQUAL "allocate")
     list(REMOVE_ITEM configurations Debug)
   endif()
+  set(expected "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====")
+  # Here Windows often ends the process early, for the locale lock that the killed thread owns.
+  if(work STREQUAL "setlocale")
+    set(expected "busy")
+  endif()
   add_test(NAME component.static_crt_busy_${work}
-    COMMAND repeat_exit 5 1500 "==== mlt: 2 leak groups, 2 blocks, 64 bytes ===="
+    COMMAND repeat_exit 5 1500 "${expected}"
             $<TARGET_FILE:scenario_static_crt_busy_exit> ${work}
     CONFIGURATIONS ${configurations})
   set_tests_properties(component.static_crt_busy_${work} PROPERTIES TIMEOUT 90
     PASS_REGULAR_EXPRESSION "REPEAT OK"
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9];other threads freed;printing a snapshot")
+endforeach()
+# Without the exit object the exe tells mlt of its end only through its own import of ExitProcess.
+# A call that is still counted there would cost one second.
+foreach(scenario static_crt_busy_exit windows_dll_end_process)
+  set(target scenario_${scenario}_no_object_mt)
+  add_executable(${target} ${scenario}.cpp)
+  target_compile_definitions(${target} PRIVATE NO_EXIT_OBJECT)
+  target_link_libraries(${target} PRIVATE global_plugin windows_plugin mlt::mlt mlt_compile_options)
+  use_static_crt(${target})
+  keep_pdb(${target})
+endforeach()
+add_test(NAME component.static_crt_end_busy
+  COMMAND repeat_exit 5 1000 "24 bytes in 1 blocks "
+          $<TARGET_FILE:scenario_static_crt_busy_exit_no_object_mt> allocate)
+set_tests_properties(component.static_crt_end_busy PROPERTIES TIMEOUT 90
+  PASS_REGULAR_EXPRESSION "REPEAT OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9];provisional;printing a snapshot;skipped")
+# The lock holder knows a block by the address that malloc returns, so not in a debug CRT.
+use_lock_holder(scenario_windows_dll_end_process_no_object_mt)
+foreach(end return exit)
+  add_test(NAME component.static_crt_end_${end}
+    COMMAND scenario_windows_dll_end_process_no_object_mt ${end}
+    CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
+  set_tests_properties(component.static_crt_end_${end} PROPERTIES TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] no exit hook in the exe[;] report has no symbols\n[[]mlt[]] active: .*24 bytes in 1 blocks "
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;printing a snapshot;exit report skipped;provisional")
 endforeach()
