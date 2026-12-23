@@ -1036,8 +1036,40 @@ add_trapped_exit_test(in_report trapped_exit "return$<SEMICOLON>no_lock$<SEMICOL
   "${waits_notice}plugin detached\n" "${three_leaks}${with_symbols}")
 set_property(TEST component.trapped_in_report PROPERTY
   FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;Summary: .*Summary: ")
+# A debugger gets the notice too, then the leaks that the DLL was about to free.
+add_test(NAME component.trapped_debugger
+  COMMAND debugger_output $<TARGET_FILE:scenario_trapped_exit> return)
+add_test(NAME component.trapped_debugger_cut
+  COMMAND debugger_output $<TARGET_FILE:scenario_trapped_exit> return many_leaks)
+set_tests_properties(component.trapped_debugger PROPERTIES
+  ENVIRONMENT "MLT_OPTIONS=debugger_output=1"
+  PASS_REGULAR_EXPRESSION "^${provisional_notice}[[]mlt[]] active: [^\n]*\n${three_leaks}${with_symbols}.*\nSummary: [^\n]*\nprogram exited with 7\n")
+set_tests_properties(component.trapped_debugger_cut PROPERTIES
+  ENVIRONMENT "MLT_OPTIONS=debugger_output=1:max_groups=0"
+  PASS_REGULAR_EXPRESSION "^${provisional_notice}[[]mlt[]] active: .*\n[[]mlt[]] snapshot cut at its size limit[;] lower max_groups to fit it\nprogram exited with 7\n")
+set_tests_properties(component.trapped_debugger component.trapped_debugger_cut PROPERTIES
+  TIMEOUT 60 FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;provisional.*provisional;Summary: .*Summary: ")
+# The program ends itself with the status of an orphaned lock, before Windows ends it: no report.
+add_test(NAME component.untrapped_self_end
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_trapped_exit>
+          "-Dscenario_argument=return$<SEMICOLON>no_lock$<SEMICOLON>self_end"
+          "-Dexpected_exit_code=Exit code 0xc000004b"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.untrapped_self_end PROPERTIES TIMEOUT 30
+  PASS_REGULAR_EXPRESSION "^SCENARIO OK\n" FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;[[]mlt[]]")
+# A DLL that detaches after the exit report waits for the lock; the report must not come twice.
+add_executable(scenario_late_detach_exit late_detach_exit.cpp)
+target_link_libraries(scenario_late_detach_exit PRIVATE late_detach_plugin mlt::mlt global_plugin
+  mlt_compile_options)
+foreach(end return ExitProcess)
+  add_test(NAME component.late_detach_${end} COMMAND scenario_late_detach_exit ${end})
+  set_tests_properties(component.late_detach_${end} PROPERTIES TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "\nSummary: [^\n]*\nlate plugin waits\n$"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;provisional;ended the process;Summary: .*Summary: ")
+endforeach()
 # Another thread ends the process while mlt prints the report line by line.
 add_mlt_scenario(interrupted_exit SOURCES interrupted_exit.cpp
+  ENVIRONMENT "MLT_OPTIONS=debugger_output=1"
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}==== [^\n]*\n\n[[]mlt[]] Windows ended the process while mlt was printing: a terminated thread holds a lock[;] the report above is not complete\n$")
 add_dependencies(scenario_interrupted_exit lock_waiting_plugin)
 

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <iterator>
 
+#include "leak_paths.h"
 #ifndef LATE_MLT
 #include <mlt/mlt.h>
 #endif
@@ -32,6 +33,21 @@ struct ExitInThreadLocal {
     }
 };
 thread_local ExitInThreadLocal exit_in_thread_local;
+
+// Built before the mlt lifetime object, so destroyed once the exit trap is set, but before Windows
+// starts to end the process.
+struct EndBeforeExitProcess {
+    bool enabled = false;
+    ~EndBeforeExitProcess() {
+        if (enabled) {
+            // The status Windows uses for an orphaned lock.
+            TerminateProcess(GetCurrentProcess(), 0xC000004B);
+        }
+    }
+};
+#pragma warning(disable : 4074)
+#pragma init_seg(compiler)
+EndBeforeExitProcess end_before_exit_process;
 
 // ExitProcess kills this thread, so nobody releases the lock.
 DWORD WINAPI hold_lock(void*) {
@@ -106,7 +122,8 @@ void load_mlt() {
 
 }  // namespace
 
-// Usage: END [no_lock] [child] [in_report] [changed_code]. END is a way to end the process.
+// Usage: END [no_lock] [child] [in_report] [changed_code] [many_leaks] [self_end].
+// END is a way to end the process.
 int main(int argc, char** argv) {
     const auto has_argument = [&](const char* name) {
         for (int index = 1; index < argc; ++index) {
@@ -124,6 +141,10 @@ int main(int argc, char** argv) {
     plugin_prepare(has_argument("no_lock") ? nullptr : &lock,
                    has_argument("child") ? start_child() : nullptr);
     kept_block = std::malloc(24);
+    if (has_argument("many_leaks")) {
+        mlt::test::leak_at_every_path();
+    }
+    end_before_exit_process.enabled = has_argument("self_end");
     if (has_argument("in_report")) {
         replace_heap_alloc_of_mlt();
     }

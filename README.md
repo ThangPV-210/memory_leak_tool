@@ -60,7 +60,7 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
 ## Yêu cầu
 
 - Windows x64
-- Visual Studio 2022 (MSVC)
+- Visual Studio 2022 (MSVC), kể cả `ml64` (MASM); bộ công cụ C++ của Visual Studio có sẵn
 - CMake >= 3.25
 
 ## Build và test
@@ -397,9 +397,9 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - Thoát bằng `ExitProcess`, `_exit`, `_Exit`, `quick_exit` lâu gần gấp đôi khi có rất nhiều stack, vì mlt chụp
   bản tạm trước rồi mới tạo báo cáo thường. Đo trước và sau: 0 stack 0,7 và 1,6 ms (Release), 0,8 và 1,8 ms
   (Debug); 100.000 stack 13,3 và 25,6 ms (Release), 50,0 và 98,1 ms (Debug). `return` và `exit` không chậm thêm.
-- Exe link mlt khởi động chậm thêm khoảng 1,3 đến 2,2 ms: mlt nạp trước vài DLL hệ thống mà `dbghelp.dll` cần,
-  vì nạp lúc thoát có thể treo khi một thread đang giữ lock locale của CRT. Exe nạp trễ `mlt.dll` (`/DELAYLOAD`)
-  không có bước này nên vẫn có thể treo trong ca đó.
+- Exe link mlt khởi động chậm thêm vài ms tuỳ máy (đo được 1,3 đến 2,2 ms, và 3,5 đến 5,2 ms trên nhân tiết kiệm
+  điện): mlt nạp trước vài DLL hệ thống mà `dbghelp.dll` cần, vì nạp lúc thoát có thể treo khi một thread đang giữ
+  lock locale của CRT. Exe nạp trễ `mlt.dll` (`/DELAYLOAD`) không có bước này nên vẫn có thể treo trong ca đó.
 - Báo cáo lúc thoát nạp ký hiệu ngay trước khi gọi `exit` thật, vì nạp muộn hơn có thể treo với thread đang nạp
   hoặc gỡ DLL. Báo cáo (cả ảnh chụp và bản tạm) chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao, khi:
   - handler thoát chạy mà không có lời gọi `exit` nào qua hook của mlt: `exit` gọi từ DLL nạp sau `mlt.dll`,

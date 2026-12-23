@@ -31,7 +31,7 @@ add_executable(mlt_unit_tests
 target_compile_definitions(mlt_unit_tests PRIVATE MLT_EXPECTED_VERSION="${PROJECT_VERSION}")
 target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_exit_gate mlt_iat_patch
   mlt_pipe_write mlt_report_snapshot mlt_stack_walk mlt_stub_patch mlt_compile_options
-  GTest::gtest_main)
+  GTest::gtest_main ws2_32)
 
 # Two DLLs that differ in one frame size and always load at the same address.
 foreach(plugin small_frame_plugin large_frame_plugin)

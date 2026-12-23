@@ -1,3 +1,5 @@
+#include <winsock2.h>
+
 #include "runtime/pipe_write.h"
 
 #include <gtest/gtest.h>
@@ -60,6 +62,42 @@ TEST(PipeWrite, GivesAWaitingReaderEverything) {
             EXPECT_EQ(received, text) << pipe_size << ' ' << buffer_size;
         }
     }
+}
+
+// GetFileType calls a socket a pipe, so a program with such a stderr gets here too.
+TEST(PipeWrite, WritesToASocket) {
+    WSADATA data{};
+    ASSERT_EQ(WSAStartup(MAKEWORD(2, 2), &data), 0);
+    const auto make_socket = [] { return WSASocketW(AF_INET, SOCK_STREAM, 0, nullptr, 0, 0); };
+    const SOCKET listener = make_socket();
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    auto* const any_address = reinterpret_cast<sockaddr*>(&address);
+    int address_size = sizeof(address);
+    ASSERT_EQ(bind(listener, any_address, address_size), 0);
+    ASSERT_EQ(getsockname(listener, any_address, &address_size), 0);
+    ASSERT_EQ(listen(listener, 1), 0);
+    const SOCKET writer = make_socket();
+    ASSERT_EQ(connect(writer, any_address, address_size), 0);
+    const SOCKET reader = accept(listener, nullptr, nullptr);
+
+    const std::string text = make_text();
+    std::string received;
+    std::thread receiving([&] {
+        char buffer[4096];
+        int size = 0;
+        while ((size = recv(reader, buffer, sizeof(buffer), 0)) > 0) {
+            received.append(buffer, static_cast<std::size_t>(size));
+        }
+    });
+    EXPECT_TRUE(write_to_pipe(reinterpret_cast<HANDLE>(writer), text));
+    closesocket(writer);
+    receiving.join();
+    EXPECT_EQ(received, text);
+    closesocket(reader);
+    closesocket(listener);
+    WSACleanup();
 }
 
 TEST(PipeWrite, GivesUpWhenNobodyReads) {

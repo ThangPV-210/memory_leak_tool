@@ -43,7 +43,10 @@ bool write_to_pipe(HANDLE pipe, std::string_view text) {
         IO_STATUS_BLOCK status{};
         if (NtQueryInformationFile(pipe, &status, &info, sizeof(info), pipe_local_information) <
             0) {
-            return false;
+            // A socket looks like a pipe but has no such information.
+            DWORD written = 0;
+            return WriteFile(pipe, text.data(), static_cast<DWORD>(text.size()), &written,
+                             nullptr) != 0;
         }
         const bool has_room = info.write_quota_available >= size;
         // A reader waiting on an empty pipe also uses up the quota; only a full pipe refuses this.
