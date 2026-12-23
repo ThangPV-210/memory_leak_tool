@@ -238,7 +238,7 @@ inline bool suspend_inside(const MODULEINFO& mlt) {
 }
 
 // Leaves the worker suspended while it holds the wanted mlt lock.
-inline bool suspend_lock_holder() {
+inline bool suspend_lock_holder(ULONGLONG timeout_ms = search_timeout_ms) {
     MODULEINFO mlt{};
     K32GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(L"mlt.dll"), &mlt, sizeof(mlt));
     // The first round waits until the exit gate lets the probes through.
@@ -246,7 +246,7 @@ inline bool suspend_lock_holder() {
     start_probe(depot_probe);
     finish_probes();
     search_started = true;
-    search_deadline = GetTickCount64() + search_timeout_ms;
+    search_deadline = GetTickCount64() + timeout_ms;
     bool caught = false;
     while (!caught && GetTickCount64() < search_deadline) {
         if (!suspend_inside(mlt)) {
@@ -278,14 +278,14 @@ inline void create_probe(Probe& probe, LPTHREAD_START_ROUTINE run) {
 }
 
 // Call before the exit point; suspend_lock_holder then works after it.
-inline void start_lock_workers() {
+inline void start_lock_workers(LPTHREAD_START_ROUTINE run = &churn_blocks) {
     fill_shard_blocks();
     worker_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     short_timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                          TIMER_ALL_ACCESS);
     create_probe(shard_probe, &probe_shard_locks);
     create_probe(depot_probe, &probe_depot_lock);
-    worker = CreateThread(nullptr, 0, &churn_blocks, nullptr, 0, nullptr);
+    worker = CreateThread(nullptr, 0, run, nullptr, 0, nullptr);
     WaitForSingleObject(worker_started, INFINITE);
 }
 

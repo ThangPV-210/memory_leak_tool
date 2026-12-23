@@ -206,7 +206,7 @@ std::uintptr_t WINAPI heap_destroy_dropping_records(HANDLE heap) {
     bool is_retired = false;
     if (slot != nullptr) {
         is_retired = begin_heap_destroy(heap);
-        leave_hook(*slot);
+        leave_record_hook(*slot);
     } else if (heap != GetProcessHeap()) {
         // Windows refuses to destroy the process heap, so its blocks stay.
         late_drops.add_heap(heap, core::LateDropState::heap_dying);
@@ -226,7 +226,7 @@ std::uintptr_t WINAPI heap_destroy_dropping_records(HANDLE heap) {
                                                     : core::LateDropState::heap_kept);
             } else {
                 end_heap_destroy(heap, destroyed);
-                leave_hook(*slot);
+                leave_record_hook(*slot);
             }
         }
     }

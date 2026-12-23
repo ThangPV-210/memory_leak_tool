@@ -48,7 +48,7 @@ bool reclaim_late_drop_lock();
 void finish_late_drops();
 // See wait_until_free.
 bool wait_for_late_drop_lock(ULONGLONG deadline);
-// True while a thread holds the lock for so long that logged changes stay out of the records.
+// True once a thread held the lock for so long that mlt gave the log up.
 bool is_late_drop_lock_stuck();
 
 // True when a record may have outlived its block.

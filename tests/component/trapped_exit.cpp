@@ -182,6 +182,8 @@ int main(int argc, char** argv) {
         end_process_in_late_dll(end);
     } else if (has_argument("unhooked_exit")) {
         mlt::test::raw_export<void (*)(int)>(crt_name, "exit")(exit_code);
+    } else if (has_argument("unhooked__exit")) {
+        mlt::test::raw_export<void (*)(int)>(crt_name, "_exit")(exit_code);
     } else if (has_argument("plugin")) {
         plugin_end_process(exit_code);
     } else {

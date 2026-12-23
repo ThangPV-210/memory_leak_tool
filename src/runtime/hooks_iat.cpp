@@ -283,22 +283,22 @@ template <std::size_t crt>
 }
 
 // These end the process without the exe's exit report, so mlt.dll prints it when it detaches.
-void prepare_process_end() {
+void prepare_end_hook() {
     if (release_reentry_guard()) {
         leave_hook(current_hook_slot());
     }
-    arm_exit_trap();
+    prepare_process_end();
 }
 
 template <std::size_t crt, ExitFn CrtFunctions::* end_process>
 [[noreturn]] void __cdecl hooked_quick_end(int status) {
-    prepare_process_end();
+    prepare_end_hook();
     (real_crt[crt].*end_process)(status);
 }
 
 template <std::size_t provider>
 [[noreturn]] void WINAPI hooked_exit_process(UINT status) {
-    prepare_process_end();
+    prepare_end_hook();
     real_exit_process[provider](status);
 }
 
@@ -628,9 +628,22 @@ bool is_hooked_crt(HMODULE module) {
            std::end(crt_modules);
 }
 
+// After the exit handlers, exit ends the process through this import. No heap function is hooked,
+// and without the hook the process ends as before.
+template <std::size_t... provider>
+void patch_end_of_crt(HMODULE module, std::index_sequence<provider...>) {
+    const Replacement ends[] = {Replacement{reinterpret_cast<void*>(real_exit_process[provider]),
+                                            reinterpret_cast<void*>(&hooked_exit_process<provider>),
+                                            HookKind::process_end}...};
+    const SlotWriter writer{&write_slot, nullptr};
+    patch_image(reinterpret_cast<unsigned char*>(module), HookTable{ends, std::size(ends), false},
+                writer);
+}
+
 // Not counted: such a module adds no records.
 void patch_record_drops(HMODULE module, std::string_view path) {
     if (is_hooked_crt(module)) {
+        patch_end_of_crt(module, std::make_index_sequence<win32_module_count>{});
         return;
     }
     const SlotWriter writer{&write_slot, nullptr};

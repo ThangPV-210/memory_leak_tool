@@ -1010,12 +1010,40 @@ add_mlt_scenario(windows_dll_late_full SOURCES windows_dll_late_full.cpp
   FAIL_REGEX ${late_errors})
 set_tests_properties(component.windows_dll_late_full PROPERTIES TIMEOUT 60)
 # A thread is suspended while it holds the lock of the log: the exiting thread goes on without it.
+set(late_lock_notice "[[]mlt[]] a stopped thread held an mlt lock, so mlt missed some frees while the process was exiting[;] some leaks listed here may be false\n")
 add_mlt_scenario(windows_dll_late_lock SOURCES windows_dll_late_lock.cpp
-  LIBRARIES windows_plugin global_plugin
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*[[]mlt[]] a stopped thread holds an mlt lock, so mlt missed some frees while the process was exiting[;] some leaks listed here may be false\nSummary: .*[[]mlt[]] a terminated thread holds an mlt lock[;] printing a snapshot "
-  FAIL_REGEX "exit report skipped")
+  LIBRARIES windows_plugin global_plugin mlt::new
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*${late_lock_notice}Summary: .*[[]mlt[]] a terminated thread holds an mlt lock[;] printing a snapshot "
+  FAIL_REGEX "exit report skipped" "MLT00[2-9]: ")
 use_lock_holder(scenario_windows_dll_late_lock)
-set_tests_properties(component.windows_dll_late_lock PROPERTIES TIMEOUT 60)
+# The same thread runs on afterwards, but its old entries no longer touch the records.
+add_test(NAME component.windows_dll_late_lock_resumed COMMAND scenario_windows_dll_late_lock resume)
+set_tests_properties(component.windows_dll_late_lock_resumed PROPERTIES
+  PASS_REGULAR_EXPRESSION "resumed\n[[]mlt[]] active: .* 200,000 bytes in 1 blocks .*${late_lock_notice}Summary: "
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;printing a snapshot;MLT00[2-9]: ")
+set_tests_properties(component.windows_dll_late_lock component.windows_dll_late_lock_resumed
+  PROPERTIES TIMEOUT 60)
+# ExitProcess kills a thread that frees in a Windows DLL, which must not hold a registry lock then.
+add_mlt_scenario(windows_dll_end_process SOURCES windows_dll_end_process.cpp
+  LIBRARIES windows_plugin
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] process ended without running atexit[;] report has no symbols\n[[]mlt[]] active: .*24 bytes in 1 blocks "
+  FAIL_REGEX "printing a snapshot" "exit report skipped" "provisional")
+use_lock_holder(scenario_windows_dll_end_process)
+set_tests_properties(component.windows_dll_end_process PROPERTIES TIMEOUT 60)
+# Without the exit object, mlt learns of the end only where the CRT itself calls ExitProcess.
+add_executable(scenario_windows_dll_end_no_object windows_dll_end_process.cpp)
+target_compile_definitions(scenario_windows_dll_end_no_object PRIVATE NO_EXIT_OBJECT)
+target_link_libraries(scenario_windows_dll_end_no_object PRIVATE windows_plugin mlt::mlt
+  mlt_compile_options)
+keep_pdb(scenario_windows_dll_end_no_object)
+use_lock_holder(scenario_windows_dll_end_no_object)
+foreach(end return exit)
+  add_test(NAME component.windows_dll_end_${end}
+    COMMAND scenario_windows_dll_end_no_object ${end})
+  set_tests_properties(component.windows_dll_end_${end} PROPERTIES TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] no exit hook in the exe[;] report has no symbols\n[[]mlt[]] active: .*24 bytes in 1 blocks "
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;printing a snapshot;exit report skipped;provisional")
+endforeach()
 # A DLL destructor waits for a lock that a killed thread holds, so Windows ends the process at once.
 # mlt then prints the report it took before the destructors, which still lists the 48 B block.
 add_library(lock_waiting_plugin SHARED lock_waiting_plugin.cpp)
@@ -1059,7 +1087,7 @@ foreach(end return exit thread_local)
   add_trapped_exit_test(${end} trapped_exit ${end}
     "${waits_notice}" "${three_leaks}${with_symbols}")
 endforeach()
-foreach(end _exit _Exit quick_exit ExitProcess plugin)
+foreach(end _exit _Exit quick_exit ExitProcess plugin unhooked__exit)
   add_trapped_exit_test(${end} trapped_exit ${end}
     "${no_atexit_notice}${waits_notice}" "${three_leaks}${without_symbols}")
 endforeach()
@@ -1088,7 +1116,8 @@ foreach(end _exit _Exit quick_exit ExitProcess plugin)
   add_trapped_exit_test(static_crt_${end} trapped_exit_static_crt ${end}
     "${no_atexit_notice}${waits_notice}" "${static_crt_leaks}${without_symbols}")
 endforeach()
-foreach(end return ExitProcess)
+# The CRT's own functions, called through a pointer, still end in its import of ExitProcess.
+foreach(end return ExitProcess unhooked_exit unhooked__exit)
   add_trapped_exit_test(late_mlt_${end} trapped_exit_late_mlt ${end}
     "[[]mlt[]] no exit hook in the exe[;] report has no symbols\n${waits_notice}"
     "${three_leaks}${without_symbols}")

@@ -360,7 +360,7 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   (commit) của chương trình ngay từ lúc khởi động. Bảng đầy thì báo cáo có dòng `[mlt] other threads freed more
   than 65,536 blocks ...`: vài leak trong đó có thể là giả, và `MLT003` bị tắt một phần như khi có DLL chưa được hook.
   Nếu một thread bị treo (`SuspendThread`) đúng lúc nó đang giữ khóa của bảng này, thread đang thoát chờ tối đa 1 giây rồi
-  chạy tiếp mà không làm theo bảng nữa; báo cáo khi đó có dòng `[mlt] a stopped thread holds an mlt lock ...`.
+  chạy tiếp mà không làm theo bảng nữa; báo cáo khi đó có dòng `[mlt] a stopped thread held an mlt lock ...`.
 - Thread chết ngay trong lời gọi CRT đã hook (`ExitThread` trong new handler, `TerminateThread`) vẫn bị
   tính là đang dở, nên lúc thoát mlt chờ đủ 1 giây.
 - Cửa chặn đó không phủ module không được hook (module hệ thống, module bị bỏ
@@ -376,10 +376,10 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   diệt virus có thể cảnh báo hoặc chặn việc sửa đó. Bị chặn (kể cả khi process bật ACG), hoặc mã của hàm
   khác mẫu đã biết, thì mlt không sửa, in một dòng `... the exit report can be lost`, và báo cáo có thể mất
   trong trường hợp trên.
-- Vẫn có thể mất báo cáo khi có lock không ai trả, nếu process kết thúc bằng đường mlt không thấy: `_exit`,
-  `quick_exit` hay `ExitProcess` gọi từ DLL bị bỏ qua với `could not hook`, hoặc qua con trỏ lấy trước khi
-  `mlt.dll` nạp hay lấy bằng `LdrGetProcedureAddress`. Với exe không có object thoát của `mlt_lifetime` thì
-  `exit` gọi theo các kiểu đó cũng vậy; `return` từ `main` và `exit` do chính exe gọi vẫn có bản tạm.
+- Vẫn có thể mất báo cáo khi có lock không ai trả, nếu process kết thúc bằng đường mlt không thấy: `ExitProcess`
+  gọi từ DLL bị bỏ qua với `could not hook`, hoặc qua con trỏ lấy trước khi `mlt.dll` nạp hay lấy bằng
+  `LdrGetProcedureAddress`. `exit`, `_exit` và `quick_exit` gọi theo các kiểu đó vẫn có bản tạm, vì chính CRT gọi `ExitProcess` qua ô import mà mlt đã hook; trừ khi CRT nằm trong chính module gọi
+  (`/MT`).
 - Khi `stderr` là socket mà đầu kia không đọc, việc ghi bản tạm không có giới hạn 1 giây như với pipe, nên
   chương trình có thể đứng lúc thoát.
 - Thoát bằng `ExitProcess`, `_exit`, `_Exit`, `quick_exit` lâu gần gấp đôi khi có rất nhiều stack, vì mlt chụp
@@ -407,7 +407,8 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - Khối cấp sau khi `exit` bắt đầu, trong DLL mà trước đó chưa có khối nào còn sống hay lỗi nào, chỉ có
   `module+0xOFFSET` vì PDB của DLL đó chưa được nạp.
 - Exe không có object thoát của `mlt_lifetime`, hoặc thoát bằng `ExitProcess`, `_exit`, `quick_exit`,
-  thì không có cửa chặn, và ảnh chụp không có symbol. Một thread bị treo (`SuspendThread`) đang giữ lock của mlt
+  thì không có cửa chặn, và ảnh chụp không có symbol. Ngay trước khi process kết thúc, mlt chỉ cho các lần free đang dở
+  trong DLL của Windows tối đa 1 giây để xong, rồi ghi những lần sau vào bảng nói trên. Một thread bị treo (`SuspendThread`) đang giữ lock của mlt
   làm lần thoát đó chậm thêm tối đa khoảng 1 giây, và chỉ còn dòng `[mlt] exit report skipped: ...`.
 - DLL nạp trong lúc chương trình chạy (`LoadLibrary`, plugin, delay-load) được hook trước khi bất kỳ dòng code nào của
   nó chạy, kể cả constructor của biến global và `DllMain`. `GetProcAddress` trả về hook của mlt khi được hỏi một hàm mlt
