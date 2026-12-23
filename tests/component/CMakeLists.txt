@@ -432,6 +432,25 @@ static_crt_warning(warning scenario_static_crt_new_layer.exe)
 add_mlt_scenario(static_crt_new_layer SOURCES global_ctor_leak.cpp LIBRARIES mlt::new STATIC_CRT
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 0 modules\n${warning}==== mlt: 1 leak groups, 1 blocks, 72 bytes [(]incomplete[)] ====${location}global_ctor_leak.cpp[(](6|9)[)]: warning MLT001: 72 bytes [^\n]*\n[^\n]*\n${incomplete_summary}$")
 
+# Blocks from a /MD DLL are released in a /MT module, a DLL first and then the exe itself.
+# The /MT module's own HeapAlloc blocks, and those of its CRT, stay unlisted.
+add_library(heap_owner_plugin SHARED heap_owner_plugin.cpp)
+target_link_libraries(heap_owner_plugin PRIVATE mlt_compile_options)
+keep_pdb(heap_owner_plugin)
+add_library(static_crt_release_plugin SHARED static_crt_release.cpp)
+target_link_libraries(static_crt_release_plugin PRIVATE mlt_compile_options)
+keep_pdb(static_crt_release_plugin)
+use_static_crt(static_crt_release_plugin)
+set(resized_leak "==== mlt: 1 leak groups, 1 blocks, 300,000 bytes [(]incomplete[)] ====${location}static_crt_release.cpp[(]12[)]: warning MLT001: 300,000 bytes in 1 blocks [^\n]*\n[^\n]*\n${incomplete_summary}SCENARIO OK\n")
+static_crt_warning(warning static_crt_release_plugin.dll)
+add_mlt_scenario(static_crt_dll_release SOURCES static_crt_release_main.cpp
+  LIBRARIES static_crt_release_plugin heap_owner_plugin
+  PASS_REGEX "^[[]mlt[]] active: [^\n]*, hooked 2 modules\n${warning}${resized_leak}")
+static_crt_warning(warning scenario_static_crt_exe_release.exe)
+add_mlt_scenario(static_crt_exe_release SOURCES static_crt_release_main.cpp static_crt_release.cpp
+  LIBRARIES heap_owner_plugin STATIC_CRT
+  PASS_REGEX "^[[]mlt[]] active: [^\n]*, hooked 1 modules\n${warning}${resized_leak}")
+
 # None of these DLLs has a static CRT, and neither has kernel32, which has the same imports.
 add_library(resource_only SHARED resource_only.rc)
 set_target_properties(resource_only PROPERTIES LINKER_LANGUAGE CXX)
