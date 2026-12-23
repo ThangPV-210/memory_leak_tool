@@ -13,6 +13,8 @@
   loaded with `DONT_RESOLVE_DLL_REFERENCES` or mapped by hand are not seen
 - `LocalAlloc`, `GlobalAlloc` and `VirtualAlloc` are not tracked, and a `HeapAlloc` block given to
   `LocalFree` shows as a false leak
+- `GetProcAddress` called by a Windows DLL still returns the original function, so a block of the program
+  freed through it shows as a false leak; none of the 3,564 DLLs in System32 seems to do that
 - Hooking late DLLs relies on their imports being filled in when the loader notifies mlt, which Microsoft
   does not promise; tested on Windows 11 build 26200, not on Windows 10. mlt prints `could not hook` when
   it finds an import that is not filled in, unless it is imported by ordinal

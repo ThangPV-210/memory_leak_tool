@@ -643,14 +643,15 @@ add_mlt_scenario(late_load_loop SOURCES late_load_loop.cpp
 add_dependencies(scenario_late_load_loop first_version_plugin second_version_plugin)
 set_tests_properties(component.late_load_loop PROPERTIES TIMEOUT 60)
 
-# The exit report waits for the destructors of a late DLL, unless it is gone by then.
+# The exit report waits for the destructors of a late DLL, unless it is gone by then. Such a DLL
+# detaches before mlt.dll, so no notice says that the report waits.
 add_mlt_scenario(late_global_exit SOURCES late_global_exit.cpp
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_global_exit.cpp[(]25[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: "
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_global_exit.cpp[(]25[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: "
   FAIL_REGEX "48 bytes" "report has no symbols")
 add_dependencies(scenario_late_global_exit global_plugin)
 add_test(NAME component.late_global_unloaded COMMAND scenario_late_global_exit unload)
 set_tests_properties(component.late_global_unloaded PROPERTIES
-  PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_global_exit.cpp[(]25[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: "
+  PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}late_global_exit.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n    global_plugin.dll[+]0x[0-9a-f]+ <- late_global_exit.cpp[(][^\n]*${location}late_global_exit.cpp[(]25[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: "
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;48 bytes;waits for;report has no symbols")
 
 # The release CRT comes with a DLL of a debug program here, and the other way round.
@@ -1021,18 +1022,17 @@ add_library(late_exit_plugin SHARED late_exit_plugin.cpp)
 target_link_libraries(late_exit_plugin PRIVATE mlt_compile_options)
 keep_pdb(late_exit_plugin)
 add_dependencies(scenario_trapped_exit late_exit_plugin)
-string(REPLACE "1 DLL" "2 DLL" two_waits_notice "${waits_notice}")
 add_trapped_exit_test(looked_up_exit trapped_exit "exit$<SEMICOLON>looked_up"
   "${waits_notice}" "${three_leaks}${with_symbols}")
 add_trapped_exit_test(late_dll_exit trapped_exit "exit$<SEMICOLON>late_dll"
-  "${two_waits_notice}" "${three_leaks}${with_symbols}")
+  "${waits_notice}" "${three_leaks}${with_symbols}")
 foreach(end _exit _Exit quick_exit ExitProcess RtlExitUserProcess)
   add_trapped_exit_test(looked_up_${end} trapped_exit "${end}$<SEMICOLON>looked_up"
     "${no_atexit_notice}${waits_notice}" "${three_leaks}${without_symbols}")
 endforeach()
 foreach(end _exit _Exit quick_exit ExitProcess)
   add_trapped_exit_test(late_dll_${end} trapped_exit "${end}$<SEMICOLON>late_dll"
-    "${no_atexit_notice}${two_waits_notice}" "${three_leaks}${without_symbols}")
+    "${no_atexit_notice}${waits_notice}" "${three_leaks}${without_symbols}")
 endforeach()
 foreach(end return exit)
   add_trapped_exit_test(static_crt_${end} trapped_exit_static_crt ${end}
