@@ -13,6 +13,14 @@ add_library(mlt_stack_walk STATIC stack_walk.cpp)
 target_include_directories(mlt_stack_walk PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(mlt_stack_walk PRIVATE mlt_compile_options)
 
+# Kept out of the DLL sources so unit tests can link them.
+add_library(mlt_stub_patch STATIC stub_patch.cpp)
+target_include_directories(mlt_stub_patch PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(mlt_stub_patch PRIVATE mlt_compile_options)
+add_library(mlt_pipe_write STATIC pipe_write.cpp)
+target_include_directories(mlt_pipe_write PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(mlt_pipe_write PRIVATE mlt_compile_options PUBLIC ntdll)
+
 add_library(mlt SHARED
   api.cpp
   capture.cpp
