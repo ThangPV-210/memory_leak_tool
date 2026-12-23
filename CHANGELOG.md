@@ -9,10 +9,13 @@
   import
 - Modules that use an older shared CRT (`msvcrt.dll`, `msvcr120.dll` and other `msvcr*.dll`) are not
   tracked and there is no warning yet, so the report can still say `0 leak groups` when they leak
-- DLLs loaded while the program runs are not tracked
-- `HeapAlloc` and `HeapFree` obtained through `GetProcAddress` are not seen; `LocalAlloc`,
-  `GlobalAlloc` and `VirtualAlloc` are not tracked, and a `HeapAlloc` block given to `LocalFree` shows as
-  a false leak
+- Function pointers taken before `mlt.dll` loads, functions found with `LdrGetProcedureAddress`, and DLLs
+  loaded with `DONT_RESOLVE_DLL_REFERENCES` or mapped by hand are not seen
+- `LocalAlloc`, `GlobalAlloc` and `VirtualAlloc` are not tracked, and a `HeapAlloc` block given to
+  `LocalFree` shows as a false leak
+- Hooking late DLLs relies on their imports being filled in when the loader notifies mlt, which Microsoft
+  does not promise; tested on Windows 11 build 26200, not on Windows 10. mlt prints `could not hook` when
+  it finds an import that is not filled in, unless it is imported by ordinal
 - A small block given back to the wrong heap is usually not reported and can still corrupt the heap:
   once both heaps use the Low Fragmentation Heap for its size, `HeapValidate` accepts it
 - `HeapDestroy` takes longer the more blocks the whole program has live, up to about 16 ms with a million
@@ -24,10 +27,6 @@
   aligned blocks freed as plain ones, the reverse, and `delete` or `free` on a `new T[n]` array with
   destructors; other `new`/`free`, `malloc`/`delete` and `new`/`delete[]` mismatches are no longer
   reported. MLT002 and MLT004 are not affected. The report then says `MLT003 is partly off`
-- A user DLL below `C:\Windows` loaded after `mlt.dll`, or a process with more than 1024 modules, goes
-  unnoticed by that rule, so MLT003 can then be false
-- MLT003 and leaks can be false when a Windows DLL loaded after `mlt.dll` frees a block of the program;
-  frees in Windows DLLs loaded before it are seen
 - While the process exits, mlt keeps up to 65,536 releases that other threads make inside Windows DLLs.
   Past that, blocks they free are still listed as leaks and the report says so
 - Programs with a user DLL can lose the exit report, in Debug and Release, when another thread is in
@@ -35,7 +34,7 @@
   process exits; in Debug also when it is ending, inside `fopen`, `fclose` or `fprintf`, or allocates
   where mlt has no hook. Killed with a lock of the CRT or of Windows held, it makes Windows end the
   process before mlt can print. Join every thread before exiting
-- When `exit` is not called through mlt's hook, e.g. by a DLL loaded after mlt.dll, or comes from
+- When `exit` is not called through mlt's hook, e.g. by a DLL it could not hook, or comes from
   `DllMain` during another thread's `mlt_report()`, the exit report has only `module+0xOFFSET` and no
   snapshot to fall back on; a line says why. If an `atexit` handler then calls `exit` again while another
   thread unloads a DLL, the CRT hangs after the report, with or without mlt; from a `thread_local`
@@ -45,8 +44,7 @@
 - The summary's peak is usually within 1 MB, but can be further off with more than 16 threads: 0.66 MB
   at most under real load, 1.19 MB with 40 threads ordered by hand
 - When `FreeLibrary` unloads the last awaited DLL while another thread is in `mlt_report()`, the exit
-  report prints after the DLL is gone, so blocks its destructors allocated show bare addresses without
-  the DLL's name
+  report prints after the DLL is gone, so blocks its destructors allocated show only `module+0xOFFSET`
 - No detection of buffer overruns or use after free
 - `min_bytes`, `exitcode`, `break_on_alloc` and `quiet` are parsed but have no effect;
   `mlt_set_option`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable` and the
@@ -96,7 +94,7 @@
 - Hooks hold the reentry guard across the real CRT call and reports hold it throughout, so a hook
   nested inside the CRT only passes through; `exit` is hooked to drop the guard, so global
   destructors stay tracked when a CRT callback such as a new handler calls `exit`
-- A module that cannot be fully hooked (slot limit, or an IAT write fails, e.g. under ACG) is
+- A module that cannot be fully hooked (an IAT write fails, e.g. under ACG, or an import is not filled in yet) is
   skipped whole and named in `[mlt] could not hook <path>`
 - `mlt::new`: opt-in target that replaces every `operator new`/`delete` variant of the module it is
   linked into, so blocks remember whether they came from `new`, `new[]` or their aligned forms
@@ -133,3 +131,8 @@
 - `[mlt] could not hook <path>` also goes to the debugger, unless `debugger_output=0`
 - `HeapAlloc`, `HeapReAlloc`, `HeapFree` and `HeapDestroy` are tracked on every heap; a block given back to
   the wrong heap is reported as MLT003 and the call is skipped
+- DLLs loaded while the program runs are hooked before any of their code runs, with the DLLs they bring
+  along; a debug or release CRT that arrives this way is tracked too. The number of modules has no limit
+- `GetProcAddress` returns mlt's hook for every function mlt tracks, which also covers delay-loaded imports
+- Leaks of an unloaded DLL keep its name, and a DLL loaded at the address of another one gets its own source
+  lines

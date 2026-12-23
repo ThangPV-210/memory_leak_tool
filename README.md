@@ -15,24 +15,19 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
 - **Module dùng CRT dùng chung đời cũ (`msvcrt.dll`, `msvcr120.dll` và các bản `msvcr*.dll` khác) không được theo dõi và
   chưa có cảnh báo**, nên báo cáo vẫn có thể ra `0 leak groups` dù module đó có leak. mlt chỉ hook `ucrtbase.dll` và
   `ucrtbased.dll`, tức là CRT của Visual Studio 2015 trở lên.
-- **Chưa theo dõi DLL nạp trong lúc chương trình đang chạy** (`LoadLibrary`, plugin).
-  Leak ở đó không được báo. Khối do exe cấp rồi được DLL đó free có thể bị báo leak giả.
-- **Chưa thấy `HeapAlloc` và `HeapFree` lấy qua `GetProcAddress`**, chỉ thấy khi gọi qua bảng import. Khối cấp bằng
-  `HeapAlloc` thường rồi trả bằng `HeapFree` lấy kiểu đó, hoặc bằng `LocalFree`, bị báo leak giả. `LocalAlloc`,
-  `GlobalAlloc` và `VirtualAlloc` không được theo dõi.
+- **Vài cách gọi vẫn nằm ngoài tầm nhìn của mlt**: con trỏ hàm lấy trước khi `mlt.dll` nạp, hàm lấy bằng
+  `LdrGetProcedureAddress` hoặc tự đọc bảng export, và DLL nạp bằng `DONT_RESOLVE_DLL_REFERENCES` hoặc tự ánh xạ vào bộ
+  nhớ. Leak ở đó không được báo. Khối do chương trình cấp rồi được free ở đó bị báo leak giả.
+- **`LocalAlloc`, `GlobalAlloc` và `VirtualAlloc` không được theo dõi.** Khối cấp bằng `HeapAlloc` rồi trả bằng
+  `LocalFree` bị báo leak giả.
 - **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
   lại cho một khối `malloc` còn sống, mlt không phân biệt được và để CRT free khối đó, giống khi không có mlt.
-- **`MLT003` báo thiếu khi chương trình từng có DLL người dùng không được hook** (nạp sau `mlt.dll`, hoặc bị bỏ qua với
-  `could not hook`), kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy, nên từ lúc đó mlt chỉ
+- **`MLT003` báo thiếu khi chương trình từng có DLL người dùng không được hook** (bị bỏ qua với `could not hook`),
+  kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy, nên từ lúc đó mlt chỉ
   còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
   destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
   free và invalid free vẫn được báo. Khi `MLT003` bị tắt một phần như vậy, mỗi báo cáo có một dòng
-  `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`. DLL người dùng nằm dưới `C:\Windows` và nạp
-  sau `mlt.dll`, hoặc process có trên 1024 module, thì mlt không nhận ra DLL chưa được hook, nên các cặp này vẫn được
-  báo và có thể là báo giả.
-- **`MLT003` và leak vẫn có thể là báo giả khi DLL của Windows được nạp sau `mlt.dll`** (`LoadLibrary`, delay-load) và
-  free khối của chương trình. Với DLL của Windows đã nạp sẵn lúc `mlt.dll` khởi động, mlt thấy các lần free đó và gỡ
-  bản ghi, nên không báo giả.
+  `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`.
 - **Chương trình có DLL người dùng có thể mất cả báo cáo lúc thoát, ở cả Debug và Release**, nếu lúc đó thread khác
   đang `setlocale`, đang nạp hoặc gỡ DLL, hoặc đang in ra `stderr` trong khi destructor của DLL cũng in ra `stderr`.
   Bản Debug còn mất khi thread khác đang kết thúc, đang ở trong `fopen`, `fclose`, `fprintf`, hoặc đang cấp phát ở
@@ -325,8 +320,8 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   `[mlt] exit report waits for N DLL(s) ...` thường in khi có DLL người dùng, báo rằng báo cáo sẽ
   ra muộn hơn. Khối cấp mới trong lúc destructor của DLL chạy chỉ có `module+0xOFFSET`.
 - Nếu `FreeLibrary` gỡ DLL cuối cùng đang được chờ đúng lúc thread khác đang trong `mlt_report()`, báo cáo lúc
-  thoát bị hoãn tới khi process kết thúc. Khi đó DLL đã được gỡ, nên khối cấp trong destructor của nó chỉ có địa
-  chỉ trần, không có tên DLL.
+  thoát bị hoãn tới khi process kết thúc. Khi đó DLL đã được gỡ, nên khối cấp trong destructor của nó chỉ có
+  `module+0xOFFSET`.
 - Chỉ chờ DLL dùng phần khởi động DLL của CRT (có import `_initterm`). DLL có phần đó nhưng đặt
   entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
 - Có DLL người dùng mà còn thread chạy lúc thoát: mlt giữ các thread khác ở cửa hook (tối đa 2 giây)
@@ -347,7 +342,7 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   than 65,536 blocks ...`: vài leak trong đó có thể là giả, và `MLT003` bị tắt một phần như khi có DLL chưa được hook.
 - Thread chết ngay trong lời gọi CRT đã hook (`ExitThread` trong new handler, `TerminateThread`) vẫn bị
   tính là đang dở, nên lúc thoát mlt chờ đủ 1 giây.
-- Cửa chặn đó không phủ module không được hook (module hệ thống, DLL nạp sau `mlt.dll`, module bị bỏ
+- Cửa chặn đó không phủ module không được hook (module hệ thống, module bị bỏ
   qua với `could not hook`), cũng không phủ phần CRT hoặc Windows tự khóa bên trong. Thread bị giết ở
   những chỗ đó có thể làm Windows kết thúc process mà không có báo cáo nào. Số lượt mất báo cáo trong 200
   lượt thoát, khi có DLL người dùng và 2 thread khác làm liên tục một việc:
@@ -363,7 +358,7 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 
   Hãy join mọi thread trước khi thoát.
 - Báo cáo lúc thoát nạp ký hiệu ngay trước khi gọi `exit` thật, vì nạp muộn hơn có thể treo với thread đang nạp
-  hoặc gỡ DLL. Nếu lời gọi `exit` không qua hook của mlt (ví dụ từ DLL nạp sau `mlt.dll`), hoặc đến từ `DllMain`
+  hoặc gỡ DLL. Nếu lời gọi `exit` không qua hook của mlt (ví dụ từ DLL bị bỏ qua với `could not hook`), hoặc đến từ `DllMain`
   trong lúc thread khác đang `mlt_report()`, thì báo cáo chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao, và không
   có ảnh chụp để dùng khi một lock của mlt bị thread đã chết giữ. Nếu trong lúc đó một handler `atexit` lại gọi
   `exit` khi thread khác đang gỡ DLL, thì CRT tự treo sau báo cáo, dù có mlt hay không; gọi từ destructor của biến
@@ -373,19 +368,27 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - Exe không có object thoát của `mlt_lifetime`, hoặc thoát bằng `ExitProcess`, `_exit`, `quick_exit`,
   thì không có cửa chặn lẫn ảnh chụp. Khi còn thread cấp phát lúc thoát, exe đó có thể chỉ nhận
   `[mlt] exit report skipped: ...`, hoặc không có gì với debug CRT.
-- DLL nạp sau `mlt.dll` chưa được hook. Khối do exe cấp rồi giao cho DLL đó free trong destructor
-  vẫn bị báo leak giả.
+- DLL nạp trong lúc chương trình chạy (`LoadLibrary`, plugin, delay-load) được hook trước khi bất kỳ dòng code nào của
+  nó chạy, kể cả constructor của biến global và `DllMain`. `GetProcAddress` trả về hook của mlt khi được hỏi một hàm mlt
+  theo dõi. `hooked N modules` đếm mọi module từng được hook, kể cả DLL đã gỡ.
+- mlt vá DLL nạp sau trong callback của `LdrRegisterDllNotification`, lúc import của DLL đã gắn xong. Tài liệu của
+  Microsoft không hứa thứ tự này; đã thử trên Windows 11 bản 26200, chưa thử trên Windows 10. Gặp import chưa gắn thì
+  mlt in `could not hook` thay vì im lặng bỏ qua, trừ hàm import theo số thứ tự.
+- Khối leak của DLL đã gỡ được báo bằng `module+0xOFFSET`, trừ khi một báo cáo trước đó đã tra ra dòng của nó. DLL khác
+  nạp vào đúng địa chỉ cũ không bị nhầm với DLL đã gỡ.
+- Thư viện tự hook (ví dụ Detours) lên địa chỉ nhận từ `GetProcAddress("malloc")` sẽ hook vào hàm của mlt, không phải
+  hàm của CRT.
 - Code mà CRT gọi ngược từ bên trong `malloc`/`free` thật không được track: new handler khi
   `_set_new_mode(1)`, hook của debug CRT (`_CrtSetAllocHook`, `_CrtSetReportHook`). Khối cấp trong
   đó không bị báo leak. Khối đã track mà free trong đó được gỡ bản ghi, nhưng lần free đó không được kiểm lỗi.
   Callback đó gọi `exit` thì vẫn ổn, vì `exit` cũng được hook.
-- Module không hook trọn được (vượt giới hạn 1024 slot, hoặc ghi IAT lỗi, ví dụ trang IAT có quyền
+- Module không hook trọn được (ghi IAT lỗi hoặc import chưa gắn, ví dụ trang IAT có quyền
   execute khi process bật ACG) bị bỏ cả module và in `[mlt] could not hook <path>`. Leak của module
   đó không được báo, còn khối đã track mà nó free có thể bị báo leak giả. Dòng này cũng ra cửa sổ Debug,
   trừ khi đặt `debugger_output=0`.
 - `MLT005` dựa vào tên hàm trong bảng import: phần khởi động của CRT tĩnh cần `GetACP`, `GetOEMCP`,
   `GetCPInfo`, `IsValidCodePage`, còn của CRT dùng chung cần `_initterm`. Đây là suy đoán nên câu cảnh báo
-  viết `appears to`. mlt chỉ xét module người dùng đã nạp trước `mlt.dll`, kể cả DLL bên thứ ba.
+  viết `appears to`. mlt xét mọi module người dùng, kể cả DLL bên thứ ba và DLL nạp sau.
   Module có hàm heap đã hook thì không bị cảnh báo, nên exe `/MT` tự import một hàm heap từ CRT dùng chung sẽ
   không có `MLT005`. Exe bị nén hoặc bị giấu bảng import (ví dụ UPX) không nhận ra được, nên vẫn có thể báo
   `0 leak groups`.

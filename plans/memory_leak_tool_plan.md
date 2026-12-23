@@ -175,11 +175,11 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 
 ### Sprint 5: HeapAlloc + module nạp động. Nhánh `feat/heap-and-loader-hooks`
 - **Việc cần làm:**
-  - (Xong, nhánh `feat/heap-alloc`) Hook `HeapAlloc`, `HeapReAlloc`, `HeapFree`, `HeapDestroy`; bỏ qua heap riêng của mlt. Lấy qua `GetProcAddress` thì chưa thấy.
-  - `hooks_loader.cpp`: `LoadLibrary{A,W,ExA,ExW}` và `GetProcAddress`.
-  - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật. Hai việc cần cho ca này đã xong: cửa chặn và ảnh chụp lúc thoát, và chỉ thử lấy lại lock khi process đã thật sự shutdown (scenario `delay_load_exit`).
+  - (Xong, nhánh `feat/heap-alloc`) Hook `HeapAlloc`, `HeapReAlloc`, `HeapFree`, `HeapDestroy`; bỏ qua heap riêng của mlt.
+  - (Xong, nhánh `feat/late-dlls`) Hook DLL nạp trong lúc chạy bằng callback của `LdrRegisterDllNotification` thay cho hook `LoadLibrary*`, nên không cần `hooks_loader.cpp`. `GetProcAddress` trả về hook. Danh sách module không còn giới hạn 1024.
+  - (Xong) DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật. Hai việc cần cho ca này đã xong: cửa chặn và ảnh chụp lúc thoát, và chỉ thử lấy lại lock khi process đã thật sự shutdown (scenario `delay_load_exit`).
   - Việc tồn đọng của báo cáo lúc thoát:
-    - **Làm cùng việc theo dõi DLL nạp động:** giữ tên DLL đã gỡ. Khi báo cáo bị hoãn vì `mlt_report()` đang chạy lúc `FreeLibrary`, khối cấp trong destructor của DLL đó chỉ còn địa chỉ trần thay cho `plugin.dll+0x...`, vì DLL đã bị gỡ khi in.
+    - (Xong) Giữ tên DLL đã gỡ. Khi báo cáo bị hoãn vì `mlt_report()` đang chạy lúc `FreeLibrary`, khối cấp trong destructor của DLL đó chỉ còn địa chỉ trần thay cho `plugin.dll+0x...`, vì DLL đã bị gỡ khi in.
     - Cắt ảnh chụp theo nhóm và luôn giữ dòng `Summary`. Hiện cắt theo dòng, nên nhóm cuối có thể mất dòng stack.
     - `HeapAlloc` lỗi khi chụp cũng in `snapshot cut at its size limit`, sai nguyên nhân.
     - Debug mất báo cáo khi thread bị giết lúc giữ khóa heap của `ucrtbased`: `LdrShutdownProcess` gọi callback FLS của `ucrtbased` trước mọi `DllMain`, callback này cần đúng khóa đó nên ntdll dừng process trước khi mlt kịp in. Chưa có cách sửa gọn: phải vá `ExitProcess` trong `ucrtbased` và dò khóa nội bộ của CRT.
@@ -188,22 +188,18 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
     - Bỏ qua module hệ thống, và bản CRT dùng chung đặt cạnh exe (module tự export `_initterm`).
     - Bỏ qua cả module đã hook được lời gọi heap, vì module đó dùng CRT chung.
     - Để sau 1.0: cảnh báo riêng cho module import hàm heap từ CRT dùng chung đời cũ (`msvcrt.dll`, `msvcr*.dll`). Cần câu chữ khác, vì "/MT" không đúng cho ca này; rủi ro chính là nhiều cảnh báo cho DLL bên thứ ba.
-    - Còn lại: khi có `hooks_loader.cpp` thì DLL nạp lúc đang chạy cũng phải được xét. Exe bị nén hoặc giấu bảng import không nhận ra được.
+    - DLL nạp lúc đang chạy cũng được xét. Exe bị nén hoặc giấu bảng import không nhận ra được.
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
   - README: sửa câu về `exit` gọi từ module không được hook. Khi đó destructor global của exe cũng chạy dưới guard nên cũng bị leak giả (probe `nh_exit_unhooked`: thêm 64 B), không chỉ global của DLL.
   - Cân nhắc tạm tắt guard quanh lời gọi thật trong `hooked_execute_onexit_table`, để phủ phần destructor của DLL khi `_exit`, `quick_exit`, `ExitProcess` được gọi từ trong callback. Việc này thêm API cho guard, nên khi bắt tay làm phải trình chủ quyết trước.
   - Test phía `_free_dbg`, ví dụ `delete` trong alloc hook của debug CRT. Hiện bỏ guard ở `hooked_free_dbg` thì không test nào đỏ.
-  - Slot `exit` cũng tính vào giới hạn 1024 slot (`max_patched_slots`, M2), mỗi module thêm tối đa 1 slot: gộp vào đợt sửa M2.
   - **Xong (nhánh `fix/static-crt-warning`):** dòng `[mlt] could not hook <path>` cũng ra debugger qua `OutputDebugStringA`, theo option `debugger_output`.
   - Việc tồn đọng của phần hook module. **Làm hai mục "Sớm nhất" trước**, các mục còn lại làm khi chạm tới phần liên quan:
     - **Sớm nhất:** đã có scenario `shared_crt_kinds_system_1` chạy với `MLT_OPTIONS=hook_system_modules=1` và cấm `could not hook`; `not_hooked_debugger` bắt cảnh báo in hai lần cho cùng một module.
     - **Sớm nhất:** bỏ `\n` đầu regex của `acg_skip`, hoặc đổi thành `(^|\n)`. CMake bỏ newline đầu tiên sau `[=[`, nên `\n` hiện không có tác dụng.
     - `acg_skip` không kiểm đường rollback, vì dưới ACG lần ghi đầu đã lỗi nên chưa slot nào được ghi. Rollback được phủ ở tầng 1 bởi unit test IAT, `acg_skip` chỉ giữ dòng cảnh báo ở nhánh rollback.
-    - Nhánh vượt giới hạn 1024 slot: trạng thái `over_limit` được phủ ở tầng 1, nhưng lời gọi `warn_not_hooked` ở nhánh này chưa có test (mutant bỏ cảnh báo vẫn sống). Phụ thuộc quyết định giữ hay bỏ giới hạn.
     - Path từ 1024 đơn vị UTF-16 trở lên bị cắt giữa tên mà không có dấu hiệu nào, ví dụ `...`. Rất hiếm, chủ có thể chấp nhận. Dòng `MLT005` cũng bị như vậy.
     - `MLT005` không có `file(line)` nên problem matcher trong `examples/vscode` không đưa nó vào tab Problems; dòng này chỉ hiện trong terminal.
-    - Chạm giới hạn 1024 thì mỗi module sau đó in một dòng; cân nhắc gộp thành một dòng tổng. Phụ thuộc quyết định giữ hay bỏ giới hạn.
-    - Câu chữ README/CHANGELOG: "vượt giới hạn 1024 slot" dễ hiểu nhầm là giới hạn theo module. Sửa thành "khi tổng số slot đã hook trong process chạm giới hạn 1024".
 - **Test tầng 2:** heap_alloc_leak, dll_dynamic_leak, getprocaddress_malloc. Đã có: `static_crt_*`, `shared_crt_*`, `not_hooked_debugger*`.
 - **Đọc lại:** G.4, G.6, G.7, G.8.
 
