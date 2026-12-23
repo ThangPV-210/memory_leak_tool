@@ -10,6 +10,7 @@
 #endif
 
 extern "C" __declspec(dllimport) void plugin_prepare(CRITICAL_SECTION* lock, HANDLE child);
+extern "C" __declspec(dllimport) void plugin_watch_code(const unsigned char* code);
 extern "C" __declspec(dllimport) void plugin_end_process(UINT exit_code);
 extern "C" __declspec(dllimport) bool plugin_has_detached();
 
@@ -67,6 +68,20 @@ void replace_heap_alloc_of_mlt() {
     }
 }
 
+// Changes only the padding after the last instruction, so the function still works.
+void change_terminate_code() {
+    constexpr std::size_t padding_offset = 24;
+    constexpr std::size_t changed_size = 4;
+    constexpr unsigned char breakpoint = 0xCC;
+    auto* const code = reinterpret_cast<unsigned char*>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtTerminateProcess"));
+    DWORD protection = 0;
+    VirtualProtect(code + padding_offset, changed_size, PAGE_EXECUTE_READWRITE, &protection);
+    std::memset(code + padding_offset, breakpoint, changed_size);
+    VirtualProtect(code + padding_offset, changed_size, protection, &protection);
+    plugin_watch_code(code);
+}
+
 HANDLE start_child() {
     wchar_t path[MAX_PATH];
     GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
@@ -91,7 +106,7 @@ void load_mlt() {
 
 }  // namespace
 
-// Usage: END [no_lock] [child] [in_report]. END is a way to end the process.
+// Usage: END [no_lock] [child] [in_report] [changed_code]. END is a way to end the process.
 int main(int argc, char** argv) {
     const auto has_argument = [&](const char* name) {
         for (int index = 1; index < argc; ++index) {
@@ -111,6 +126,9 @@ int main(int argc, char** argv) {
     kept_block = std::malloc(24);
     if (has_argument("in_report")) {
         replace_heap_alloc_of_mlt();
+    }
+    if (has_argument("changed_code")) {
+        change_terminate_code();
     }
     std::fprintf(stderr, "SCENARIO OK\n");
     exit_in_thread_local.enabled = has_argument("thread_local");

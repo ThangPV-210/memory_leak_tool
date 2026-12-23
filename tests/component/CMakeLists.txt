@@ -744,6 +744,21 @@ foreach(end return ExitProcess)
     FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;provisional;Summary: .*Summary: ")
 endforeach()
 
+# mlt leaves code it does not know alone, says so once and still prints the usual report.
+set(unknown_code_notice "[[]mlt[]] NtTerminateProcess has unknown code, so mlt does not patch it[;] the exit report can be lost\n")
+set(changed_code_prefix_return "${unknown_code_notice}${waits_notice}")
+set(changed_code_prefix_ExitProcess "${unknown_code_notice}${no_atexit_notice}${waits_notice}")
+foreach(end return ExitProcess)
+  add_test(NAME component.changed_code_${end}
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_trapped_exit>
+            "-Dscenario_argument=${end}$<SEMICOLON>no_lock$<SEMICOLON>changed_code"
+            -Dexpected_exit_code=7 "-Dexit_message="
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+  set_tests_properties(component.changed_code_${end} PROPERTIES TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${changed_code_prefix_${end}}code unchanged\nplugin detached\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====\n.*40 bytes in 1 blocks .*24 bytes in 1 blocks .*\nSummary: "
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;provisional;unknown code.*unknown code;Summary: .*Summary: ")
+endforeach()
+
 # The process ends while mlt still formats the late report, so none of it is printed yet.
 add_trapped_exit_test(in_report trapped_exit "return$<SEMICOLON>no_lock$<SEMICOLON>in_report"
   "${waits_notice}plugin detached\n" "${three_leaks}${with_symbols}")
