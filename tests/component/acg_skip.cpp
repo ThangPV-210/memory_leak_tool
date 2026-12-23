@@ -57,20 +57,29 @@ bool iat_points_into(HMODULE module, HMODULE target) {
 
 }  // namespace
 
-int main() {
+// Any argument loads the plugin after mlt.dll, with an IAT that ACG leaves patchable.
+int main(int argument_count, char**) {
+    const bool loads_plugin_late = argument_count > 1;
+    if (loads_plugin_late) {
+        LoadLibraryW(L"mlt.dll");
+        check(enable_acg(), "ACG enabled");
+    }
     const HMODULE plugin = LoadLibraryW(L"unload_plugin.dll");
     check(plugin != nullptr, "plugin load");
     if (plugin == nullptr) {
         return 1;
     }
-    check(make_iat_executable(plugin), "plugin IAT made executable");
-    check(enable_acg(), "ACG enabled");
+    if (!loads_plugin_late) {
+        check(make_iat_executable(plugin), "plugin IAT made executable");
+        check(enable_acg(), "ACG enabled");
+    }
     const HMODULE mlt = LoadLibraryW(L"mlt.dll");
     check(mlt != nullptr, "mlt.dll load");
     if (mlt == nullptr) {
         return 1;
     }
-    check(!iat_points_into(plugin, mlt), "skipped plugin keeps the raw CRT");
+    check(iat_points_into(plugin, mlt) == loads_plugin_late,
+          "only a skipped plugin keeps the raw CRT");
 
     using PluginFn = void (*)();
     const auto plugin_alloc_and_free =
@@ -79,7 +88,12 @@ int main() {
     if (plugin_alloc_and_free != nullptr) {
         plugin_alloc_and_free();
     }
-    // The skipped plugin may free blocks unseen, so this mismatch is no longer certain.
+    const auto plugin_leak = reinterpret_cast<PluginFn>(GetProcAddress(plugin, "plugin_leak"));
+    check(plugin_leak != nullptr, "plugin leak found");
+    if (plugin_leak != nullptr) {
+        plugin_leak();
+    }
+    // A skipped plugin may free blocks unseen, so this mismatch is no longer certain.
     check(mlt::test::free_new_as_array(mlt), "new layer exports found");
 
     if (failure_count == 0) {

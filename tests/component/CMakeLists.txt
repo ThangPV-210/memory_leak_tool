@@ -93,6 +93,14 @@ target_include_directories(scenario_dynamic_unload PRIVATE ${PROJECT_SOURCE_DIR}
 set_tests_properties(component.dynamic_unload PROPERTIES
   PASS_REGULAR_EXPRESSION "\nerror MLT003: mismatched free of 0x[0-9a-f]+ [(]24 B from new[^\n]*, freed with delete[[][]][)]\n"
   FAIL_REGULAR_EXPRESSION "CMake Error")
+# A plugin loaded after mlt.dll is hooked too, and its leak keeps the name once it is unloaded.
+add_test(NAME component.dynamic_unload_late
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_dynamic_unload> -Dscenario_argument=late
+          "-Dexit_message=no exit hook in the exe"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.dynamic_unload_late PROPERTIES
+  PASS_REGULAR_EXPRESSION "\nerror MLT003: mismatched free of 0x[0-9a-f]+ [(]24 B from new[^\n]*, freed with delete[[][]][)]\n.*\n40 bytes in 1 blocks [(]40 B each[)]\n    unload_plugin.dll[+]0x[0-9a-f]+ <- "
+  FAIL_REGULAR_EXPRESSION "CMake Error;could not hook;partly off")
 
 # Printed once per report, right after the banner, when a DLL without hooks weakens MLT003.
 set(mismatch_notice "[[]mlt[]] MLT003 is partly off: the program has loaded a DLL that mlt does not track, [^\n]*\n")
@@ -109,6 +117,13 @@ set_tests_properties(component.acg_skip PROPERTIES
   PASS_REGULAR_EXPRESSION "\n[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n.*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}===="
   FAIL_REGULAR_EXPRESSION "CMake Error;(double|mismatched|invalid) free")
 target_include_directories(scenario_acg_skip PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME component.acg_skip_late
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_acg_skip> -Dscenario_argument=late
+          "-Dexit_message=no exit hook in the exe"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.acg_skip_late PROPERTIES
+  PASS_REGULAR_EXPRESSION "\nerror MLT003: mismatched free of 0x[0-9a-f]+ [(]24 B from new[^\n]*, freed with delete[[][]][)]\n.*\n40 bytes in 1 blocks [(]40 B each[)]\n    unload_plugin.dll[+]0x[0-9a-f]+ <- "
+  FAIL_REGULAR_EXPRESSION "CMake Error;could not hook;partly off")
 
 # A plugin global frees its 48 B block in its destructor, after the exe's exit report point.
 # The exe imports the plugin before mlt.dll, so the exit report waits for its destructors.
@@ -593,6 +608,32 @@ endforeach()
 target_compile_definitions(second_version_plugin PRIVATE SECOND_VERSION)
 add_mlt_scenario(replaced_dll SOURCES replaced_dll.cpp PASS_REGEX "TODO")
 add_dependencies(scenario_replaced_dll first_version_plugin second_version_plugin)
+
+# Threads load and unload DLLs while reports run.
+add_mlt_scenario(late_load_loop SOURCES late_load_loop.cpp
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}late_load_loop.cpp[(][0-9]+[)]: warning MLT001: 32 bytes in 1 blocks ")
+add_dependencies(scenario_late_load_loop first_version_plugin second_version_plugin)
+set_tests_properties(component.late_load_loop PROPERTIES TIMEOUT 60)
+
+# The exit report waits for the destructors of a late DLL, unless it is gone by then.
+add_mlt_scenario(late_global_exit SOURCES late_global_exit.cpp
+  PASS_REGEX "TODO"
+  FAIL_REGEX "48 bytes" "report has no symbols")
+add_dependencies(scenario_late_global_exit global_plugin)
+add_test(NAME component.late_global_unloaded COMMAND scenario_late_global_exit unload)
+set_tests_properties(component.late_global_unloaded PROPERTIES
+  PASS_REGULAR_EXPRESSION "TODO"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;48 bytes;waits for;report has no symbols")
+
+# The release CRT comes with a DLL of a debug program here, and the other way round.
+add_library(other_crt_plugin SHARED late_load_dependency.cpp)
+target_link_libraries(other_crt_plugin PRIVATE mlt_compile_options)
+keep_pdb(other_crt_plugin)
+set_target_properties(other_crt_plugin PROPERTIES
+  MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<NOT:$<CONFIG:Debug>>:Debug>DLL")
+static_crt_warning(warning static_crt_leak_plugin.dll)
+add_mlt_scenario(late_kinds SOURCES late_kinds.cpp PASS_REGEX "TODO")
+add_dependencies(scenario_late_kinds other_crt_plugin static_crt_leak_plugin)
 
 # Functions that the program looks up itself, by name, by ordinal or through the delay-load helper.
 add_mlt_scenario(looked_up_functions SOURCES looked_up_functions.cpp PASS_REGEX "TODO")
