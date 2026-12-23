@@ -339,11 +339,21 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   vì nạp lúc thoát có thể treo khi một thread đang giữ lock locale của CRT. Exe nạp trễ `mlt.dll` (`/DELAYLOAD`)
   không có bước này nên vẫn có thể treo trong ca đó.
 - Báo cáo lúc thoát nạp ký hiệu ngay trước khi gọi `exit` thật, vì nạp muộn hơn có thể treo với thread đang nạp
-  hoặc gỡ DLL. Nếu lời gọi `exit` không qua hook của mlt (ví dụ từ DLL nạp sau `mlt.dll`), hoặc đến từ `DllMain`
-  trong lúc thread khác đang `mlt_report()`, thì báo cáo (cả ảnh chụp và bản tạm)
-  chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao. Nếu trong lúc đó một handler `atexit` lại gọi
-  `exit` khi thread khác đang gỡ DLL, thì CRT tự treo sau báo cáo, dù có mlt hay không; gọi từ destructor của biến
-  `thread_local` thì treo trước khi có báo cáo.
+  hoặc gỡ DLL. Báo cáo (cả ảnh chụp và bản tạm) chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao, khi:
+  - handler thoát chạy mà không có lời gọi `exit` nào qua hook của mlt: `exit` gọi từ DLL nạp sau `mlt.dll`,
+    hoặc chương trình gọi `_cexit`;
+  - `exit` được gọi từ trong một handler thoát đang chạy, kể cả handler của `at_quick_exit` hay của bảng
+    `_onexit_table_t` mà chương trình tự chạy;
+  - `exit` được gọi từ `DllMain` trong lúc thread khác đang `mlt_report()`.
+- Khi `exit` đầu tiên không qua hook, mà một handler `atexit` lại gọi `exit` trong lúc thread khác đang gỡ DLL, thì
+  CRT tự treo sau báo cáo, dù có mlt hay không; gọi từ destructor của biến `thread_local` thì treo trước khi có
+  báo cáo. Nếu lời gọi `exit` thứ hai nằm quá sâu trong stack (đã thử: 60 khung thì nhận ra, 300 khung thì không),
+  mlt không nhận ra ca này, nên có thể treo trước khi in và không có báo cáo.
+- Chương trình không leak thoát chậm hơn, vì mlt luôn nạp PDB của exe trước khi thoát, để khối cấp trong destructor
+  global vẫn có `file(dòng)`. Đo cả chương trình ở Release: exe nhỏ 15,6 lên 21,0 ms, exe có PDB 22 MB 17,4 lên
+  46,5 ms. Khi có leak thì không chậm thêm.
+- Khi thread khác nạp hoặc gỡ DLL đúng lúc mlt liệt kê module, Windows có thể báo lỗi. mlt thử 20 lần; vẫn lỗi thì
+  in dòng `[mlt] DbgHelp could not list the loaded modules ...`, và báo cáo đó có thể thiếu `file(dòng)`.
 - Khối cấp sau khi `exit` bắt đầu, trong DLL mà trước đó chưa có khối nào còn sống hay lỗi nào, chỉ có
   `module+0xOFFSET` vì PDB của DLL đó chưa được nạp.
 - Exe không có object thoát của `mlt_lifetime`, hoặc thoát bằng `ExitProcess`, `_exit`, `quick_exit`,
