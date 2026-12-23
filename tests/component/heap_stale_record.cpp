@@ -1,16 +1,12 @@
 #include <windows.h>
 
+#include "raw_export.h"
 #include "scenario.h"
 
 namespace {
 
 using HeapAllocFn = void*(WINAPI*)(HANDLE, DWORD, SIZE_T);
 using HeapFreeFn = BOOL(WINAPI*)(HANDLE, DWORD, void*);
-
-template <class Function>
-Function unhooked(const char* name) {
-    return reinterpret_cast<Function>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), name));
-}
 
 // Big enough for its own pages, which another heap can get once the block is freed.
 constexpr SIZE_T block_size = SIZE_T{4} << 20;
@@ -19,8 +15,8 @@ constexpr SIZE_T block_size = SIZE_T{4} << 20;
 
 // mlt sees neither the free on the first heap nor the new block on the second one.
 int main() {
-    const auto unseen_alloc = unhooked<HeapAllocFn>("HeapAlloc");
-    const auto unseen_free = unhooked<HeapFreeFn>("HeapFree");
+    const auto unseen_alloc = mlt::test::raw_export<HeapAllocFn>(L"kernel32.dll", "HeapAlloc");
+    const auto unseen_free = mlt::test::raw_export<HeapFreeFn>(L"kernel32.dll", "HeapFree");
     const HANDLE other_heap = HeapCreate(0, 0, 0);
     int reused_count = 0;
     for (int round = 0; round < 1000 && reused_count < 5; ++round) {

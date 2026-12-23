@@ -20,13 +20,25 @@ constexpr std::string_view windows_heap_functions[] = {
     "HeapAlloc",       "HeapReAlloc",       "HeapFree",    "HeapDestroy",
     "RtlAllocateHeap", "RtlReAllocateHeap", "RtlFreeHeap", "RtlDestroyHeap"};
 
+bool belongs_to(const HookTable& table, HookKind kind) {
+    if (kind == HookKind::get_proc_address_releases) {
+        return !table.hooks_heap_alloc;
+    }
+    return table.hooks_heap_alloc ||
+           (kind != HookKind::heap_api_allocate && kind != HookKind::get_proc_address);
+}
+
+bool is_heap_hook(HookKind kind) {
+    return kind == HookKind::release || kind == HookKind::allocate || kind == HookKind::query ||
+           kind == HookKind::heap_api_allocate;
+}
+
 // Looks a slot value up by one field: the original export or our hook.
 const Replacement* find_replacement(const HookTable& table, void* Replacement::* field,
                                     const void* value) {
     for (std::size_t index = 0; index < table.count; ++index) {
         const Replacement& entry = table.entries[index];
-        if (entry.*field == value &&
-            (table.hooks_heap_alloc || entry.kind != HookKind::heap_api_allocate)) {
+        if (entry.*field == value && belongs_to(table, entry.kind)) {
             return &entry;
         }
     }
@@ -115,6 +127,26 @@ const IMAGE_IMPORT_DESCRIPTOR* find_import_descriptors(const unsigned char* base
         base + header->DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
 }
 
+const IMAGE_DELAYLOAD_DESCRIPTOR* find_delay_descriptors(const unsigned char* base) {
+    const IMAGE_OPTIONAL_HEADER64* const header = find_optional_header(base);
+    if (header == nullptr) {
+        return nullptr;
+    }
+    const IMAGE_DATA_DIRECTORY& delay_imports =
+        header->DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
+    if (delay_imports.VirtualAddress == 0 ||
+        delay_imports.VirtualAddress + sizeof(IMAGE_DELAYLOAD_DESCRIPTOR) > header->SizeOfImage) {
+        return nullptr;
+    }
+    const auto* const descriptors =
+        reinterpret_cast<const IMAGE_DELAYLOAD_DESCRIPTOR*>(base + delay_imports.VirtualAddress);
+    return descriptors->Attributes.RvaBased != 0 ? descriptors : nullptr;
+}
+
+const Replacement* find_original(const HookTable& table, const void* function) {
+    return find_replacement(table, &Replacement::original, function);
+}
+
 PatchResult patch_image(unsigned char* base, const HookTable& table, const SlotWriter& writer) {
     PatchResult result{PatchStatus::nothing_to_patch, 0, 0, false};
     for_each_import_slot(base, [&](void** slot) {
@@ -123,8 +155,7 @@ PatchResult patch_image(unsigned char* base, const HookTable& table, const SlotW
             ++result.slot_count;
             if (replacement->kind == HookKind::onexit) {
                 result.imports_onexit = true;
-            } else if (replacement->kind != HookKind::exit &&
-                       replacement->kind != HookKind::heap_api_release) {
+            } else if (is_heap_hook(replacement->kind)) {
                 ++result.heap_slot_count;
             }
         }

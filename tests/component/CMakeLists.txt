@@ -583,6 +583,12 @@ endforeach()
 add_mlt_scenario(late_load SOURCES late_load.cpp PASS_REGEX "TODO")
 add_dependencies(scenario_late_load late_load_plugin)
 
+# Functions that the program looks up itself, by name, by ordinal or through the delay-load helper.
+add_mlt_scenario(looked_up_functions SOURCES looked_up_functions.cpp PASS_REGEX "TODO")
+add_mlt_scenario(delay_load_heap SOURCES delay_load_heap.cpp LIBRARIES OneCore_apiset.lib delayimp
+  PASS_REGEX "TODO")
+target_link_options(scenario_delay_load_heap PRIVATE /DELAYLOAD:api-ms-win-core-heap-l1-1-0.dll)
+
 # Once two layer versions are seen, only pairs of new and delete are certain among plain blocks.
 add_mlt_scenario(mixed_layers SOURCES mixed_layers.cpp LIBRARIES mlt::new
   PASS_REGEX "${clean_header}\n[^\n]*mixed_layers.cpp[(][0-9]+[)]: error MLT003: mismatched free of ${address} [(]4 B from new at mixed_layers.cpp[(][0-9]+[)], freed with delete${array}[)]\n[^\n]*\nSummary: [^\n]* 1 errors\nSCENARIO OK")

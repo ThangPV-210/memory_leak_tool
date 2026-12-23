@@ -1,5 +1,6 @@
 #include <windows.h>
 
+#include "raw_export.h"
 #include "scenario.h"
 
 using HeapAllocFn = void*(WINAPI*)(HANDLE, DWORD, SIZE_T);
@@ -22,8 +23,7 @@ int main() {
     mlt::test::check(HeapFree(heap, 0, freed_block) != FALSE, "HeapFree of a resized block");
 
     // Its owner may free it unseen, so resizing it here must not start tracking it.
-    const auto unseen_alloc = reinterpret_cast<HeapAllocFn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapAlloc"));
+    const auto unseen_alloc = mlt::test::raw_export<HeapAllocFn>(L"kernel32.dll", "HeapAlloc");
     mlt::test::keep(HeapReAlloc(heap, 0, unseen_alloc(heap, 0, 16), 5000));
     mlt_report();
     return mlt::test::finish();

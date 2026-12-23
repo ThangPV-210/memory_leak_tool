@@ -18,6 +18,9 @@ enum class HookKind {
     exit,
     heap_api_release,
     heap_api_allocate,
+    // GetProcAddress; its two hooks return what the table with or without HeapAlloc hooks holds.
+    get_proc_address,
+    get_proc_address_releases,
 };
 
 struct Replacement {
@@ -87,19 +90,38 @@ struct PatchResult {
 // Keeps execute, since other threads may run code sharing the page.
 DWORD writable_protection(DWORD protect);
 
+// The entry whose original function this is, or null.
+const Replacement* find_original(const HookTable& table, const void* function);
+
 // Null when the image is not PE64 or imports nothing.
 const IMAGE_IMPORT_DESCRIPTOR* find_import_descriptors(const unsigned char* base);
 
+// Null when the image has no delay-load table or one with raw addresses, as compilers before 2002
+// wrote it.
+const IMAGE_DELAYLOAD_DESCRIPTOR* find_delay_descriptors(const unsigned char* base);
+
+// Visits delay-load slots too; until the first call they point into the module itself.
 // Stops at the first slot the visitor rejects; returns false then.
 template <class Visitor>
 bool for_each_import_slot(unsigned char* base, Visitor visit) {
-    for (auto* descriptor = find_import_descriptors(base);
-         descriptor != nullptr && descriptor->Name != 0; ++descriptor) {
-        for (auto* slot = reinterpret_cast<void**>(base + descriptor->FirstThunk); *slot != nullptr;
-             ++slot) {
+    const auto visit_table = [&](DWORD offset) {
+        for (auto* slot = reinterpret_cast<void**>(base + offset); *slot != nullptr; ++slot) {
             if (!visit(slot)) {
                 return false;
             }
+        }
+        return true;
+    };
+    for (auto* descriptor = find_import_descriptors(base);
+         descriptor != nullptr && descriptor->Name != 0; ++descriptor) {
+        if (!visit_table(descriptor->FirstThunk)) {
+            return false;
+        }
+    }
+    for (auto* descriptor = find_delay_descriptors(base);
+         descriptor != nullptr && descriptor->DllNameRVA != 0; ++descriptor) {
+        if (!visit_table(descriptor->ImportAddressTableRVA)) {
+            return false;
         }
     }
     return true;

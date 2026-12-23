@@ -90,7 +90,9 @@ public:
             iat_offsets_.push_back(iat_offset);
             iat_offset += (imports.size() + 1) * sizeof(void*);
         }
-        storage_.assign(iat_offset / sizeof(std::uint64_t), 0);
+        delay_offset_ = iat_offset;
+        storage_.assign(
+            align(iat_offset + 2 * sizeof(IMAGE_DELAYLOAD_DESCRIPTOR)) / sizeof(std::uint64_t), 0);
 
         auto* dos_header = at<IMAGE_DOS_HEADER>(0);
         dos_header->e_magic = IMAGE_DOS_SIGNATURE;
@@ -115,6 +117,24 @@ public:
 
     unsigned char* base() { return reinterpret_cast<unsigned char*>(storage_.data()); }
 
+    // Turns the last DLL into one that is delay-loaded.
+    void delay_last_dll() {
+        auto* nt_headers = at<IMAGE_NT_HEADERS64>(sizeof(IMAGE_DOS_HEADER));
+        nt_headers->OptionalHeader.SizeOfImage =
+            static_cast<DWORD>(storage_.size() * sizeof(std::uint64_t));
+        const std::size_t descriptors_offset =
+            nt_headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+        auto* imports = at<IMAGE_IMPORT_DESCRIPTOR>(descriptors_offset);
+        auto* delayed = at<IMAGE_DELAYLOAD_DESCRIPTOR>(delay_offset_);
+        const std::size_t last = iat_offsets_.size() - 1;
+        delayed->Attributes.RvaBased = 1;
+        delayed->DllNameRVA = imports[last].Name;
+        delayed->ImportAddressTableRVA = imports[last].FirstThunk;
+        imports[last] = {};
+        nt_headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT]
+            .VirtualAddress = static_cast<DWORD>(delay_offset_);
+    }
+
     void** slot(std::size_t dll, std::size_t index) {
         return at<void*>(iat_offsets_[dll] + index * sizeof(void*));
     }
@@ -133,6 +153,7 @@ private:
 
     std::vector<std::uint64_t> storage_;
     std::vector<std::size_t> iat_offsets_;
+    std::size_t delay_offset_ = 0;
 };
 
 // Writes like the runtime, records each write, and fails the write numbered fail_at.
@@ -343,6 +364,38 @@ TEST(IatPatch, PatchesHeapApiReleasesBeforeHeapAlloc) {
     EXPECT_EQ(result.heap_slot_count, 1u);
     const std::vector<void*> expected_writes = {&heap_hooks[0], &heap_hooks[1]};
     EXPECT_EQ(writer.written_values(), expected_writes);
+}
+
+TEST(IatPatch, PatchesDelayLoadSlotsThatAreFilledIn) {
+    FakeImage image({exports_of({CrtHook::malloc}), {export_of(CrtHook::free), &unrelated_export}});
+    image.delay_last_dll();
+    RecordingWriter writer;
+    const PatchResult result = patch(image, writer);
+    EXPECT_EQ(result.status, PatchStatus::patched);
+    EXPECT_EQ(result.slot_count, 2u);
+    EXPECT_EQ(*image.slot(0, 0), hook_of(CrtHook::malloc));
+    EXPECT_EQ(*image.slot(1, 0), hook_of(CrtHook::free));
+    EXPECT_EQ(*image.slot(1, 1), &unrelated_export);
+}
+
+TEST(IatPatch, PicksTheGetProcAddressHookOfTheTable) {
+    char get_proc_address;
+    char full_hook;
+    char release_hook;
+    const Replacement replacements[] = {
+        {&get_proc_address, &full_hook, HookKind::get_proc_address},
+        {&get_proc_address, &release_hook, HookKind::get_proc_address_releases},
+    };
+    for (const bool hooks_heap_alloc : {true, false}) {
+        FakeImage image({{&get_proc_address}});
+        RecordingWriter writer;
+        const PatchResult result =
+            patch_image(image.base(), {replacements, 2, hooks_heap_alloc}, writer.slot_writer());
+        EXPECT_EQ(result.slot_count, 1u);
+        // Looking functions up is no proof that the module uses the shared CRT.
+        EXPECT_EQ(result.heap_slot_count, 0u);
+        EXPECT_EQ(*image.slot(0, 0), hooks_heap_alloc ? &full_hook : &release_hook);
+    }
 }
 
 TEST(IatPatch, LeavesHeapAllocWithoutItsHook) {

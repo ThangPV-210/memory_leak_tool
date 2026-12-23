@@ -44,13 +44,19 @@ using IsValidPointerFn = int(__cdecl*)(const void*);
 using ExecuteOnexitFn = int(__cdecl*)(_onexit_table_t*);
 using InittermFn = void(__cdecl*)(_PVFV*, _PVFV*);
 using ExitFn = void(__cdecl*)(int);
+using GetProcAddressFn = FARPROC(WINAPI*)(HMODULE, LPCSTR);
 
 // One hook set per CRT, so every block goes back to the heap it came from.
 constexpr const wchar_t* crt_module_names[] = {L"ucrtbase.dll", L"ucrtbased.dll"};
 constexpr std::size_t crt_count = std::size(crt_module_names);
 constexpr std::size_t hooks_per_crt = 10;
 constexpr std::size_t max_crt_replacements = crt_count * hooks_per_crt;
-constexpr std::size_t max_replacements = max_crt_replacements + max_heap_replacements;
+constexpr const wchar_t* get_proc_module_names[] = {L"kernel32.dll", L"kernelbase.dll"};
+constexpr std::size_t get_proc_provider_count = std::size(get_proc_module_names);
+// One hook per hook set.
+constexpr std::size_t max_get_proc_replacements = get_proc_provider_count * 2;
+constexpr std::size_t max_replacements =
+    max_crt_replacements + max_heap_replacements + max_get_proc_replacements;
 constexpr std::size_t record_drops_per_crt = 4;
 constexpr std::size_t max_record_drops = crt_count * record_drops_per_crt + max_heap_record_drops;
 constexpr DWORD first_module_capacity = 512;
@@ -79,6 +85,7 @@ struct CrtFunctions {
 // Written once per CRT, before its first hook is in a table.
 CrtFunctions real_crt[crt_count];
 HMODULE crt_modules[crt_count];
+GetProcAddressFn real_get_proc_address[get_proc_provider_count];
 std::atomic<bool> crt_claimed[crt_count];
 
 // Append-only, as a CRT may load late; readers need no lock.
@@ -298,6 +305,18 @@ void* __cdecl realloc_moving_record(void* ptr, std::size_t size) {
     return moved;
 }
 
+// Compares addresses, so names, ordinals and forwarded exports are all covered.
+template <std::size_t provider, bool hooks_heap_alloc>
+FARPROC WINAPI hooked_get_proc_address(HMODULE module, LPCSTR name) {
+    const FARPROC function = real_get_proc_address[provider](module, name);
+    const Replacement* const entry =
+        find_original(replacements.view(hooks_heap_alloc), reinterpret_cast<const void*>(function));
+    // Only the CRT startup of a DLL runs the atexit table, and it does so through its import.
+    return entry == nullptr || entry->kind == HookKind::onexit
+               ? function
+               : reinterpret_cast<FARPROC>(entry->hook);
+}
+
 template <class Function>
 Function find_export(HMODULE module, const char* name) {
     return reinterpret_cast<Function>(GetProcAddress(module, name));
@@ -408,6 +427,22 @@ void add_heap_replacements() {
     add_replacements(heap_record_drops, drop_count, record_drops);
 }
 
+template <std::size_t... provider>
+void add_get_proc_replacements(std::index_sequence<provider...>) {
+    ((real_get_proc_address[provider] = find_export<GetProcAddressFn>(
+          GetModuleHandleW(get_proc_module_names[provider]), "GetProcAddress")),
+     ...);
+    const Replacement entries[] = {
+        Replacement{reinterpret_cast<void*>(real_get_proc_address[provider]),
+                    reinterpret_cast<void*>(&hooked_get_proc_address<provider, true>),
+                    HookKind::get_proc_address}...,
+        Replacement{reinterpret_cast<void*>(real_get_proc_address[provider]),
+                    reinterpret_cast<void*>(&hooked_get_proc_address<provider, false>),
+                    HookKind::get_proc_address_releases}...,
+    };
+    add_replacements(entries, std::size(entries), replacements);
+}
+
 bool write_slot(void** slot, void* value, void*) {
     MEMORY_BASIC_INFORMATION page{};
     if (VirtualQuery(slot, &page, sizeof(page)) == 0) {
@@ -469,7 +504,7 @@ bool is_crt_module(HMODULE module) {
     return find_export<InittermFn>(module, "_initterm") != nullptr;
 }
 
-// Returns the patched heap slots; onexit and exit slots are left out, so banners keep their count.
+// Returns the patched heap slots, without those that only release or look up functions.
 std::size_t patch_module(HMODULE module, std::string_view path, bool is_system,
                          bool& patched_onexit) {
     const SlotWriter writer{&write_slot, nullptr};
@@ -619,6 +654,7 @@ void install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
     hooks_system_modules = hook_system_modules;
     resolve_loaded_crts(std::make_index_sequence<crt_count>{});
     add_heap_replacements();
+    add_get_proc_replacements(std::make_index_sequence<get_proc_provider_count>{});
     windows_dir_length = GetSystemWindowsDirectoryW(windows_dir, MAX_PATH);
     if (windows_dir_length == 0 || windows_dir_length >= MAX_PATH) {
         return;
