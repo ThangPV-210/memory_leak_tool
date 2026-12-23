@@ -30,12 +30,14 @@ bool has_guid(const ModuleIdentity& identity) {
 }  // namespace
 
 TEST(ModuleIdentity, TellsTwoDllsAtTheSameAddressApart) {
-    const ModuleIdentity small = load_and_read(L"small_frame_plugin.dll");
-    const ModuleIdentity large = load_and_read(L"large_frame_plugin.dll");
-    EXPECT_EQ(small.base, large.base);
-    EXPECT_NE(small.size, 0u);
-    EXPECT_TRUE(has_guid(small));
-    EXPECT_NE(std::memcmp(small.pdb_guid, large.pdb_guid, sizeof(small.pdb_guid)), 0);
+    const ModuleIdentity small_plugin = load_and_read(L"small_frame_plugin.dll");
+    const ModuleIdentity large_plugin = load_and_read(L"large_frame_plugin.dll");
+    EXPECT_EQ(small_plugin.base, large_plugin.base);
+    EXPECT_NE(small_plugin.size, 0u);
+    EXPECT_TRUE(has_guid(small_plugin));
+    EXPECT_NE(
+        std::memcmp(small_plugin.pdb_guid, large_plugin.pdb_guid, sizeof(small_plugin.pdb_guid)),
+        0);
 }
 
 TEST(ModuleIdentity, LeavesOtherImagesEmpty) {

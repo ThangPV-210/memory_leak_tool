@@ -1,11 +1,25 @@
 #include <cstdlib>
 
+namespace {
+
 // Built twice at one fixed address, so that the copies can replace each other.
-extern "C" __declspec(dllexport) __declspec(noinline) void* plugin_leak() {
 #ifdef SECOND_VERSION
-    void* const block = std::malloc(40);
+__declspec(noinline) void* leak_in_second() {
+    void* volatile block = std::malloc(40);
+    return block;
+}
+constexpr auto leak = &leak_in_second;
 #else
-    void* const block = std::malloc(24);
+__declspec(noinline) void* leak_in_first() {
+    void* volatile block = std::malloc(24);
+    return block;
+}
+constexpr auto leak = &leak_in_first;
 #endif
+
+}  // namespace
+
+extern "C" __declspec(dllexport) void* plugin_leak() {
+    void* volatile block = leak();
     return block;
 }

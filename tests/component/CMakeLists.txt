@@ -514,8 +514,9 @@ add_mlt_scenario(two_static_crt_dlls SOURCES dll_global_exit.cpp
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n(${warning}${leak_plugin_warning}|${leak_plugin_warning}${warning})==== mlt: 1 leak groups, 1 blocks, 24 bytes [(]incomplete[)] ====\n.*[;] incomplete: 2 modules not tracked\n$")
 # Only the debug CRT prints the snapshot for a stuck thread; see stuck_thread_exit.
 add_mlt_scenario(static_crt_snapshot SOURCES stuck_thread_exit.cpp
-  LIBRARIES global_plugin static_crt_leak_plugin CONFIGURATIONS Debug
+  LIBRARIES global_plugin static_crt_leak_plugin mlt_iat_patch CONFIGURATIONS Debug
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] a thread is still inside a CRT call after 1 second[;] printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n${leak_plugin_warning}==== mlt: [^\n]* bytes [(]incomplete[)] ====\n.*${incomplete_summary}$")
+target_include_directories(scenario_static_crt_snapshot PRIVATE ${PROJECT_SOURCE_DIR}/src)
 set_tests_properties(component.static_crt_snapshot PROPERTIES TIMEOUT 30)
 
 # With mlt::new the exe's new and delete are tracked, but its malloc still is not.
@@ -606,7 +607,7 @@ foreach(version first second)
   keep_pdb(${version}_version_plugin)
 endforeach()
 target_compile_definitions(second_version_plugin PRIVATE SECOND_VERSION)
-add_mlt_scenario(replaced_dll SOURCES replaced_dll.cpp PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}replaced_plugin.cpp[(]8[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: .*SCENARIO OK\n.*==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}replaced_plugin.cpp[(]6[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*${location}replaced_plugin.cpp[(]8[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: ")
+add_mlt_scenario(replaced_dll SOURCES replaced_dll.cpp PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}replaced_plugin.cpp[(]14[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n    replaced_plugin.cpp[(]14[)] leak_in_first <- [^\n]*\nSummary: .*SCENARIO OK\n.*==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}replaced_plugin.cpp[(]8[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n    replaced_plugin.cpp[(]8[)] leak_in_second <- [^\n]*${location}replaced_plugin.cpp[(]14[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n    replaced_plugin.cpp[(]14[)] leak_in_first <- [^\n]*\nSummary: ")
 add_dependencies(scenario_replaced_dll first_version_plugin second_version_plugin)
 
 # Threads load and unload DLLs while reports run.
