@@ -81,6 +81,11 @@ std::uint32_t capture_stack(const void* caller) {
     return stack_id;
 }
 
+const void* tag_frame(const void* frame) {
+    const core::ModuleList& modules = module_list();
+    return modules.has_replaced_modules() ? modules.tag_frame(frame) : frame;
+}
+
 std::uint32_t stack_count() {
     if (depot == nullptr) {
         return 0;

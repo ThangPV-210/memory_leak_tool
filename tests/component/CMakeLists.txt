@@ -644,6 +644,16 @@ add_mlt_scenario(foreign_free SOURCES foreign_free.cpp LIBRARIES foreign_free_pl
   PASS_REGEX "[[]mlt[]] could not hook [^\n]*foreign_free_plugin[.]dll\n[[]mlt[]] active: [^\n]*hooked 1 modules\n[[]mlt[]] MLT003 is partly off: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n.*SCENARIO OK"
   FAIL_REGEX "48 bytes" "could not hook.*could not hook")
 
+# The line printed at once names the DLL that made the mistake, not the one that was there before.
+set(replaced_error_regex "MLT002[^\n]* at first_version_plugin[.]dll[+]0x[^\n]*\n[[]mlt[]] MLT002[^\n]* at second_version_plugin[.]dll[+]0x[^\n]*\nSCENARIO OK\n.*Summary: [^\n]* 2 errors")
+add_mlt_scenario(replaced_dll_error SOURCES replaced_dll_error.cpp
+  PASS_REGEX "${replaced_error_regex}")
+add_dependencies(scenario_replaced_dll_error first_version_plugin second_version_plugin)
+add_test(NAME component.replaced_dll_error_no_stack COMMAND scenario_replaced_dll_error)
+set_tests_properties(component.replaced_dll_error_no_stack PROPERTIES
+  ENVIRONMENT "MLT_OPTIONS=stack_depth=0"
+  PASS_REGULAR_EXPRESSION "${replaced_error_regex}" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+
 # Threads load and unload DLLs while reports run.
 add_mlt_scenario(late_load_loop SOURCES late_load_loop.cpp
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}late_load_loop.cpp[(][0-9]+[)]: warning MLT001: 32 bytes in 1 blocks ")

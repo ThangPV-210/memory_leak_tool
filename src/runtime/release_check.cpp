@@ -235,6 +235,8 @@ void log_error(core::MemoryError error) {
     if (error.stack_id == core::invalid_stack_id) {
         error.stack_id = capture_stack(error.caller);
     }
+    // After the capture, which looks for the plain address.
+    error.caller = tag_frame(error.caller);
     bool is_new = false;
     {
         const BriefLock lock(error_lock);

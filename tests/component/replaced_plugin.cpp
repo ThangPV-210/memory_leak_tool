@@ -23,3 +23,9 @@ extern "C" __declspec(dllexport) void* plugin_leak() {
     void* volatile block = leak();
     return block;
 }
+
+extern "C" __declspec(dllexport) void plugin_free_twice() {
+    void* volatile block = std::malloc(56);
+    std::free(block);
+    std::free(block);
+}
