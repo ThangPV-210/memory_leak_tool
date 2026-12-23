@@ -180,7 +180,8 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
     - **Làm cùng việc theo dõi DLL nạp động:** giữ tên DLL đã gỡ. Khi báo cáo bị hoãn vì `mlt_report()` đang chạy lúc `FreeLibrary`, khối cấp trong destructor của DLL đó chỉ còn địa chỉ trần thay cho `plugin.dll+0x...`, vì DLL đã bị gỡ khi in.
     - Cắt ảnh chụp theo nhóm và luôn giữ dòng `Summary`. Hiện cắt theo dòng, nên nhóm cuối có thể mất dòng stack.
     - `HeapAlloc` lỗi khi chụp cũng in `snapshot cut at its size limit`, sai nguyên nhân.
-    - Debug mất báo cáo khi thread bị giết lúc giữ khóa heap của `ucrtbased`: `LdrShutdownProcess` gọi callback FLS của `ucrtbased` trước mọi `DllMain`, callback này cần đúng khóa đó nên ntdll dừng process trước khi mlt kịp in. Chưa có cách sửa gọn: phải vá `ExitProcess` trong `ucrtbased` và dò khóa nội bộ của CRT.
+    - Debug mất báo cáo khi thread bị giết lúc giữ khóa heap của `ucrtbased`: `LdrShutdownProcess` gọi callback FLS của `ucrtbased` trước mọi `DllMain`, callback này cần đúng khóa đó nên ntdll dừng process trước khi mlt kịp in. Đã xử lý bằng bẫy ở `NtTerminateProcess` (`exit_trap.cpp`): mlt in bản tạm chụp trước khi thoát, không có báo cáo đầy đủ.
+    - **Làm cùng việc theo dõi DLL nạp động:** hook `_exit`, `quick_exit`, `ExitProcess` cho DLL nạp sau `mlt.dll` và cho lời gọi qua `GetProcAddress`, để bẫy được cài cả ở các đường đó.
   - Phát hiện module `/MT` và in cảnh báo. 1.0.0 phát hành khi chưa có cảnh báo này: exe `/MT` có leak vẫn báo `0 leak groups`, README và CHANGELOG ghi rõ. **Làm sớm nhất ở bản 1.x tiếp theo.**
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
   - README: sửa câu về `exit` gọi từ module không được hook. Khi đó destructor global của exe cũng chạy dưới guard nên cũng bị leak giả (probe `nh_exit_unhooked`: thêm 64 B), không chỉ global của DLL.
