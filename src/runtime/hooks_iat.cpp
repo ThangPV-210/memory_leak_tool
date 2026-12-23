@@ -38,6 +38,9 @@ using FreeFn = void(__cdecl*)(void*);
 using AlignedMallocFn = void*(__cdecl*)(std::size_t, std::size_t);
 using MsizeFn = std::size_t(__cdecl*)(void*);
 using FreeDbgFn = void(__cdecl*)(void*, int);
+using RecallocFn = void*(__cdecl*)(void*, std::size_t, std::size_t);
+using AlignedReallocFn = void*(__cdecl*)(void*, std::size_t, std::size_t);
+using ReallocDbgFn = void*(__cdecl*)(void*, std::size_t, int, const char*, int);
 using IsValidPointerFn = int(__cdecl*)(const void*);
 using ExecuteOnexitFn = int(__cdecl*)(_onexit_table_t*);
 using InittermFn = void(__cdecl*)(_PVFV*, _PVFV*);
@@ -51,7 +54,7 @@ constexpr std::size_t hooks_per_crt = 13;
 constexpr std::size_t max_crt_replacements = crt_count * hooks_per_crt;
 // ExitProcess is the one that belongs to neither group.
 constexpr std::size_t max_replacements = max_crt_replacements + max_heap_replacements + 1;
-constexpr std::size_t record_drops_per_crt = 4;
+constexpr std::size_t record_drops_per_crt = 8;
 constexpr std::size_t max_record_drops = crt_count * record_drops_per_crt + max_heap_record_drops;
 constexpr std::size_t max_patched_slots = 1024;
 constexpr DWORD max_module_count = 1024;
@@ -74,6 +77,11 @@ struct CrtFunctions {
     ExitFn _exit;
     ExitFn c99_exit;
     ExitFn quick_exit;
+    // Hooked in Windows DLLs only.
+    RecallocFn recalloc;
+    ReallocFn expand;
+    AlignedReallocFn aligned_realloc;
+    ReallocDbgFn realloc_dbg;
     // Never hooked; debug CRT only, checks a pointer without freeing it.
     IsValidPointerFn is_valid_pointer;
     // Never hooked; only tells which modules use the CRT's DLL startup.
@@ -344,16 +352,50 @@ void __cdecl free_dbg_dropping_record(void* ptr, int block_type) {
     real_crt[crt].free_dbg(ptr, block_type);
 }
 
-template <std::size_t crt>
-void* __cdecl realloc_moving_record(void* ptr, std::size_t size) {
-    if (size == 0) {
+// The size counts only when the call succeeds; frees tells that it releases the block instead.
+template <class Resize>
+void* resize_moving_record(void* ptr, std::size_t size, bool frees, Resize&& real_resize) {
+    if (frees) {
         drop_record(ptr);
-        return real_crt[crt].realloc(ptr, size);
+        return real_resize();
     }
     const ResizedBlock old_block = begin_resize(ptr);
-    void* const moved = real_crt[crt].realloc(ptr, size);
+    void* const moved = real_resize();
     end_resize(old_block, ptr, moved, size);
     return moved;
+}
+
+template <std::size_t crt>
+void* __cdecl realloc_moving_record(void* ptr, std::size_t size) {
+    return resize_moving_record(ptr, size, size == 0,
+                                [=] { return real_crt[crt].realloc(ptr, size); });
+}
+
+template <std::size_t crt>
+void* __cdecl recalloc_moving_record(void* ptr, std::size_t count, std::size_t size) {
+    // A product that wraps to zero fails and frees nothing.
+    return resize_moving_record(ptr, count * size, count == 0 || size == 0,
+                                [=] { return real_crt[crt].recalloc(ptr, count, size); });
+}
+
+// Never moves or frees the block, not even for size zero.
+template <std::size_t crt>
+void* __cdecl expand_resizing_record(void* ptr, std::size_t size) {
+    return resize_moving_record(ptr, size, false, [=] { return real_crt[crt].expand(ptr, size); });
+}
+
+template <std::size_t crt>
+void* __cdecl aligned_realloc_moving_record(void* ptr, std::size_t size, std::size_t alignment) {
+    return resize_moving_record(
+        ptr, size, size == 0, [=] { return real_crt[crt].aligned_realloc(ptr, size, alignment); });
+}
+
+template <std::size_t crt>
+void* __cdecl realloc_dbg_moving_record(void* ptr, std::size_t size, int block_type,
+                                        const char* file, int line) {
+    return resize_moving_record(ptr, size, size == 0, [=] {
+        return real_crt[crt].realloc_dbg(ptr, size, block_type, file, line);
+    });
 }
 
 template <class Function>
@@ -406,6 +448,10 @@ void resolve_crt() {
     real._exit = find_export<ExitFn>(module, "_exit");
     real.c99_exit = find_export<ExitFn>(module, "_Exit");
     real.quick_exit = find_export<ExitFn>(module, "quick_exit");
+    real.recalloc = find_export<RecallocFn>(module, "_recalloc");
+    real.expand = find_export<ReallocFn>(module, "_expand");
+    real.aligned_realloc = find_export<AlignedReallocFn>(module, "_aligned_realloc");
+    real.realloc_dbg = find_export<ReallocDbgFn>(module, "_realloc_dbg");
     real.initterm = find_export<InittermFn>(module, "_initterm");
     const Replacement crt_replacements[] = {
         make_replacement(real.malloc, &hooked_malloc<crt>, CrtHook::malloc),
@@ -434,6 +480,11 @@ void resolve_crt() {
         make_replacement(real.aligned_free, &aligned_free_dropping_record<crt>,
                          CrtHook::aligned_free),
         make_replacement(real.free_dbg, &free_dbg_dropping_record<crt>, CrtHook::free_dbg),
+        make_replacement(real.recalloc, &recalloc_moving_record<crt>, CrtHook::realloc),
+        make_replacement(real.expand, &expand_resizing_record<crt>, CrtHook::realloc),
+        make_replacement(real.aligned_realloc, &aligned_realloc_moving_record<crt>,
+                         CrtHook::realloc),
+        make_replacement(real.realloc_dbg, &realloc_dbg_moving_record<crt>, CrtHook::realloc),
     };
     static_assert(std::extent_v<decltype(crt_record_drops)> == record_drops_per_crt);
     add_replacements(crt_record_drops, record_drops, record_drop_count);
@@ -582,14 +633,18 @@ bool is_hooked_crt(HMODULE module) {
     return false;
 }
 
-// Not limited, counted or reported: such a module adds no records, and mlt keeps nothing per slot.
+// Not limited or counted: such a module adds no records, and mlt keeps nothing per slot.
 void patch_record_drops(HMODULE module) {
     if (is_hooked_crt(module)) {
         return;
     }
     const SlotWriter writer{&write_slot, nullptr};
-    patch_image(reinterpret_cast<unsigned char*>(module), record_drops, record_drop_count, SIZE_MAX,
-                writer);
+    const PatchResult result = patch_image(reinterpret_cast<unsigned char*>(module), record_drops,
+                                           record_drop_count, SIZE_MAX, writer);
+    if (result.status == PatchStatus::write_failed) {
+        warn_not_hooked(module);
+        unhooked_dll_seen = true;
+    }
 }
 
 bool is_system_path(const wchar_t* path, std::size_t path_length) {

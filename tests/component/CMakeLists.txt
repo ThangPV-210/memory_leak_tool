@@ -723,7 +723,7 @@ expect_error(failed_calls_regex heap_failed_calls.cpp 42
 add_mlt_scenario(heap_failed_calls SOURCES heap_failed_calls.cpp
   PASS_REGEX "${failed_calls_regex}\nSummary: [^\n]* 3 errors\nSCENARIO OK")
 # The block of a heap whose end mlt missed stays listed; the malloc block shows that hooks still work.
-add_mlt_scenario(heap_destroy_raise SOURCES heap_destroy_raise.cpp
+add_mlt_scenario(heap_destroy_raise SOURCES heap_destroy_raise.cpp LIBRARIES windows_plugin
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n.*SCENARIO OK")
 add_test(NAME component.heap_destroy_raise_dead COMMAND scenario_heap_destroy_raise dead)
 set_tests_properties(component.heap_destroy_raise_dead PROPERTIES
@@ -733,14 +733,19 @@ add_test(NAME component.heap_destroy_raise_unseen COMMAND scenario_heap_destroy_
 set_tests_properties(component.heap_destroy_raise_unseen PROPERTIES
   PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 72 bytes ====\n.*SCENARIO OK"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+add_test(NAME component.heap_destroy_raise_windows_dll
+  COMMAND scenario_heap_destroy_raise unseen windows_dll)
+set_tests_properties(component.heap_destroy_raise_windows_dll PROPERTIES
+  PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 72 bytes ====\n.*SCENARIO OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
 # The thread killed inside HeapDestroy must not keep the DLL from calling it on detach.
 add_library(heap_detach_plugin SHARED heap_detach_plugin.cpp)
 target_link_libraries(heap_detach_plugin PRIVATE mlt_compile_options)
 add_mlt_scenario(heap_orphan_lock SOURCES heap_orphan_lock.cpp LIBRARIES heap_detach_plugin
   PASS_REGEX "SCENARIO OK\n.*heap destroyed on detach\n")
 set_tests_properties(component.heap_stale_aligned component.heap_destroy_raise
-  component.heap_destroy_raise_dead component.heap_destroy_raise_unseen component.heap_orphan_lock
-  PROPERTIES TIMEOUT 30)
+  component.heap_destroy_raise_dead component.heap_destroy_raise_unseen component.heap_destroy_raise_windows_dll
+  component.heap_orphan_lock PROPERTIES TIMEOUT 30)
 
 # DbgHelp may need the loader lock, whose owner may wait for the CRT's exit lock, so exit loads the
 # symbols before it takes that lock.
@@ -848,6 +853,23 @@ endforeach()
 add_mlt_scenario(windows_dll_release SOURCES windows_dll_release.cpp
   LIBRARIES windows_plugin mlt::new
   PASS_REGEX "${windows_release_regex}\nSummary: [^\n]*\n.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]" "could not hook")
+set(windows_resize_regex "hooked 1 modules\n==== mlt: 8 leak groups, 8 blocks, 900,347 bytes ====")
+foreach(entry "50;300,005" "39;300,004" "23;300,000" "32;190" "52;52" "42;42" "34;32" "25;22")
+  list(GET entry 0 line)
+  list(GET entry 1 size)
+  string(APPEND windows_resize_regex
+    "${location}windows_dll_resize.cpp[(]${line}[)]: warning MLT001: ${size} bytes in 1 blocks [^\n]*\n[^\n]*")
+endforeach()
+add_mlt_scenario(windows_dll_resize SOURCES windows_dll_resize.cpp LIBRARIES windows_plugin
+  PASS_REGEX "${windows_resize_regex}\nSummary: [^\n]*\n.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+# mlt cannot write to the imports of this one, so it says so and judges no mismatch any more.
+add_library(locked_windows_plugin SHARED windows_plugin.cpp)
+target_compile_definitions(locked_windows_plugin PRIVATE LOCKED_IMPORTS)
+target_link_libraries(locked_windows_plugin PRIVATE mlt_compile_options)
+add_mlt_scenario(windows_dll_locked SOURCES windows_dll_locked.cpp
+  LIBRARIES locked_windows_plugin mlt::new
+  PASS_REGEX "[[]mlt[]] could not hook [^\n]*System32.windows_plugin[.]dll\n(.*\n)?SCENARIO OK\n(.*\n)?[[]mlt[]] MLT003 is partly off: "
+  FAIL_REGEX "MLT00[2-9]: " "could not hook.*could not hook")
 # The threads inside the DLL run on past the exit gate, and cost neither time nor a false MLT003.
 add_mlt_scenario(windows_dll_exit SOURCES windows_dll_exit.cpp
   LIBRARIES windows_plugin global_plugin mlt::new
@@ -893,6 +915,13 @@ add_mlt_scenario(windows_dll_late_full SOURCES windows_dll_late_full.cpp
   PASS_REGEX "${late_header}3 leak groups, 17 blocks, 3,000,112 bytes ====${location}windows_dll_late_full.cpp[(]58[)]: warning MLT001: 3,000,000 bytes in 15 blocks [^\n]*\n[^\n]*${location}windows_dll_late_full.cpp[(]56[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*${plugin_leak}[[]mlt[]] other threads freed more than 65,536 blocks while the process was exiting[;] some leaks listed here may be false\nSummary: "
   FAIL_REGEX ${late_errors})
 set_tests_properties(component.windows_dll_late_full PROPERTIES TIMEOUT 60)
+# A thread is suspended while it holds the lock of the log: the exiting thread goes on without it.
+add_mlt_scenario(windows_dll_late_lock SOURCES windows_dll_late_lock.cpp
+  LIBRARIES windows_plugin global_plugin
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*[[]mlt[]] a stopped thread holds an mlt lock, so mlt missed some frees while the process was exiting[;] some leaks listed here may be false\nSummary: .*[[]mlt[]] a terminated thread holds an mlt lock[;] printing a snapshot "
+  FAIL_REGEX "exit report skipped")
+use_lock_holder(scenario_windows_dll_late_lock)
+set_tests_properties(component.windows_dll_late_lock PROPERTIES TIMEOUT 60)
 # A DLL destructor waits for a lock that a killed thread holds, so Windows ends the process at once.
 # mlt then prints the report it took before the destructors, which still lists the 48 B block.
 add_library(lock_waiting_plugin SHARED lock_waiting_plugin.cpp)
