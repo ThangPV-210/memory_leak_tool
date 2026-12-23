@@ -9,7 +9,8 @@ Mỗi nhóm leak có một dòng theo định dạng của MSBuild:
 C:\path\to\file.cpp(42): warning MLT001: 32 bytes in 1 blocks (32 B each)
 ```
 
-`.vscode/tasks.json` có một problem matcher (`owner: mlt`) bắt đúng dạng dòng này.
+`.vscode/tasks.json` có một problem matcher (`owner: mlt`) bắt đúng dạng dòng này, và cả dòng lỗi `error MLT002`,
+`MLT003`, `MLT004` có `file(line)`. Cảnh báo `MLT005` không gắn với dòng code nào nên chỉ hiện trong Terminal.
 
 ## Cách chạy
 
@@ -33,6 +34,6 @@ lấy mlt từ chính repo này bằng FetchContent. Chạy `mlt: click_report` 
 
 ## Dùng cho project của bạn
 
-Chép task `basic: run` sang `.vscode/tasks.json` của bạn và đổi `command` thành exe của bạn. Exe cần
-có PDB (`/Zi` + `/DEBUG`) thì báo cáo mới có `file(line)`. Thiếu PDB thì dòng báo cáo bắt đầu
-bằng `mlt : warning MLT001` và không click được.
+Chép task `basic: run` sang `.vscode/tasks.json` của bạn và đổi `command` thành exe của bạn. Bỏ dòng
+`dependsOn`, hoặc đổi nó thành task build của bạn. Exe cần có PDB (`/Zi` + `/DEBUG`) thì báo cáo mới có
+`file(line)`. Thiếu PDB thì dòng báo cáo bắt đầu bằng `mlt : warning MLT001` và không click được.
