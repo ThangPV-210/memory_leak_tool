@@ -36,7 +36,7 @@ DWORD WINAPI churn_under_lock(void*) {
     return 0;
 }
 
-// Killed at any point; on its own heap, since the debug CRT cannot exit with its heap lock orphaned.
+// Killed at any point. Its own heap keeps the debug CRT from losing the exit report.
 DWORD WINAPI churn(void* heap) {
     for (;;) {
         windows_heap_free(heap, windows_heap_alloc(heap, 16));
