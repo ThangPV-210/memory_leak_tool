@@ -632,12 +632,13 @@ set_tests_properties(component.windows_dll_destroy PROPERTIES TIMEOUT 60)
 set(late_header "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: ")
 set(plugin_leak "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*\n")
 set(late_errors "MLT00[2-9]" "printing a snapshot" "exit report skipped")
-# A HeapDestroy that is still running neither holds the exit nor leaves its blocks listed.
-add_mlt_scenario(windows_dll_destroy_exit SOURCES windows_dll_destroy_exit.cpp
+# Calls that are still running do not hold the exit: the blocks of a destroyed heap are not listed,
+# and the block of a failed HeapReAlloc still is, though mlt had no record while it cached symbols.
+add_mlt_scenario(windows_dll_call_exit SOURCES windows_dll_call_exit.cpp
   LIBRARIES windows_plugin global_plugin
-  PASS_REGEX "${late_header}1 leak groups, 1 blocks, 40 bytes ====${plugin_leak}Summary: "
+  PASS_REGEX "${late_header}2 leak groups, 2 blocks, 129 bytes ====\nmlt : warning MLT001: 89 bytes in 1 blocks [^\n]*\n[^\n]*${plugin_leak}Summary: "
   FAIL_REGEX ${late_errors})
-set_tests_properties(component.windows_dll_destroy_exit PROPERTIES TIMEOUT 60)
+set_tests_properties(component.windows_dll_call_exit PROPERTIES TIMEOUT 60)
 # What a thread frees inside a Windows DLL once the exit gate closed is not listed.
 set(late_free_regex "${late_header}7 leak groups, 7 blocks, 800,183 bytes ====")
 foreach(entry "44;300,001" "36;300,000" "0;200,000" "104;51" "38;46" "37;45")
