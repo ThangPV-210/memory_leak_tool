@@ -54,6 +54,15 @@ TEST_F(StubPatchTest, KeepsTheBytesThatAnotherThreadMayStillRun) {
     EXPECT_EQ(code().substr(2, 22), before.substr(2, 22));
 }
 
+TEST_F(StubPatchTest, GivesThePageItsProtectionBack) {
+    DWORD old_protect = 0;
+    ASSERT_TRUE(VirtualProtect(stub, stub_size, PAGE_EXECUTE_READ, &old_protect));
+    ASSERT_EQ(apply(), PatchState::set);
+    MEMORY_BASIC_INFORMATION page{};
+    ASSERT_NE(VirtualQuery(stub, &page, sizeof(page)), 0u);
+    EXPECT_EQ(page.Protect, static_cast<DWORD>(PAGE_EXECUTE_READ));
+}
+
 TEST_F(StubPatchTest, LeavesUnknownCodeAlone) {
     // All but the two bytes of the system call number must match.
     for (std::size_t index = 0; index < stub_size; ++index) {
