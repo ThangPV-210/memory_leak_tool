@@ -325,8 +325,8 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - DLL nằm dưới `C:\Windows` chỉ được gỡ hoặc cập nhật bản ghi khi nó free hay realloc khối của chương trình. Khối do nó
   tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`.
 - Cửa chặn không giữ thread đang ở trong DLL của Windows, vì thread đó có thể cầm khoá mà process cần để thoát. Khối mà
-  thread đó free sau khi cửa đóng vẫn hiện là leak trong báo cáo lúc thoát, và từ lúc đó `MLT003` bị tắt một phần như
-  khi có DLL chưa được hook.
+  thread đó free sau khi cửa đóng, hoặc mất theo heap vì `HeapDestroy` lúc đó mới xong, vẫn hiện là leak trong báo cáo
+  lúc thoát. Từ lúc đó `MLT003` bị tắt một phần như khi có DLL chưa được hook.
 - Thread chết ngay trong lời gọi CRT đã hook (`ExitThread` trong new handler, `TerminateThread`) vẫn bị
   tính là đang dở, nên lúc thoát mlt chờ đủ 1 giây.
 - Cửa chặn đó không phủ module không được hook (module hệ thống, DLL nạp sau `mlt.dll`, module bị bỏ
