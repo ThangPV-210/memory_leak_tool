@@ -13,7 +13,10 @@ struct AllocRecord {
     std::uint64_t seq;  // Grows with allocation time; values have gaps.
     std::uint32_t stack_id;
     BlockKind kind = BlockKind::malloc_block;
+    std::uint8_t reserved = 0;
+    std::uint16_t heap_id = 0;  // Numbered by HeapTable; 0 when unknown.
 };
+static_assert(sizeof(AllocRecord) == 24, "every tracked block pays for this");
 
 // Open-addressing map from block address to record; not thread-safe.
 class PtrTable {
@@ -30,6 +33,21 @@ public:
                 AllocRecord& replaced);
     const AllocRecord* find(const void* ptr) const;
     bool erase(const void* ptr, AllocRecord* removed = nullptr);
+
+    // Calls on_erase(record) for every record it erases.
+    template <class Predicate, class Visitor>
+    void erase_if(Predicate&& matches, Visitor&& on_erase) {
+        std::size_t index = 0;
+        while (index < capacity_) {
+            if (slots_[index].key == 0 || !matches(slots_[index].record)) {
+                ++index;
+                continue;
+            }
+            on_erase(slots_[index].record);
+            // May move another entry into this slot, so look at it again.
+            erase_at(index);
+        }
+    }
 
     template <class Visitor>
     void for_each(Visitor&& visit) const {
@@ -51,6 +69,7 @@ private:
 
     std::size_t home_of(std::uintptr_t key) const;
     std::size_t probe(std::uintptr_t key) const;
+    void erase_at(std::size_t hole);
     bool grow();
 
     RawAllocator allocator_;

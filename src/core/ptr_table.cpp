@@ -102,13 +102,18 @@ bool PtrTable::erase(const void* ptr, AllocRecord* removed) {
     if (key == 0 || capacity_ == 0) {
         return false;
     }
-    std::size_t hole = probe(key);
-    if (slots_[hole].key != key) {
+    const std::size_t index = probe(key);
+    if (slots_[index].key != key) {
         return false;
     }
     if (removed != nullptr) {
-        *removed = slots_[hole].record;
+        *removed = slots_[index].record;
     }
+    erase_at(index);
+    return true;
+}
+
+void PtrTable::erase_at(std::size_t hole) {
     const std::size_t mask = capacity_ - 1;
     for (std::size_t next = (hole + 1) & mask; slots_[next].key != 0; next = (next + 1) & mask) {
         // Shift back unless the entry's home lies cyclically in (hole, next].
@@ -122,7 +127,6 @@ bool PtrTable::erase(const void* ptr, AllocRecord* removed) {
     }
     slots_[hole].key = 0;
     --count_;
-    return true;
 }
 
 }  // namespace mlt::core

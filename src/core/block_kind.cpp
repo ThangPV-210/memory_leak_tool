@@ -15,6 +15,7 @@ ReleaseForm delete_form_of(BlockKind kind) {
         case BlockKind::new_scalar:
         case BlockKind::malloc_block:
         case BlockKind::aligned_malloc_block:
+        case BlockKind::heap_block:
             break;
     }
     return ReleaseForm::delete_scalar;
@@ -36,6 +37,11 @@ bool is_operator_new(BlockKind kind) { return kind >= BlockKind::new_scalar; }
 
 bool is_operator_delete(ReleaseForm form) { return form >= ReleaseForm::delete_scalar; }
 
+bool uses_heap_api(BlockKind kind, ReleaseForm form) {
+    return kind == BlockKind::heap_block || form == ReleaseForm::heap_free_call ||
+           form == ReleaseForm::heap_realloc_call;
+}
+
 PairStatus check_pair(BlockKind kind, ReleaseForm form) {
     if (is_operator_new(kind) && is_operator_delete(form)) {
         return delete_form_of(kind) == form ? PairStatus::match : PairStatus::mismatch;
@@ -53,6 +59,8 @@ const char* name_of(BlockKind kind) {
             return "malloc";
         case BlockKind::aligned_malloc_block:
             return "_aligned_malloc";
+        case BlockKind::heap_block:
+            return "HeapAlloc";
         case BlockKind::new_scalar:
             return "new";
         case BlockKind::new_array:
@@ -73,6 +81,10 @@ const char* name_of(ReleaseForm form) {
             return "realloc";
         case ReleaseForm::aligned_free_call:
             return "_aligned_free";
+        case ReleaseForm::heap_free_call:
+            return "HeapFree";
+        case ReleaseForm::heap_realloc_call:
+            return "HeapReAlloc";
         case ReleaseForm::delete_scalar:
             return "delete";
         case ReleaseForm::delete_array:

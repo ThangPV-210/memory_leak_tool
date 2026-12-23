@@ -10,6 +10,7 @@ add_executable(mlt_unit_tests
   fill_tracker_test.cpp
   formatter_test.cpp
   freed_table_test.cpp
+  heap_table_test.cpp
   iat_patch_test.cpp
   option_parser_test.cpp
   ptr_table_test.cpp
