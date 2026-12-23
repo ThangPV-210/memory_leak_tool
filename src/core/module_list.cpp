@@ -2,6 +2,7 @@
 
 #include <intrin.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace mlt::core {
@@ -33,7 +34,7 @@ ModuleEntry* ModuleList::add(const ModuleIdentity& identity, std::string_view pa
     for (std::size_t index = 0; index < count; ++index) {
         ModuleEntry& entry = at(index);
         if (is_same_module(entry.identity, identity) && entry.path == path) {
-            entry.is_loaded.store(true, std::memory_order_release);
+            activate(entry);
             return &entry;
         }
     }
@@ -49,7 +50,13 @@ ModuleEntry* ModuleList::add(const ModuleIdentity& identity, std::string_view pa
     std::memcpy(kept_path, path.data(), path.size());
     entry->identity = identity;
     entry->path = {kept_path, path.size()};
-    entry->is_loaded.store(true, std::memory_order_relaxed);
+    if (mark_shared_addresses(*entry, count)) {
+        // Past the last number the frames of such modules only show their addresses.
+        entry->generation =
+            std::min(generation_count_.load(std::memory_order_relaxed) + 1, unknown_generation);
+        generation_count_.store(entry->generation, std::memory_order_release);
+    }
+    activate(*entry);
     entry_count_.store(count + 1, std::memory_order_release);
     return entry;
 }
@@ -72,6 +79,54 @@ ModuleEntry* ModuleList::find_loaded(std::uintptr_t address) const {
         }
     }
     return nullptr;
+}
+
+const void* ModuleList::tag_frame(const void* frame) const {
+    const auto address = reinterpret_cast<std::uintptr_t>(frame);
+    const ModuleEntry* const entry = find_loaded(address);
+    if (entry == nullptr || entry->generation == 0) {
+        return frame;
+    }
+    return reinterpret_cast<const void*>(
+        address | (static_cast<std::uintptr_t>(entry->generation) << generation_shift));
+}
+
+ModuleEntry* ModuleList::find_module(const void* frame) const {
+    const std::uint32_t generation = generation_of(frame);
+    if (generation == unknown_generation) {
+        return nullptr;
+    }
+    const std::uintptr_t address = address_of(frame);
+    const std::size_t count = size();
+    for (std::size_t index = 0; index < count; ++index) {
+        ModuleEntry& entry = at(index);
+        if (entry.generation == generation && address - entry.identity.base < entry.identity.size) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+void ModuleList::activate(ModuleEntry& entry) {
+    entry.is_loaded.store(true, std::memory_order_release);
+    if (entry.shares_addresses) {
+        swap_count_.fetch_add(1, std::memory_order_release);
+    }
+}
+
+bool ModuleList::mark_shared_addresses(ModuleEntry& entry, std::size_t count) {
+    const ModuleIdentity& added = entry.identity;
+    bool is_shared = false;
+    for (std::size_t index = 0; index < count; ++index) {
+        ModuleEntry& earlier = at(index);
+        const ModuleIdentity& other = earlier.identity;
+        if (added.base < other.base + other.size && other.base < added.base + added.size) {
+            earlier.shares_addresses = true;
+            is_shared = true;
+        }
+    }
+    entry.shares_addresses = is_shared;
+    return is_shared;
 }
 
 ModuleEntry& ModuleList::at(std::size_t index) const {

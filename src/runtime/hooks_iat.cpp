@@ -555,6 +555,12 @@ void hook_module(HMODULE module, std::wstring_view wide_path) {
     const std::string_view path = to_utf8(wide_path, path_buffer);
     core::ModuleEntry* const entry = add_module(module, path);
     const bool is_system = is_system_path(wide_path);
+    if (entry != nullptr) {
+        entry->is_system = is_system;
+    }
+    if (module == mlt_module) {
+        return;
+    }
     if (!hooks_system_modules && is_system) {
         patch_record_drops(module);
         return;
@@ -628,9 +634,6 @@ void hook_loaded_modules() {
         return;
     }
     for (DWORD index = 0; index < module_count; ++index) {
-        if (modules[index] == mlt_module) {
-            continue;
-        }
         wchar_t path[max_path_length];
         // A path that does not fit is cut, and counts as one outside the Windows directory.
         const DWORD length = GetModuleFileNameW(modules[index], path, max_path_length);

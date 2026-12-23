@@ -7,6 +7,7 @@
 #include "core/module_list.h"
 #include "test_allocator.h"
 
+using mlt::core::address_of;
 using mlt::core::ModuleEntry;
 using mlt::core::ModuleIdentity;
 using mlt::core::ModuleList;
@@ -100,6 +101,37 @@ TEST(ModuleList, KeepsOtherBuildsApart) {
     }
     list.modules.add(identity, "other.dll");
     EXPECT_EQ(list.modules.size(), ++expected_count);
+}
+
+TEST(ModuleList, TellsModulesAtSharedAddressesApart) {
+    TestList list;
+    const ModuleIdentity first = identity_at(base_of(4));
+    ModuleIdentity second = identity_at(base_of(3));
+    second.size = 2 * image_size;
+    const auto* const frame = reinterpret_cast<const void*>(base_of(4) + 16);
+    const ModuleEntry* const first_entry = list.modules.add(first, "first.dll");
+    list.modules.add(identity_at(base_of(5)), "neighbour.dll");
+    EXPECT_FALSE(list.modules.has_replaced_modules());
+    EXPECT_EQ(list.modules.tag_frame(frame), frame);
+    EXPECT_EQ(list.modules.swap_count(), 0u);
+
+    list.modules.mark_unloaded(first.base);
+    const ModuleEntry* const second_entry = list.modules.add(second, "second.dll");
+    EXPECT_TRUE(list.modules.has_replaced_modules());
+    EXPECT_EQ(list.modules.swap_count(), 1u);
+    const void* const second_frame = list.modules.tag_frame(frame);
+    EXPECT_NE(second_frame, frame);
+    EXPECT_EQ(address_of(second_frame), address_of(frame));
+    EXPECT_EQ(list.modules.find_module(second_frame), second_entry);
+    // Tagged while the first module was loaded, so not at all.
+    EXPECT_EQ(list.modules.find_module(frame), first_entry);
+
+    list.modules.mark_unloaded(second.base);
+    list.modules.add(first, "first.dll");
+    EXPECT_EQ(list.modules.swap_count(), 2u);
+    EXPECT_EQ(list.modules.tag_frame(frame), frame);
+    EXPECT_EQ(list.modules.find_module(second_frame), second_entry);
+    EXPECT_EQ(list.modules.size(), 3u);
 }
 
 TEST(ModuleList, FailsWithoutMemory) {

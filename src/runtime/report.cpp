@@ -157,34 +157,17 @@ void put_hex(core::Formatter& out, std::uint64_t value) {
     }
 }
 
-// Raw module+0xOFFSET form; needs no DbgHelp, so it is safe under the loader lock.
+// Raw module+0xOFFSET form; needs neither DbgHelp nor the loader.
 void put_frame(core::Formatter& out, const void* frame) {
-    const auto address = reinterpret_cast<std::uintptr_t>(frame);
-    HMODULE module = nullptr;
-    wchar_t path[MAX_PATH];
-    DWORD path_length = 0;
-    if (GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            static_cast<LPCWSTR>(frame), &module)) {
-        path_length = GetModuleFileNameW(module, path, MAX_PATH);
-    }
-    if (path_length == 0 || path_length >= MAX_PATH) {
+    const std::uintptr_t address = core::address_of(frame);
+    const core::ModuleEntry* const module = module_list().find_module(frame);
+    if (module == nullptr) {
         put_hex(out, address);
         return;
     }
-    DWORD name_start = 0;
-    for (DWORD index = 0; index < path_length; ++index) {
-        if (path[index] == L'\\' || path[index] == L'/') {
-            name_start = index + 1;
-        }
-    }
-    char name[MAX_PATH * 3];
-    const int name_length = WideCharToMultiByte(CP_UTF8, 0, path + name_start,
-                                                static_cast<int>(path_length - name_start), name,
-                                                static_cast<int>(sizeof(name)), nullptr, nullptr);
-    out.put({name, static_cast<std::size_t>(name_length)});
+    out.put(core::file_name_of(module->path));
     out.put('+');
-    put_hex(out, address - reinterpret_cast<std::uintptr_t>(module));
+    put_hex(out, address - module->identity.base);
 }
 
 const char* file_name_of(const char* path) {

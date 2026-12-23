@@ -5,6 +5,7 @@
 #include <new>
 
 #include "core/stack_depot.h"
+#include "runtime/modules.h"
 #include "runtime/registry.h"
 #include "runtime/shutdown_lock.h"
 #include "runtime/stack_walk.h"
@@ -60,6 +61,12 @@ std::uint32_t capture_stack(const void* caller) {
     const std::uint32_t depth = available < capture_depth ? available : capture_depth;
     if (depth == 0) {
         return core::invalid_stack_id;
+    }
+    const core::ModuleList& modules = module_list();
+    if (modules.has_replaced_modules()) {
+        for (std::uint32_t index = first; index < first + depth; ++index) {
+            frames[index] = modules.tag_frame(frames[index]);
+        }
     }
     // Almost every stack is known already, so most calls never take the lock.
     const std::uint32_t known_id = depot->find(frames + first, depth);

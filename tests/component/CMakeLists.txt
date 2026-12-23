@@ -583,6 +583,17 @@ endforeach()
 add_mlt_scenario(late_load SOURCES late_load.cpp PASS_REGEX "TODO")
 add_dependencies(scenario_late_load late_load_plugin)
 
+# The final report names the source line of each version, though both had one path and address.
+foreach(version first second)
+  add_library(${version}_version_plugin SHARED replaced_plugin.cpp)
+  target_link_libraries(${version}_version_plugin PRIVATE mlt_compile_options)
+  target_link_options(${version}_version_plugin PRIVATE /BASE:0x7ff610000000 /DYNAMICBASE:NO)
+  keep_pdb(${version}_version_plugin)
+endforeach()
+target_compile_definitions(second_version_plugin PRIVATE SECOND_VERSION)
+add_mlt_scenario(replaced_dll SOURCES replaced_dll.cpp PASS_REGEX "TODO")
+add_dependencies(scenario_replaced_dll first_version_plugin second_version_plugin)
+
 # Functions that the program looks up itself, by name, by ordinal or through the delay-load helper.
 add_mlt_scenario(looked_up_functions SOURCES looked_up_functions.cpp PASS_REGEX "TODO")
 add_mlt_scenario(delay_load_heap SOURCES delay_load_heap.cpp LIBRARIES OneCore_apiset.lib delayimp
