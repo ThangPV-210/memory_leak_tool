@@ -56,8 +56,8 @@ int main() {
     HeapDestroy(dead_heap);
     block = HeapAlloc(heap, 0, 88);
     check_refused(HeapFree(dead_heap, 0, block));
-    check_alive(heap, block);
 
+    // The last block was never freed, so it must still be listed as a leak.
     HeapFree(other_heap, 0, mlt::test::kept_block);
     mlt_report();
     return mlt::test::finish();

@@ -1,3 +1,4 @@
+#include <objbase.h>
 #include <windows.h>
 
 #include <cstdlib>
@@ -15,7 +16,7 @@ int main() {
     std::memset(text, 'a', sizeof(text) - 1);
     mlt::test::keep(_strdup(text));
     // The same for the HeapAlloc inside a Windows DLL.
-    mlt::test::keep(LocalAlloc(LMEM_FIXED, 4567));
+    mlt::test::keep(CoTaskMemAlloc(4567));
 
     // Makes mlt's own tables grow, which frees blocks of its private heap under its locks.
     {

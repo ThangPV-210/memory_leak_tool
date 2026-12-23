@@ -427,7 +427,7 @@ set_tests_properties(component.heap_destroy_system PROPERTIES TIMEOUT 60
 add_mlt_scenario(heap_native_api SOURCES heap_native_api.cpp LIBRARIES ntdll.lib
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}heap_native_api.cpp[(]16[)]: warning MLT001: 24 bytes in 1 blocks .*SCENARIO OK")
 # Seven calls on a heap that does not own the block, or with free and realloc on a private heap's block.
-set(wrong_heap_regex "${clean_header}")
+set(wrong_heap_regex "==== mlt: 1 leak groups, 1 blocks, 88 bytes ====${location}heap_wrong_heap.cpp[(]57[)]: warning MLT001: 88 bytes in 1 blocks [^\n]*\n    heap_wrong_heap.cpp[(]57[)] main")
 foreach(entry "31;40;HeapAlloc;HeapFree"
               "35;48;HeapAlloc;HeapFree"
               "39;56;HeapAlloc;HeapReAlloc"
@@ -455,16 +455,16 @@ add_mlt_scenario(heap_exceptions SOURCES heap_exceptions.cpp LIBRARIES global_pl
 # Only the block whose nested HeapReAlloc failed is still alive and tracked.
 add_mlt_scenario(heap_nested_call SOURCES heap_nested_call.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n.*SCENARIO OK")
-add_mlt_scenario(heap_once SOURCES heap_once.cpp
-  PASS_REGEX "==== mlt: 2 leak groups, 2 blocks, 3,579 bytes ====\n.*heap_once.cpp[(]12[)] main\n.*heap_once.cpp[(]11[)] main\n.*SCENARIO OK")
+add_mlt_scenario(heap_once SOURCES heap_once.cpp LIBRARIES ole32.lib
+  PASS_REGEX "==== mlt: 2 leak groups, 2 blocks, 3,579 bytes ====\n.*heap_once.cpp[(]13[)] main\n.*heap_once.cpp[(]12[)] main\n.*SCENARIO OK")
 # With Windows modules hooked too, malloc reaches the hooks of ucrtbase's own HeapAlloc import.
 add_test(NAME component.heap_once_system COMMAND scenario_heap_once)
 set_tests_properties(component.heap_once_system PROPERTIES TIMEOUT 60
   ENVIRONMENT "MLT_OPTIONS=hook_system_modules=1:max_groups=0"
-  PASS_REGULAR_EXPRESSION "heap_once.cpp[(]12[)]: warning MLT001: 2,345 bytes in 1 blocks .*heap_once.cpp[(]11[)]: warning MLT001: 1,234 bytes in 1 blocks .*SCENARIO OK"
-  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;could not hook;error MLT;heap_once.cpp[(]1[68][)];1,234 bytes[^=]*1,234 bytes")
+  PASS_REGULAR_EXPRESSION "heap_once.cpp[(]13[)]: warning MLT001: 2,345 bytes in 1 blocks .*heap_once.cpp[(]12[)]: warning MLT001: 1,234 bytes in 1 blocks .*SCENARIO OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;could not hook;error MLT;heap_once.cpp[(]1[79][)];1,234 bytes[^=]*1,234 bytes")
 add_mlt_scenario(heap_threads SOURCES heap_threads.cpp
-  PASS_REGEX "==== mlt: 1 leak groups, 400 blocks, 9,600 bytes ====${location}heap_threads.cpp[(]27[)]: warning MLT001: 9,600 bytes in 400 blocks .*SCENARIO OK")
+  PASS_REGEX "==== mlt: 2 leak groups, 1,200 blocks, 41,600 bytes ====${location}heap_threads.cpp[(]39[)]: warning MLT001: 32,000 bytes in 800 blocks .*${location}heap_threads.cpp[(]29[)]: warning MLT001: 9,600 bytes in 400 blocks .*SCENARIO OK")
 add_library(release_only_plugin SHARED release_only_plugin.cpp)
 target_link_libraries(release_only_plugin PRIVATE mlt_compile_options)
 keep_pdb(release_only_plugin)
