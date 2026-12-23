@@ -153,6 +153,23 @@ add_mlt_scenario(new_handler_exit SOURCES new_handler_exit.cpp LIBRARIES global_
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[(]s[)] to finish their destructors\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.cpp[(]19[)] plugin_leak_block <- new_handler_exit.cpp[(]28[)] main${location}new_handler_exit.cpp[(]30[)]: warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]\n    new_handler_exit.cpp[(]30[)] main\nSummary: "
   FAIL_REGEX "48 bytes" "64 bytes in" "report has no symbols")
 
+# lock_holder.h keeps one block in every registry shard, so it must pick shards as registry.cpp does.
+set(registry_source ${PROJECT_SOURCE_DIR}/src/runtime/registry.cpp)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${registry_source})
+file(READ ${registry_source} registry_code)
+string(REGEX REPLACE "//[^\n]*" "" registry_code "${registry_code}")
+string(FIND "${registry_code}" "hash = core::mix64(reinterpret_cast<std::uintptr_t>(ptr));" hash_position)
+string(FIND "${registry_code}" "return shards[hash >> (64 - shard_bits)];" index_position)
+if(NOT registry_code MATCHES "constexpr unsigned shard_bits = ([0-9]+);"
+   OR hash_position EQUAL -1 OR index_position EQUAL -1)
+  message(FATAL_ERROR "registry.cpp picks shards in a new way; update shard_of in lock_holder.h and this check")
+endif()
+set(registry_shard_bits ${CMAKE_MATCH_1})
+function(use_lock_holder target)
+  target_include_directories(${target} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  target_compile_definitions(${target} PRIVATE MLT_SHARD_BITS=${registry_shard_bits})
+endfunction()
+
 # ExitProcess kills a worker that holds an mlt lock, so the snapshot replaces the exit report.
 # The plugin prints SCENARIO OK after its destructor malloced and freed through the orphaned lock.
 # The plugin that imports mlt.dll detaches before it, the other one after it.
@@ -164,6 +181,7 @@ foreach(suffix "" _mlt_import)
   target_link_libraries(scenario_orphan_lock_exit${suffix} PRIVATE orphan_lock_plugin${suffix}
     mlt::mlt mlt_compile_options)
   keep_pdb(scenario_orphan_lock_exit${suffix})
+  use_lock_holder(scenario_orphan_lock_exit${suffix})
   foreach(lock depot shard)
     set(test_name component.orphan_${lock}_lock_exit${suffix})
     add_test(NAME ${test_name}
@@ -201,6 +219,7 @@ target_link_libraries(scenario_delay_load_exit PRIVATE mlt::mlt delayimp mlt_com
 target_link_options(scenario_delay_load_exit PRIVATE /DELAYLOAD:mlt.dll)
 add_dependencies(scenario_delay_load_exit global_plugin)
 keep_pdb(scenario_delay_load_exit)
+use_lock_holder(scenario_delay_load_exit)
 foreach(name unjoined_thread_exit held_lock_exit delay_load_exit)
   set(exit_message "exit report waits for 1 DLL")
   if(name STREQUAL delay_load_exit)
