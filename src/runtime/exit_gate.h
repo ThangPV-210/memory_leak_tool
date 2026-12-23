@@ -13,11 +13,15 @@ constexpr std::size_t cache_line_size = 64;
 // One cache line per slot, so threads do not contend on a shared counter.
 struct alignas(cache_line_size) HookSlot {
     std::atomic<int> active_calls{0};
-    char padding[cache_line_size - sizeof(std::atomic<int>)] = {};
+    // Calls between try_enter_hook and leave_record_hook.
+    std::atomic<int> active_record_calls{0};
+    char padding[cache_line_size - 2 * sizeof(std::atomic<int>)] = {};
 };
 
 extern HookSlot hook_slots[hook_slot_count];
 extern std::atomic<DWORD> exiting_thread_id;
+// Set with exiting_thread_id, or alone by close_record_gate.
+extern std::atomic<DWORD> record_gate_thread_id;
 
 inline HookSlot& current_hook_slot() {
     // Windows thread ids are multiples of 4.
@@ -40,30 +44,35 @@ inline HookSlot& enter_hook() {
 
 // For hooks in Windows DLLs, whose caller may own a lock the exit needs: never holds the thread.
 // Null once another thread is exiting; the caller must then log its change instead.
-// Between this and leave_hook only mlt locks may be taken, so close_exit_gate never waits long.
+// Between this and leave_record_hook only mlt locks may be taken, so closing never waits long.
 inline HookSlot* try_enter_hook() {
     const auto is_shut_out = [] {
-        const DWORD exiting_thread = exiting_thread_id;
+        const DWORD exiting_thread = record_gate_thread_id;
         return exiting_thread != 0 && exiting_thread != GetCurrentThreadId();
     };
     if (is_shut_out()) {
         return nullptr;
     }
     HookSlot& slot = current_hook_slot();
-    ++slot.active_calls;
-    // The gate may have closed before this thread was counted.
+    // Counted before the gate is read again; the closing thread does both in the other order.
+    ++slot.active_record_calls;
     if (is_shut_out()) {
-        --slot.active_calls;
+        --slot.active_record_calls;
         return nullptr;
     }
     return &slot;
 }
 
 inline void leave_hook(HookSlot& slot) { --slot.active_calls; }
+inline void leave_record_hook(HookSlot& slot) { --slot.active_record_calls; }
 
 bool holds_loader_lock();
 
 // False when threads other than the caller are still inside a hook after one second.
 bool close_exit_gate(bool caller_in_hook);
+
+// Turns away only the hooks in Windows DLLs, so no thread is held. ExitProcess then kills none of
+// them inside a registry lock. False when a call is still running at the deadline.
+bool close_record_gate(ULONGLONG deadline);
 
 }  // namespace mlt::runtime

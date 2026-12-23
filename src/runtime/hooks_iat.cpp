@@ -309,21 +309,21 @@ template <std::size_t crt>
 }
 
 // These end the process without the exe's exit report, so mlt.dll prints it when it detaches.
-void prepare_process_end() {
+void prepare_end_hook() {
     if (release_reentry_guard()) {
         leave_hook(current_hook_slot());
     }
-    arm_exit_trap();
+    prepare_process_end();
 }
 
 template <std::size_t crt, ExitFn CrtFunctions::* end_process>
 [[noreturn]] void __cdecl hooked_quick_end(int status) {
-    prepare_process_end();
+    prepare_end_hook();
     (real_crt[crt].*end_process)(status);
 }
 
 [[noreturn]] void WINAPI hooked_exit_process(UINT status) {
-    prepare_process_end();
+    prepare_end_hook();
     real_exit_process(status);
 }
 

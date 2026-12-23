@@ -929,6 +929,14 @@ set_tests_properties(component.windows_dll_late_lock_resumed PROPERTIES
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;printing a snapshot;MLT00[2-9]: ")
 set_tests_properties(component.windows_dll_late_lock component.windows_dll_late_lock_resumed
   PROPERTIES TIMEOUT 60)
+# ExitProcess kills a thread that frees in a Windows DLL, which must not hold a registry lock then.
+add_mlt_scenario(windows_dll_end_process SOURCES windows_dll_end_process.cpp
+  LIBRARIES windows_plugin
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] process ended without running atexit[;] report has no symbols\n[[]mlt[]] active: .*24 bytes in 1 blocks "
+  FAIL_REGEX "printing a snapshot" "exit report skipped" "provisional")
+use_lock_holder(scenario_windows_dll_end_process)
+add_dependencies(scenario_windows_dll_end_process dll_main_plugin)
+set_tests_properties(component.windows_dll_end_process PROPERTIES TIMEOUT 60)
 # A DLL destructor waits for a lock that a killed thread holds, so Windows ends the process at once.
 # mlt then prints the report it took before the destructors, which still lists the 48 B block.
 add_library(lock_waiting_plugin SHARED lock_waiting_plugin.cpp)

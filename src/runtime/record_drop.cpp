@@ -76,7 +76,7 @@ void drop_record(const void* ptr) {
         return;
     }
     untrack_block(ptr);
-    leave_hook(*slot);
+    leave_record_hook(*slot);
 }
 
 ResizedBlock begin_resize(const void* ptr) {
@@ -90,7 +90,7 @@ ResizedBlock begin_resize(const void* ptr) {
         return old_block;
     }
     old_block.was_tracked = untrack_block(ptr, &old_block.record);
-    leave_hook(*slot);
+    leave_record_hook(*slot);
     return old_block;
 }
 
@@ -113,7 +113,7 @@ void end_resize(const ResizedBlock& old_block, const void* ptr, const void* move
         return;
     }
     track_block(block, block_size, record.stack_id, record.kind, record.heap_id);
-    leave_hook(*slot);
+    leave_record_hook(*slot);
 }
 
 void apply_open_late_drops(const void* tracked_ptr) {

@@ -1064,6 +1064,19 @@ void prepare_exit_symbols() {
     exit_symbols_ready = true;
 }
 
+void arm_exit_trap_until(ULONGLONG deadline) {
+    const ReentryGuard guard;
+    if (exit_report_state == ExitReportState::printed || !runtime_state().is_active ||
+        process_is_exiting()) {
+        return;
+    }
+    if (!exit_report_done && !exit_snapshot_taken && wait_for_late_drop_lock(deadline) &&
+        wait_for_registry_locks(deadline) && wait_for_depot_lock(deadline)) {
+        take_exit_snapshot([] { return format_raw_report({false, false, &exit_snapshot}); });
+    }
+    set_report_trap();
+}
+
 }  // namespace
 
 void prepare_at_start() {
@@ -1082,18 +1095,15 @@ void on_exit_called() {
     }
 }
 
-void arm_exit_trap() {
-    const ReentryGuard guard;
-    if (exit_report_state == ExitReportState::printed || !runtime_state().is_active ||
-        process_is_exiting()) {
-        return;
-    }
+void arm_exit_trap() { arm_exit_trap_until(GetTickCount64() + longest_lock_wait_ms); }
+
+void prepare_process_end() {
     const ULONGLONG deadline = GetTickCount64() + longest_lock_wait_ms;
-    if (!exit_report_done && !exit_snapshot_taken && wait_for_late_drop_lock(deadline) &&
-        wait_for_registry_locks(deadline) && wait_for_depot_lock(deadline)) {
-        take_exit_snapshot([] { return format_raw_report({false, false, &exit_snapshot}); });
+    arm_exit_trap_until(deadline);
+    // Not before the snapshot: a thread that applies the log could be killed with its lock.
+    if (runtime_state().is_active && !process_is_exiting()) {
+        close_record_gate(deadline);
     }
-    set_report_trap();
 }
 
 void write_exit_report() {

@@ -18,6 +18,8 @@ void prepare_at_start();
 void on_exit_called();
 // Keeps a report to print in case Windows ends the process for a lock that a killed thread held.
 void arm_exit_trap();
+// Also keeps threads in Windows DLLs from dying with an mlt lock; the process must end right after.
+void prepare_process_end();
 // Runs once from the exe's lifetime object; defers printing while user DLL destructors are pending.
 void write_exit_report();
 // DLL_PROCESS_DETACH fallback when the exit report never ran: module+0xOFFSET frames, no DbgHelp.
