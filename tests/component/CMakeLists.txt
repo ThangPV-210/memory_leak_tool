@@ -595,7 +595,7 @@ foreach(plugin late_load_dependency late_load_plugin)
   target_link_libraries(${plugin} PRIVATE mlt_compile_options)
   keep_pdb(${plugin})
 endforeach()
-add_mlt_scenario(late_load SOURCES late_load.cpp PASS_REGEX "TODO")
+add_mlt_scenario(late_load SOURCES late_load.cpp PASS_REGEX "==== mlt: 6 leak groups, 6 blocks, 621 bytes ====${location}late_load_dependency.cpp[(]14[)]: warning MLT001: 106 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_load_dependency.cpp[(](8|10)[)]: warning MLT001: 105 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_load_plugin.cpp[(]20[)]: warning MLT001: 104 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_load_plugin.cpp[(]19[)]: warning MLT001: 103 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_load_plugin.cpp[(]28[)]: warning MLT001: 102 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_load_plugin.cpp[(](12|14)[)]: warning MLT001: 101 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
 add_dependencies(scenario_late_load late_load_plugin)
 
 # The final report names the source line of each version, though both had one path and address.
@@ -606,7 +606,7 @@ foreach(version first second)
   keep_pdb(${version}_version_plugin)
 endforeach()
 target_compile_definitions(second_version_plugin PRIVATE SECOND_VERSION)
-add_mlt_scenario(replaced_dll SOURCES replaced_dll.cpp PASS_REGEX "TODO")
+add_mlt_scenario(replaced_dll SOURCES replaced_dll.cpp PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}replaced_plugin.cpp[(]8[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: .*SCENARIO OK\n.*==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}replaced_plugin.cpp[(]6[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*${location}replaced_plugin.cpp[(]8[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: ")
 add_dependencies(scenario_replaced_dll first_version_plugin second_version_plugin)
 
 # Threads load and unload DLLs while reports run.
@@ -617,12 +617,12 @@ set_tests_properties(component.late_load_loop PROPERTIES TIMEOUT 60)
 
 # The exit report waits for the destructors of a late DLL, unless it is gone by then.
 add_mlt_scenario(late_global_exit SOURCES late_global_exit.cpp
-  PASS_REGEX "TODO"
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_global_exit.cpp[(]25[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: "
   FAIL_REGEX "48 bytes" "report has no symbols")
 add_dependencies(scenario_late_global_exit global_plugin)
 add_test(NAME component.late_global_unloaded COMMAND scenario_late_global_exit unload)
 set_tests_properties(component.late_global_unloaded PROPERTIES
-  PASS_REGULAR_EXPRESSION "TODO"
+  PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_global_exit.cpp[(]25[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: "
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;48 bytes;waits for;report has no symbols")
 
 # The release CRT comes with a DLL of a debug program here, and the other way round.
@@ -632,13 +632,13 @@ keep_pdb(other_crt_plugin)
 set_target_properties(other_crt_plugin PROPERTIES
   MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<NOT:$<CONFIG:Debug>>:Debug>DLL")
 static_crt_warning(warning static_crt_leak_plugin.dll)
-add_mlt_scenario(late_kinds SOURCES late_kinds.cpp PASS_REGEX "TODO")
+add_mlt_scenario(late_kinds SOURCES late_kinds.cpp PASS_REGEX "${warning}==== mlt: 2 leak groups, 2 blocks, 211 bytes [(]incomplete[)] ====${location}late_load_dependency.cpp[(]14[)]: warning MLT001: 106 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_load_dependency.cpp[(](8|10)[)]: warning MLT001: 105 bytes in 1 blocks [^\n]*\n[^\n]*\n${incomplete_summary}SCENARIO OK")
 add_dependencies(scenario_late_kinds other_crt_plugin static_crt_leak_plugin)
 
 # Functions that the program looks up itself, by name, by ordinal or through the delay-load helper.
-add_mlt_scenario(looked_up_functions SOURCES looked_up_functions.cpp PASS_REGEX "TODO")
+add_mlt_scenario(looked_up_functions SOURCES looked_up_functions.cpp PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 216 bytes ====${location}looked_up_functions.cpp[(]56[)]: warning MLT001: 73 bytes in 1 blocks [^\n]*\n[^\n]*${location}looked_up_functions.cpp[(]55[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*${location}looked_up_functions.cpp[(]54[)]: warning MLT001: 71 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
 add_mlt_scenario(delay_load_heap SOURCES delay_load_heap.cpp LIBRARIES OneCore_apiset.lib delayimp
-  PASS_REGEX "TODO")
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 81 bytes ====${location}delay_load_heap.cpp[(]8[)]: warning MLT001: 81 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
 target_link_options(scenario_delay_load_heap PRIVATE /DELAYLOAD:api-ms-win-core-heap-l1-1-0.dll)
 
 # Once two layer versions are seen, only pairs of new and delete are certain among plain blocks.
