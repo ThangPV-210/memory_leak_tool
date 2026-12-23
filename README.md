@@ -350,12 +350,17 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   `printing a snapshot ...` ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác
   free sau đó, và bị cắt ở 1 MiB. Không có debug CRT thì hết 1 giây vẫn in báo cáo muộn như thường.
 - DLL nằm dưới `C:\Windows` chỉ được gỡ hoặc cập nhật bản ghi khi nó free hay realloc khối của chương trình. Khối do nó
-  tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`.
+  tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`. mlt thấy `free`, `realloc`,
+  `_recalloc`, `_expand`, `_aligned_free`, `_aligned_realloc`, `_free_dbg`, `_realloc_dbg`, `HeapFree`, `HeapReAlloc` và
+  `HeapDestroy` của nó; không thấy các hàm hiếm hơn như `_aligned_recalloc` và `_aligned_offset_realloc`.
 - Cửa chặn không giữ thread đang ở trong DLL của Windows, vì thread đó có thể cầm khoá mà process cần để thoát. Sau khi
   cửa đóng, mỗi lần thread đó free, realloc hoặc huỷ heap được ghi vào một bảng 65.536 ô, không khoá và không chờ. mlt
   làm theo bảng này trước khi ghi hay gỡ bản ghi khác và trước khi in báo cáo, nên khối đã free không thành leak giả.
-  Mỗi ô chỉ dùng một lần và tốn 64 byte khi được ghi tới. Bảng đầy thì báo cáo có dòng `[mlt] other threads freed more
+  Mỗi ô chỉ dùng một lần và tốn 64 byte RAM khi được ghi tới, nhưng cả 4 MiB của bảng được tính vào bộ nhớ đã cam kết
+  (commit) của chương trình ngay từ lúc khởi động. Bảng đầy thì báo cáo có dòng `[mlt] other threads freed more
   than 65,536 blocks ...`: vài leak trong đó có thể là giả, và `MLT003` bị tắt một phần như khi có DLL chưa được hook.
+  Nếu một thread bị treo (`SuspendThread`) đúng lúc nó đang giữ khóa của bảng này, thread đang thoát chờ tối đa 1 giây rồi
+  chạy tiếp mà không làm theo bảng nữa; báo cáo khi đó có dòng `[mlt] a stopped thread holds an mlt lock ...`.
 - Thread chết ngay trong lời gọi CRT đã hook (`ExitThread` trong new handler, `TerminateThread`) vẫn bị
   tính là đang dở, nên lúc thoát mlt chờ đủ 1 giây.
 - Cửa chặn đó không phủ module không được hook (module hệ thống, module bị bỏ
@@ -374,7 +379,7 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - Vẫn có thể mất báo cáo khi có lock không ai trả, nếu process kết thúc bằng đường mlt không thấy: `_exit`,
   `quick_exit` hay `ExitProcess` gọi từ DLL bị bỏ qua với `could not hook`, hoặc qua con trỏ lấy trước khi
   `mlt.dll` nạp hay lấy bằng `LdrGetProcedureAddress`. Với exe không có object thoát của `mlt_lifetime` thì
-  cả `exit` cũng vậy.
+  `exit` gọi theo các kiểu đó cũng vậy; `return` từ `main` và `exit` do chính exe gọi vẫn có bản tạm.
 - Khi `stderr` là socket mà đầu kia không đọc, việc ghi bản tạm không có giới hạn 1 giây như với pipe, nên
   chương trình có thể đứng lúc thoát.
 - Thoát bằng `ExitProcess`, `_exit`, `_Exit`, `quick_exit` lâu gần gấp đôi khi có rất nhiều stack, vì mlt chụp
@@ -427,7 +432,8 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   Callback đó gọi `exit` thì vẫn ổn, vì `exit` cũng được hook.
 - Module không hook trọn được (ghi IAT lỗi hoặc import chưa gắn, ví dụ trang IAT có quyền
   execute khi process bật ACG) bị bỏ cả module và in `[mlt] could not hook <path>`. Leak của module
-  đó không được báo, còn khối đã track mà nó free có thể bị báo leak giả. Dòng này cũng ra cửa sổ Debug,
+  đó không được báo, còn khối đã track mà nó free có thể bị báo leak giả, và `MLT003` bị tắt một phần. DLL của Windows
+  ghi IAT lỗi cũng vậy. Dòng này cũng ra cửa sổ Debug,
   trừ khi đặt `debugger_output=0`.
 - `MLT005` dựa vào tên hàm trong bảng import: phần khởi động của CRT tĩnh cần `GetACP`, `GetOEMCP`,
   `GetCPInfo`, `IsValidCodePage`, còn của CRT dùng chung cần `_initterm`. Đây là suy đoán nên câu cảnh báo

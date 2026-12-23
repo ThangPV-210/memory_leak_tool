@@ -1,5 +1,7 @@
 #include "runtime/record_drop.h"
 
+#include <atomic>
+
 #include "runtime/exit_gate.h"
 #include "runtime/heap_ids.h"
 #include "runtime/registry.h"
@@ -13,6 +15,20 @@ namespace {
 
 // Taken before any other mlt lock that the log needs.
 SRWLOCK late_lock = SRWLOCK_INIT;
+constexpr ULONGLONG longest_late_lock_wait_ms = 1000;
+// The last caller gave up waiting; later ones only try once, until one gets the lock.
+std::atomic<bool> late_lock_stuck{false};
+
+// A suspended thread may own the lock for good, so a live process never waits for long.
+bool acquire_late_lock() {
+    if (process_is_exiting()) {
+        return acquire_lock(late_lock);
+    }
+    const ULONGLONG wait_ms = late_lock_stuck ? 0 : longest_late_lock_wait_ms;
+    const bool acquired = try_lock_until(late_lock, GetTickCount64() + wait_ms);
+    late_lock_stuck = !acquired;
+    return acquired;
+}
 
 struct RegistryTarget {
     bool erase(const void* ptr, core::AllocRecord& record) { return erase_record(ptr, &record); }
@@ -89,7 +105,7 @@ void end_resize(const ResizedBlock& old_block, const void* ptr, const void* move
 }
 
 void apply_open_late_drops(const void* tracked_ptr) {
-    if (!acquire_lock(late_lock)) {
+    if (!acquire_late_lock()) {
         return;
     }
     RegistryTarget target;
@@ -98,5 +114,21 @@ void apply_open_late_drops(const void* tracked_ptr) {
 }
 
 bool reclaim_late_drop_lock() { return reclaim_lock(late_lock); }
+
+void finish_late_drops() {
+    static bool is_finished = false;
+    if (is_finished) {
+        return;
+    }
+    is_finished = true;
+    RegistryTarget target;
+    late_drops.apply(target, nullptr);
+    late_drops.drop_unfinished();
+    late_lock_stuck = false;
+}
+
+bool wait_for_late_drop_lock(ULONGLONG deadline) { return wait_until_free(late_lock, deadline); }
+
+bool is_late_drop_lock_stuck() { return late_lock_stuck; }
 
 }  // namespace mlt::runtime

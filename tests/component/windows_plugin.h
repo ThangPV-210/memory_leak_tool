@@ -12,6 +12,11 @@ WINDOWS_PLUGIN_IMPORT void windows_free(void* block);
 WINDOWS_PLUGIN_IMPORT void windows_aligned_free(void* block);
 WINDOWS_PLUGIN_IMPORT void windows_free_dbg(void* block);
 WINDOWS_PLUGIN_IMPORT void* windows_realloc(void* block, std::size_t size);
+WINDOWS_PLUGIN_IMPORT void* windows_recalloc(void* block, std::size_t count, std::size_t size);
+WINDOWS_PLUGIN_IMPORT void* windows_expand(void* block, std::size_t size);
+WINDOWS_PLUGIN_IMPORT void* windows_aligned_realloc(void* block, std::size_t size,
+                                                    std::size_t alignment);
+WINDOWS_PLUGIN_IMPORT void* windows_realloc_dbg(void* block, std::size_t size);
 WINDOWS_PLUGIN_IMPORT void* windows_heap_alloc(HANDLE heap, SIZE_T size);
 WINDOWS_PLUGIN_IMPORT BOOL windows_heap_free(HANDLE heap, void* block);
 WINDOWS_PLUGIN_IMPORT void* windows_heap_realloc(HANDLE heap, DWORD flags, void* block,

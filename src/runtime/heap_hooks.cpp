@@ -211,17 +211,23 @@ std::uintptr_t WINAPI heap_destroy_dropping_records(HANDLE heap) {
         // Windows refuses to destroy the process heap, so its blocks stay.
         late_drops.add_heap(heap, core::LateDropState::heap_dying);
     }
-    const std::uintptr_t result = real_heap[provider].destroy(heap);
-    if (is_retired) {
-        const bool destroyed = was_destroyed<provider>(result);
-        // The gate may have closed during the real call.
-        slot = try_enter_hook();
-        if (slot == nullptr) {
-            late_drops.add_heap(heap, destroyed ? core::LateDropState::heap_destroyed
-                                                : core::LateDropState::heap_kept);
-        } else {
-            end_heap_destroy(heap, destroyed);
-            leave_hook(*slot);
+    bool destroyed = false;
+    std::uintptr_t result = 0;
+    __try {
+        // Raises for a handle that is no heap or no longer one.
+        result = real_heap[provider].destroy(heap);
+        destroyed = was_destroyed<provider>(result);
+    } __finally {
+        if (is_retired) {
+            // The gate may have closed during the real call.
+            slot = try_enter_hook();
+            if (slot == nullptr) {
+                late_drops.add_heap(heap, destroyed ? core::LateDropState::heap_destroyed
+                                                    : core::LateDropState::heap_kept);
+            } else {
+                end_heap_destroy(heap, destroyed);
+                leave_hook(*slot);
+            }
         }
     }
     return result;
