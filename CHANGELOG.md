@@ -11,7 +11,12 @@
   tracked and there is no warning yet, so the report can still say `0 leak groups` when they leak
 - DLLs loaded while the program runs are not tracked
 - `HeapAlloc` and `HeapFree` obtained through `GetProcAddress` are not seen; `LocalAlloc`,
-  `GlobalAlloc` and `VirtualAlloc` are not tracked
+  `GlobalAlloc` and `VirtualAlloc` are not tracked, and a `HeapAlloc` block given to `LocalFree` shows as
+  a false leak
+- A small block given back to the wrong heap is usually not reported and can still corrupt the heap:
+  once both heaps use the Low Fragmentation Heap for its size, `HeapValidate` accepts it
+- `HeapDestroy` takes longer the more blocks the whole program has live, up to about 16 ms with a million
+- A refused `HeapReAlloc` returns null even on a heap made with `HEAP_GENERATE_EXCEPTIONS`
 - In debug builds `HeapFree` of a `malloc` block on the process heap is not reported and still crashes
 - A second `_aligned_free` of a block can free another live `malloc` block that got the same memory,
   as it would without mlt

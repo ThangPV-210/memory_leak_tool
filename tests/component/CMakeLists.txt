@@ -616,3 +616,33 @@ add_mlt_scenario(heap_release_only SOURCES heap_release_only.cpp LIBRARIES relea
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 300,000 bytes ====${location}release_only_plugin.cpp[(]15[)]: warning MLT001: 300,000 bytes in 1 blocks .*SCENARIO OK")
 add_mlt_scenario(heap_stale_record SOURCES heap_stale_record.cpp
   PASS_REGEX "${clean_header}\nSummary: [^\n]*\nSCENARIO OK" FAIL_REGEX "MLT00")
+add_mlt_scenario(heap_stale_aligned SOURCES heap_stale_aligned.cpp
+  PASS_REGEX "SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+set(failed_calls_regex "${clean_header}")
+expect_error(failed_calls_regex heap_failed_calls.cpp 29
+  "MLT003: mismatched free of ${address} [(]56 B from HeapAlloc at heap_failed_calls.cpp[(]27[)], freed with HeapFree on a heap that does not own it[)]")
+expect_error(failed_calls_regex heap_failed_calls.cpp 32
+  "MLT003: mismatched free of ${address} [(]56 B from HeapAlloc at heap_failed_calls.cpp[(]27[)], freed with HeapReAlloc on a heap that does not own it[)]")
+expect_error(failed_calls_regex heap_failed_calls.cpp 42
+  "MLT003: mismatched free of ${address} [(]72 B from HeapAlloc at heap_failed_calls.cpp[(]41[)], freed with _aligned_free on a heap that does not own it[)]")
+add_mlt_scenario(heap_failed_calls SOURCES heap_failed_calls.cpp
+  PASS_REGEX "${failed_calls_regex}\nSummary: [^\n]* 3 errors\nSCENARIO OK")
+# The block of a heap whose end mlt missed stays listed; the malloc block shows that hooks still work.
+add_mlt_scenario(heap_destroy_raise SOURCES heap_destroy_raise.cpp
+  PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n.*SCENARIO OK")
+add_test(NAME component.heap_destroy_raise_dead COMMAND scenario_heap_destroy_raise dead)
+set_tests_properties(component.heap_destroy_raise_dead PROPERTIES
+  PASS_REGULAR_EXPRESSION "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n.*SCENARIO OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+add_test(NAME component.heap_destroy_raise_unseen COMMAND scenario_heap_destroy_raise unseen)
+set_tests_properties(component.heap_destroy_raise_unseen PROPERTIES
+  PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 72 bytes ====\n.*SCENARIO OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+# The killed thread still owns the lock that HeapDestroy takes in the DLL's detach.
+add_library(heap_detach_plugin SHARED heap_detach_plugin.cpp)
+target_link_libraries(heap_detach_plugin PRIVATE mlt_compile_options)
+add_mlt_scenario(heap_orphan_lock SOURCES heap_orphan_lock.cpp LIBRARIES heap_detach_plugin
+  PASS_REGEX "SCENARIO OK\n.*heap destroyed on detach\n")
+set_tests_properties(component.heap_stale_aligned component.heap_destroy_raise
+  component.heap_destroy_raise_dead component.heap_destroy_raise_unseen component.heap_orphan_lock
+  PROPERTIES TIMEOUT 30)
