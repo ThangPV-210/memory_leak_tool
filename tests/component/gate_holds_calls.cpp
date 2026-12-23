@@ -10,8 +10,8 @@ extern "C" __declspec(dllimport) void plugin_leak_block();
 
 namespace {
 
-// Well below the 2 seconds the gate holds a thread.
-constexpr DWORD held_ms = 300;
+// Between the 1 second a wrong wait takes off the hold and the 2 seconds of the whole hold.
+constexpr DWORD held_ms = 1100;
 
 struct LateCall {
     void (*run)(void* block);
