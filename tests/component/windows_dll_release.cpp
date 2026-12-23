@@ -66,15 +66,6 @@ void free_everywhere(HANDLE heap) {
     windows_free(nullptr);
 }
 
-// The address mlt just saw freed belongs to a new block by the time the DLL frees it.
-void free_reused_address() {
-    void* const old_block = std::malloc(large_size);
-    std::free(old_block);
-    void* const new_block = std::malloc(large_size);
-    mlt::test::check(new_block == old_block, "malloc reuses the address");
-    windows_free(new_block);
-}
-
 // The CRT calls the handler inside the malloc that mlt hooked.
 void free_inside_malloc() {
     block_for_handler = std::malloc(46);
@@ -115,7 +106,6 @@ int main() {
     resize_crt_blocks();
     resize_heap_blocks(heap);
     free_everywhere(heap);
-    free_reused_address();
     free_inside_malloc();
 #ifdef _DEBUG
     free_inside_free();

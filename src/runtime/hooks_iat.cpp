@@ -497,8 +497,22 @@ std::size_t patch_module(HMODULE module, bool is_system, bool& patched_onexit) {
     return result.heap_slot_count;
 }
 
+// Its callers' hooks saw the block already. Hooking its own HeapFree as well would slow every free
+// down, and only help in release builds: the debug CRT frees another address than it handed out.
+bool is_hooked_crt(HMODULE module) {
+    for (const wchar_t* const name : crt_module_names) {
+        if (module == GetModuleHandleW(name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Not limited, counted or reported: such a module adds no records, and mlt keeps nothing per slot.
 void patch_record_drops(HMODULE module) {
+    if (is_hooked_crt(module)) {
+        return;
+    }
     const SlotWriter writer{&write_slot, nullptr};
     patch_image(reinterpret_cast<unsigned char*>(module), record_drops, record_drop_count, SIZE_MAX,
                 writer);

@@ -373,7 +373,6 @@ ReleaseCheck check_heap_release(void* ptr, core::ReleaseForm form, HANDLE heap, 
 void release_block(void* ptr, core::ReleaseForm form, const CrtHeap& heap, const void* caller) {
     const ReleaseCheck check = check_release(ptr, form, heap, caller);
     if (check.action == ReleaseAction::plain_free) {
-        const ReleaseInProgress release(check.block);
         heap.free(check.block);
     } else if (check.action == ReleaseAction::aligned_free) {
         heap.aligned_free(check.block);

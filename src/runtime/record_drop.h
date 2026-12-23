@@ -22,13 +22,4 @@ void note_missed_drop();
 // True once a record may have outlived its block that way.
 bool has_missed_drop();
 
-// Spares the HeapFree inside the CRT's free a second lookup of a block that has no record left.
-class ReleaseInProgress {
-public:
-    explicit ReleaseInProgress(const void* block);
-    ~ReleaseInProgress();
-    ReleaseInProgress(const ReleaseInProgress&) = delete;
-    ReleaseInProgress& operator=(const ReleaseInProgress&) = delete;
-};
-
 }  // namespace mlt::runtime

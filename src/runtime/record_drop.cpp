@@ -10,18 +10,12 @@ namespace mlt::runtime {
 namespace {
 
 std::atomic<bool> missed_drop{false};
-thread_local const void* block_in_release = nullptr;
 
 }  // namespace
 
 DroppedRecord drop_record(const void* ptr) {
     DroppedRecord dropped{};
     if (ptr == nullptr) {
-        return dropped;
-    }
-    if (ptr == block_in_release) {
-        // Only once: after this call the address may belong to another block.
-        block_in_release = nullptr;
         return dropped;
     }
     HookSlot* const slot = try_enter_hook();
@@ -46,9 +40,5 @@ void put_back_record(const void* ptr, std::size_t size, const DroppedRecord& dro
 void note_missed_drop() { missed_drop = true; }
 
 bool has_missed_drop() { return missed_drop; }
-
-ReleaseInProgress::ReleaseInProgress(const void* block) { block_in_release = block; }
-
-ReleaseInProgress::~ReleaseInProgress() { block_in_release = nullptr; }
 
 }  // namespace mlt::runtime
