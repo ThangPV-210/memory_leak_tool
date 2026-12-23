@@ -35,8 +35,8 @@
   killed at exit held a lock of the CRT or of Windows that a DLL destructor waits for. The report is still
   lost when the process ends where mlt cannot see it: `ExitProcess` called by a DLL loaded after mlt.dll or
   through `GetProcAddress`, `RtlExitUserProcess` called directly, or an exit through a CRT that mlt has not
-  hooked. It is also lost when `NtTerminateProcess` has unknown code or Windows does not let mlt patch it; a line says so. Join
-  every thread before exiting
+  hooked. It is also lost when `NtTerminateProcess` has unknown code or Windows does not let mlt patch it;
+  a line says so. Join every thread before exiting
 - The exit report has only `module+0xOFFSET`, and a line says why, when the exit handlers run without a
   call to `exit` that mlt hooks (`exit` from a DLL loaded after mlt.dll, `_cexit`), when `exit` is called
   while exit handlers run, or from `DllMain` during another thread's `mlt_report()`
