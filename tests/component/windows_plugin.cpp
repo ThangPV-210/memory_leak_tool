@@ -24,9 +24,8 @@ DWORD WINAPI fake_module_file_name(HMODULE module, wchar_t* path, DWORD capacity
         swprintf_s(path, capacity, L"%s\\System32\\windows_plugin.dll", windows_dir));
 }
 
-// mlt.dll is mapped already, but starts after this DLL.
-void replace_import_of_mlt(const char* name, void* replacement) {
-    auto* const base = reinterpret_cast<unsigned char*>(GetModuleHandleW(L"mlt.dll"));
+void replace_import(HMODULE module, const char* name, void* replacement) {
+    auto* const base = reinterpret_cast<unsigned char*>(module);
     const auto* const headers = reinterpret_cast<const IMAGE_NT_HEADERS64*>(
         base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
     const DWORD imports =
@@ -71,12 +70,17 @@ WINDOWS_PLUGIN_API void* windows_heap_realloc(HANDLE heap, DWORD flags, void* bl
     return HeapReAlloc(heap, flags, block, size);
 }
 WINDOWS_PLUGIN_API BOOL windows_heap_destroy(HANDLE heap) { return HeapDestroy(heap); }
+// HeapDestroy in kernelbase.dll ends in a call through this import.
+WINDOWS_PLUGIN_API void windows_replace_rtl_destroy_heap(void* replacement) {
+    replace_import(GetModuleHandleW(L"kernelbase.dll"), "RtlDestroyHeap", replacement);
+}
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void*) {
     if (reason == DLL_PROCESS_ATTACH) {
         self_module = instance;
-        replace_import_of_mlt("GetModuleFileNameW",
-                              reinterpret_cast<void*>(&fake_module_file_name));
+        // mlt.dll is mapped already, but starts after this DLL.
+        replace_import(GetModuleHandleW(L"mlt.dll"), "GetModuleFileNameW",
+                       reinterpret_cast<void*>(&fake_module_file_name));
     }
     return TRUE;
 }

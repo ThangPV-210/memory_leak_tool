@@ -145,23 +145,21 @@ BOOL WINAPI hooked_heap_free(HANDLE heap, DWORD flags, void* ptr) {
 }
 
 template <std::size_t provider>
-std::uintptr_t destroy_and_untrack(HANDLE heap) {
-    const HeapDestroyFn real_destroy = real_heap[provider].destroy;
-    if (!begin_heap_destroy(heap)) {
-        return real_destroy(heap);
-    }
-    const std::uintptr_t result = real_destroy(heap);
+bool was_destroyed(std::uintptr_t result) {
     // BOOL leaves the upper half of the register undefined.
-    const bool destroyed =
-        providers[provider].destroy_returns_null ? result == 0 : static_cast<BOOL>(result) != FALSE;
-    end_heap_destroy(heap, destroyed);
-    return result;
+    return providers[provider].destroy_returns_null ? result == 0
+                                                    : static_cast<BOOL>(result) != FALSE;
 }
 
 template <std::size_t provider>
 std::uintptr_t WINAPI hooked_heap_destroy(HANDLE heap) {
     const HookGuard guard;
-    return destroy_and_untrack<provider>(heap);
+    const bool is_retired = begin_heap_destroy(heap);
+    const std::uintptr_t result = real_heap[provider].destroy(heap);
+    if (is_retired) {
+        end_heap_destroy(heap, was_destroyed<provider>(result));
+    }
+    return result;
 }
 
 template <std::size_t provider>
@@ -196,13 +194,24 @@ void* WINAPI heap_realloc_moving_record(HANDLE heap, DWORD flags, void* ptr, SIZ
 
 template <std::size_t provider>
 std::uintptr_t WINAPI heap_destroy_dropping_records(HANDLE heap) {
-    HookSlot* const slot = try_enter_hook();
+    HookSlot* slot = try_enter_hook();
     if (slot == nullptr) {
         note_missed_drop();
         return real_heap[provider].destroy(heap);
     }
-    const std::uintptr_t result = destroy_and_untrack<provider>(heap);
+    const bool is_retired = begin_heap_destroy(heap);
     leave_hook(*slot);
+    const std::uintptr_t result = real_heap[provider].destroy(heap);
+    if (is_retired) {
+        // The gate may have closed during the real call.
+        slot = try_enter_hook();
+        if (slot == nullptr) {
+            note_missed_drop();
+        } else {
+            end_heap_destroy(heap, was_destroyed<provider>(result));
+            leave_hook(*slot);
+        }
+    }
     return result;
 }
 

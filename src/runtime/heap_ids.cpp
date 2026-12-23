@@ -8,7 +8,8 @@ namespace {
 
 core::HeapTable::Slot* heap_slots = nullptr;
 SRWLOCK table_lock = SRWLOCK_INIT;
-// Lets one HeapDestroy at a time finish its records before their numbers are given out again.
+// No heap may be retired while the records of another one at the same address are swept.
+// Never held across the real HeapDestroy.
 SRWLOCK destroy_lock = SRWLOCK_INIT;
 
 core::HeapTable heap_table() { return {heap_slots, core::max_heap_slot_count}; }
@@ -65,13 +66,14 @@ bool begin_heap_destroy(HANDLE heap) {
         retired = heap_table().retire(heap);
         ReleaseSRWLockExclusive(&table_lock);
     }
-    if (!retired) {
-        ReleaseSRWLockExclusive(&destroy_lock);
-    }
+    ReleaseSRWLockExclusive(&destroy_lock);
     return retired;
 }
 
 void end_heap_destroy(HANDLE heap, bool destroyed) {
+    if (!lock_unless_exiting(destroy_lock)) {
+        return;
+    }
     if (destroyed) {
         untrack_blocks(&is_from_retired_heap, heap);
     }

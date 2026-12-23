@@ -17,3 +17,4 @@ WINDOWS_PLUGIN_IMPORT BOOL windows_heap_free(HANDLE heap, void* block);
 WINDOWS_PLUGIN_IMPORT void* windows_heap_realloc(HANDLE heap, DWORD flags, void* block,
                                                  SIZE_T size);
 WINDOWS_PLUGIN_IMPORT BOOL windows_heap_destroy(HANDLE heap);
+WINDOWS_PLUGIN_IMPORT void windows_replace_rtl_destroy_heap(void* replacement);

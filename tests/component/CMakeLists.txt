@@ -625,3 +625,13 @@ add_mlt_scenario(windows_dll_exit SOURCES windows_dll_exit.cpp
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}windows_dll_exit.cpp[(]85[)]: warning MLT001: 24 bytes in 1 blocks "
   FAIL_REGEX "MLT00[2-9]" "printing a snapshot" "exit report skipped")
 set_tests_properties(component.windows_dll_exit PROPERTIES TIMEOUT 60)
+# Another thread reuses the address of a destroyed heap before mlt drops its records.
+add_mlt_scenario(windows_dll_destroy SOURCES windows_dll_destroy.cpp LIBRARIES windows_plugin
+  PASS_REGEX "==== mlt: 1 leak groups, 2 blocks, 130 bytes ====${location}windows_dll_destroy.cpp[(]35[)]: warning MLT001: 130 bytes in 2 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
+set_tests_properties(component.windows_dll_destroy PROPERTIES TIMEOUT 60)
+# A HeapDestroy that is still running does not hold the exit; its blocks stay listed.
+add_mlt_scenario(windows_dll_destroy_exit SOURCES windows_dll_destroy_exit.cpp
+  LIBRARIES windows_plugin global_plugin
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, [^\n]* ====${location}windows_dll_destroy_exit.cpp[(]92[)]: warning MLT001: [^\n]* .*${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks "
+  FAIL_REGEX "MLT00[2-9]" "printing a snapshot" "exit report skipped")
+set_tests_properties(component.windows_dll_destroy_exit PROPERTIES TIMEOUT 60)
