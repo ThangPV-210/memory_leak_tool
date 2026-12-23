@@ -1002,7 +1002,8 @@ void prepare_exit_symbols() {
     }
     // In DllMain, the report that holds the symbols may be waiting for this thread.
     SymbolSession symbols(false, owns_loader_lock ? SymbolWait::never : SymbolWait::until_free);
-    if (!symbols.is_open()) {
+    // Another thread that called exit may have loaded them while this one waited.
+    if (!symbols.is_open() || exit_symbols_ready) {
         return;
     }
     visit_live_frames([&symbols](const void* frame) { symbols.load_module(frame); });
