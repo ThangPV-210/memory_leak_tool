@@ -19,8 +19,8 @@ constexpr unsigned shard_bits = MLT_SHARD_BITS;
 constexpr std::size_t shard_count = std::size_t{1} << shard_bits;
 // Random addresses miss a shard about once in 10^11 runs.
 constexpr std::size_t candidate_count = shard_count * 32;
-// Four calls per level give a million call paths.
-constexpr int path_length = 10;
+// Four calls per level give 67 million call paths; a full search uses a few million.
+constexpr int path_length = 13;
 constexpr ULONGLONG search_timeout_ms = 20000;
 
 // Done stays set while the probe is idle, so waiting for it twice is safe.
