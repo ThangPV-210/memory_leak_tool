@@ -7,7 +7,15 @@ void LateDropLog::init(LateDrop* slots, std::size_t capacity) {
     capacity_ = slots == nullptr ? 0 : capacity;
 }
 
+void LateDropLog::add_alloc(const void* ptr) {
+    alloc_slot(ptr).store(ptr, std::memory_order_relaxed);
+    has_allocs_.store(true, std::memory_order_relaxed);
+}
+
 void LateDropLog::add_free(const void* ptr) {
+    if (take_alloc(ptr)) {
+        return;
+    }
     LateDrop* const drop = claim();
     if (drop == nullptr) {
         return;
@@ -26,6 +34,7 @@ LateDrop* LateDropLog::begin_resize(const void* ptr) {
 }
 
 void LateDropLog::add_block(const void* ptr, std::size_t size, const AllocRecord& record) {
+    take_alloc(ptr);
     LateDrop* const drop = claim();
     if (drop == nullptr) {
         return;
@@ -47,10 +56,22 @@ void LateDropLog::add_heap(const void* heap, LateDropState state) {
 
 // Counted already when the resize began.
 void LateDropLog::end_resize(LateDrop& drop, const void* new_ptr, std::size_t size) {
+    take_alloc(new_ptr);
     drop.new_ptr = new_ptr;
     drop.size = size;
     drop.state.store(new_ptr == nullptr ? LateDropState::resize_failed : LateDropState::resized,
                      std::memory_order_release);
+}
+
+std::atomic<const void*>& LateDropLog::alloc_slot(const void* ptr) {
+    // Heap blocks are 16-byte aligned.
+    return allocs_[(reinterpret_cast<std::uintptr_t>(ptr) / 16) % alloc_slot_count];
+}
+
+bool LateDropLog::take_known_alloc(const void* ptr) {
+    const void* expected = ptr;
+    return ptr != nullptr &&
+           alloc_slot(ptr).compare_exchange_strong(expected, nullptr, std::memory_order_relaxed);
 }
 
 LateDrop* LateDropLog::claim() {

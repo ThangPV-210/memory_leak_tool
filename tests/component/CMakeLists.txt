@@ -1168,3 +1168,27 @@ add_mlt_scenario(windows_dll_late_full SOURCES windows_dll_late_full.cpp
   PASS_REGEX "${late_header}3 leak groups, 17 blocks, 3,000,112 bytes ====${location}windows_dll_late_full.cpp[(]58[)]: warning MLT001: 3,000,000 bytes in 15 blocks [^\n]*\n[^\n]*${location}windows_dll_late_full.cpp[(]56[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*${plugin_leak}[[]mlt[]] other threads freed more than 65,536 blocks while the process was exiting[;] some leaks listed here may be false\nSummary: "
   FAIL_REGEX ${late_errors})
 set_tests_properties(component.windows_dll_late_full PROPERTIES TIMEOUT 60)
+
+# A thread that owns a lock of its static CRT when the exit gate closes must run on, or the exit
+# waits two seconds for it. What it frees from then on is not listed, however much that is.
+add_executable(scenario_static_crt_busy_exit static_crt_busy_exit.cpp)
+target_link_libraries(scenario_static_crt_busy_exit PRIVATE global_plugin mlt::mlt
+  mlt_compile_options)
+use_static_crt(scenario_static_crt_busy_exit)
+keep_pdb(scenario_static_crt_busy_exit)
+add_executable(repeat_exit repeat_exit.cpp)
+target_link_libraries(repeat_exit PRIVATE mlt_compile_options)
+foreach(work setlocale printf allocate)
+  # The debug CRT itself can fail when setlocale runs during exit, with or without mlt.
+  set(configurations Debug Release RelWithDebInfo MinSizeRel)
+  if(work STREQUAL "setlocale")
+    list(REMOVE_ITEM configurations Debug)
+  endif()
+  add_test(NAME component.static_crt_busy_${work}
+    COMMAND repeat_exit 5 1500 "==== mlt: 2 leak groups, 2 blocks, 64 bytes ===="
+            $<TARGET_FILE:scenario_static_crt_busy_exit> ${work}
+    CONFIGURATIONS ${configurations})
+  set_tests_properties(component.static_crt_busy_${work} PROPERTIES TIMEOUT 90
+    PASS_REGULAR_EXPRESSION "REPEAT OK"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9];other threads freed;printing a snapshot")
+endforeach()

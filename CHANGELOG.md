@@ -39,8 +39,8 @@
   unnoticed by that rule, so MLT003 can then be false
 - MLT003 and leaks can be false when a Windows DLL loaded after `mlt.dll` frees a block of the program;
   frees in Windows DLLs loaded before it are seen
-- While the process exits, mlt keeps up to 65,536 releases that other threads make inside Windows DLLs.
-  Past that, blocks they free are still listed as leaks and the report says so
+- While the process exits, mlt keeps up to 65,536 releases that other threads make inside Windows DLLs
+  and `/MT` modules. Past that, blocks they free are still listed as leaks and the report says so
 - Programs with a user DLL get a provisional exit report, taken before DLL destructors ran, when a thread
   killed at exit held a lock of the CRT or of Windows that a DLL destructor waits for. The report is still
   lost when the process ends where mlt cannot see it: `_exit`, `quick_exit` or `ExitProcess` called by a

@@ -5,6 +5,7 @@
 #include <corecrt_startup.h>
 #include <intrin.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -90,6 +91,8 @@ Replacement replacements[max_replacements];
 std::size_t replacement_count = 0;
 // How many come before the HeapAlloc hooks, which not every module gets.
 std::size_t shared_replacement_count = 0;
+// The same hooks for modules with a static CRT, except that the heap ones never hold a thread.
+Replacement static_crt_replacements[max_replacements];
 // The hooks of Windows DLLs, which only keep the records right.
 Replacement record_drops[max_record_drops];
 std::size_t record_drop_count = 0;
@@ -451,9 +454,13 @@ void resolve_crts(std::index_sequence<crt...>) {
 void add_heap_replacements() {
     Replacement heap_replacements[max_heap_replacements];
     std::size_t release_count = 0;
-    const std::size_t count = resolve_heap_hooks(heap_replacements, release_count);
+    const std::size_t count = resolve_heap_hooks(heap_replacements, release_count, GateMode::hold);
+    Replacement passing_replacements[max_heap_replacements];
+    resolve_heap_hooks(passing_replacements, release_count, GateMode::pass);
     shared_replacement_count = replacement_count + release_count;
+    std::copy_n(replacements, replacement_count, static_crt_replacements);
     for (std::size_t index = 0; index < count; ++index) {
+        static_crt_replacements[replacement_count] = passing_replacements[index];
         replacements[replacement_count++] = heap_replacements[index];
     }
     Replacement heap_record_drops[max_heap_record_drops];
@@ -532,12 +539,14 @@ bool is_crt_module(HMODULE module) {
 }
 
 // Returns the patched heap slots only, so banners keep their count.
-std::size_t patch_module(HMODULE module, bool is_system, bool& patched_onexit) {
+std::size_t patch_module(HMODULE module, bool is_system, bool has_static_crt,
+                         bool& patched_onexit) {
     const SlotWriter writer{&write_slot, nullptr};
     // Windows DLLs keep HeapAlloc blocks for the life of the process, or let ntdll free them.
     const bool hooks_heap_alloc = !is_system && !is_crt_module(module);
     const PatchResult result =
-        patch_image(reinterpret_cast<unsigned char*>(module), replacements,
+        patch_image(reinterpret_cast<unsigned char*>(module),
+                    has_static_crt ? static_crt_replacements : replacements,
                     hooks_heap_alloc ? replacement_count : shared_replacement_count,
                     max_patched_slots - patched_slot_count, writer);
     if (result.status == PatchStatus::over_limit || result.status == PatchStatus::write_failed) {
@@ -623,7 +632,8 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
             continue;
         }
         bool patched_onexit = false;
-        const bool is_hooked = patch_module(module, is_system, patched_onexit) != 0;
+        const bool has_static_crt = is_static_crt_module(module);
+        const bool is_hooked = patch_module(module, is_system, has_static_crt, patched_onexit) != 0;
         if (is_hooked) {
             ++hooked_count;
         }
@@ -631,7 +641,7 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
         if (patched_onexit && module != exe_module && !is_system && runs_crt_dll_startup(module)) {
             add_pending(module);
         }
-        if (!is_system && is_static_crt_module(module)) {
+        if (!is_system && has_static_crt) {
             add_static_module(module, is_hooked);
         }
     }

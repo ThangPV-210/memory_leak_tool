@@ -35,6 +35,20 @@ inline HookCall open_hook() {
     return {entered, entered ? &enter_hook() : nullptr};
 }
 
+// open_hook with try_enter_hook: false, with nothing to close, once another thread is exiting.
+inline bool try_open_hook(HookCall& call) {
+    call = {enter_reentry_guard(), nullptr};
+    if (!call.entered) {
+        return true;
+    }
+    call.slot = try_enter_hook();
+    if (call.slot == nullptr) {
+        release_reentry_guard();
+        return false;
+    }
+    return true;
+}
+
 inline void close_hook(const HookCall& call) {
     if (call.entered) {
         leave_hook(*call.slot);
