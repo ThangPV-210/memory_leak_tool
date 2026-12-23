@@ -17,7 +17,8 @@ HANDLE work_started = nullptr;
 
 // Ends its loop only when the process kills it, often inside the CRT or HeapFree.
 DWORD WINAPI keep_working(void*) {
-    std::FILE* const null_device = std::fopen("NUL", "w");
+    std::FILE* null_device = nullptr;
+    fopen_s(&null_device, "NUL", "w");
     for (int round = 0;; ++round) {
         if (std::strcmp(work, "setlocale") == 0) {
             std::setlocale(LC_ALL, round % 2 == 0 ? "C" : "en-US");
