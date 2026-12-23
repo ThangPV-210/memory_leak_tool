@@ -22,7 +22,7 @@ __declspec(noinline) void resize_crt_blocks() {
     void* const moving = std::malloc(24);
     void* const moved = windows_realloc(moving, large_size);
     mlt::test::check(moved != nullptr && moved != moving, "realloc moves the block");
-    void* const shrinking = std::malloc(100);
+    void* const shrinking = std::malloc(20'000);  // Large blocks always shrink in place.
     mlt::test::check(windows_realloc(shrinking, 90) == shrinking, "realloc keeps the address");
     mlt::test::check(windows_realloc(std::malloc(80), huge_size) == nullptr, "realloc fails");
     mlt::test::check(windows_realloc(std::malloc(70), 0) == nullptr, "realloc frees");
