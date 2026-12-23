@@ -28,4 +28,6 @@ extern "C" __declspec(dllexport) void plugin_free_twice() {
     void* volatile block = std::malloc(56);
     std::free(block);
     std::free(block);
+    // Not a tail call, so the error names this DLL.
+    block = nullptr;
 }

@@ -43,6 +43,11 @@
 - The exit report has only `module+0xOFFSET`, and a line says why, when the exit handlers run without a
   call to `exit` that mlt hooks (`exit` from a DLL mlt could not hook, `_cexit`), when `exit` is called
   while exit handlers run, or from `DllMain` during another thread's `mlt_report()`
+- When mlt does not see the first `exit`, or `exit` is called again while exit handlers run, the report does
+  not wait for DLLs loaded while the program ran, because the CRT may hang first. Blocks their destructors
+  free can then be listed as leaks; a line says so
+- When a DLL takes over the addresses of another one while mlt reads symbols, frames of the DLLs that shared
+  addresses show only `module+0xOFFSET` in that report, and a line says so
 - If the first `exit` was not hooked and an `atexit` handler calls `exit` again while another thread
   unloads a DLL, the CRT hangs after the report, with or without mlt; from a `thread_local` destructor, it
   hangs before the report. A second `exit` hundreds of frames deep can also hang before the report

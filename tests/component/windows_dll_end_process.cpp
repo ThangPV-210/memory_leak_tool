@@ -10,6 +10,7 @@
 #pragma comment(linker, "/include:__imp_mlt_report")
 #endif
 #include "lock_holder.h"
+#include "raw_export.h"
 #include "scenario.h"
 #include "windows_plugin.h"
 
@@ -73,8 +74,8 @@ int main(int argc, char** argv) {
     mlt::test::want_shard_lock = true;
     mlt::test::keep(std::malloc(24));
     worker_parked = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    exit_user_process = reinterpret_cast<ExitUserProcessFn>(
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlExitUserProcess"));
+    exit_user_process =
+        mlt::test::raw_export<ExitUserProcessFn>(L"ntdll.dll", "RtlExitUserProcess");
     mlt::test::check(replace_exit_import(L"kernel32.dll"), "ExitProcess import of kernel32");
     mlt::test::check(replace_exit_import(L"kernelbase.dll"), "ExitProcess import of kernelbase");
     mlt::test::start_lock_workers(&churn_in_windows_dll);

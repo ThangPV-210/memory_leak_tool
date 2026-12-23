@@ -27,6 +27,8 @@ std::string_view static_crt_module_path(std::size_t index);
 
 // User DLLs whose global destructors have not run yet.
 std::size_t pending_dll_count();
+// The same without the DLLs loaded while the program ran.
+std::size_t pending_start_dll_count();
 // Returns false when the module at the address was not pending.
 bool finish_pending_dll(const void* address);
 

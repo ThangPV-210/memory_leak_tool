@@ -2,13 +2,28 @@
 
 #include <windows.h>
 
+#include <psapi.h>
+
+#include <iterator>
+#include <string_view>
+
 #include "runtime/iat_patch.h"
 
 namespace mlt::test {
 
-inline BOOL WINAPI refuse_protection(void*, SIZE_T, DWORD, DWORD*) { return FALSE; }
+inline BOOL WINAPI refuse_protection(void* address, SIZE_T size, DWORD protection,
+                                     DWORD* old_protection) {
+    wchar_t path[MAX_PATH];
+    const DWORD length = K32GetMappedFileNameW(GetCurrentProcess(), address, path,
+                                               static_cast<DWORD>(std::size(path)));
+    if (std::wstring_view(path, length).find(L"\\late_plugin.dll") != std::wstring_view::npos) {
+        return FALSE;
+    }
+    return VirtualProtect(address, size, protection, old_protection);
+}
 
-// From here on mlt cannot make an import table writable, as with a DLL some policy protects.
+// From here on mlt cannot make the import table of late_plugin.dll writable, as with a DLL some
+// policy protects.
 inline bool refuse_patching() {
     auto* const mlt_base = reinterpret_cast<unsigned char*>(GetModuleHandleW(L"mlt.dll"));
     void* const real = reinterpret_cast<void*>(

@@ -43,6 +43,8 @@ struct ModuleEntry {
     std::atomic<bool> has_static_crt;
     // Its CRT has not run the global destructors yet.
     std::atomic<bool> is_pending;
+    // Loaded while the program ran, not at its start.
+    std::atomic<bool> is_late;
     std::atomic<bool> is_system;
     std::atomic<bool> has_loaded_symbols;
 };

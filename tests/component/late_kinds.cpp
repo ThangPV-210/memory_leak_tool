@@ -25,10 +25,10 @@ int main() {
             find_late_export<void* (*)()>(L"static_crt_leak_plugin.dll", "static_crt_leak")) {
         mlt::test::keep(leak());
     }
-    // CoTaskMemFree gives a block back to the process heap.
+    // FreeMibTable gives a block back to the process heap.
     void* const block = HeapAlloc(GetProcessHeap(), 0, 24);
     if (const auto release =
-            find_late_export<void(WINAPI*)(void*)>(L"combase.dll", "CoTaskMemFree")) {
+            find_late_export<void(WINAPI*)(void*)>(L"iphlpapi.dll", "FreeMibTable")) {
         release(block);
     }
     mlt_report();

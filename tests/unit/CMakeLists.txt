@@ -38,7 +38,8 @@ target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_exit_gate
 foreach(plugin small_frame_plugin large_frame_plugin)
   add_library(${plugin} SHARED reused_address_plugin.cpp)
   target_link_libraries(${plugin} PRIVATE mlt_compile_options)
-  target_link_options(${plugin} PRIVATE /BASE:0x250000000 /DYNAMICBASE:NO /INCREMENTAL:NO)
+  target_link_options(${plugin} PRIVATE /BASE:0x250000000 /DYNAMICBASE:NO /INCREMENTAL:NO
+    $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
   add_dependencies(mlt_unit_tests ${plugin})
 endforeach()
 target_compile_definitions(small_frame_plugin PRIVATE FRAME_PADDING=256)

@@ -272,6 +272,11 @@ void forget_replaced_modules() {
     seen_swap_count = swap_count;
 }
 
+// False while DbgHelp may still have the symbols of another DLL at these addresses.
+bool has_current_symbols(const core::ModuleEntry& module) {
+    return !module.shares_addresses || module_list().swap_count() == seen_swap_count;
+}
+
 ResolvedFrame resolve_uncached(const void* tagged_frame, const core::ModuleEntry* module,
                                bool use_dbghelp) {
     const std::uintptr_t address = core::address_of(tagged_frame);
@@ -285,7 +290,7 @@ ResolvedFrame resolve_uncached(const void* tagged_frame, const core::ModuleEntry
     // Library modules skip DbgHelp, so system PDBs are never loaded or downloaded.
     frame.is_library = module == self_entry || module->is_system || is_crt_module(name);
     if (use_dbghelp && !frame.is_library && symbol_process != nullptr && module->is_loaded &&
-        module_list().swap_count() == seen_swap_count &&
+        has_current_symbols(*module) &&
         (!loading_stopped || has_loaded_pdb(reinterpret_cast<HMODULE>(module->identity.base)))) {
         resolve_symbol(address, frame);
     }
@@ -370,8 +375,15 @@ ResolvedFrame SymbolSession::resolve(const void* frame) {
     const core::ModuleEntry* const module = module_list().find_module(frame);
     const ResolvedFrame resolved = resolve_uncached(frame, module, !cache_only_);
     const bool is_found = resolved.is_library || *resolved.function != '\0';
+    if (module == nullptr || !module->is_loaded) {
+        return resolved;
+    }
+    if (!is_found && !has_current_symbols(*module)) {
+        skipped_replaced_dll_ = true;
+        return resolved;
+    }
     // A DLL that comes back can be asked again, and so can any frame after an error.
-    if (!cache_only_ && module != nullptr && module->is_loaded && (!symbol_error || is_found)) {
+    if (!cache_only_ && (!symbol_error || is_found)) {
         cache_frame(address, resolved);
     }
     return resolved;

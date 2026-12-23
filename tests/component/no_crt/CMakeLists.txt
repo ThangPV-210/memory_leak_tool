@@ -7,4 +7,8 @@ foreach(plugin no_crt_plugin indirect_crt_plugin own_startup_plugin late_detach_
   target_link_options(${plugin} PRIVATE /ENTRY:plugin_entry /NODEFAULTLIB)
 endforeach()
 target_link_libraries(indirect_crt_plugin PRIVATE unload_plugin)
+add_library(no_crt_main_plugin SHARED ../dll_main_plugin.cpp)
+target_compile_options(no_crt_main_plugin PRIVATE /GS-)
+target_link_libraries(no_crt_main_plugin PRIVATE mlt_compile_options $<IF:$<CONFIG:Debug>,ucrtd.lib,ucrt.lib>)
+target_link_options(no_crt_main_plugin PRIVATE /ENTRY:DllMain /NODEFAULTLIB)
 target_link_libraries(own_startup_plugin PRIVATE $<IF:$<CONFIG:Debug>,ucrtd.lib,ucrt.lib>)

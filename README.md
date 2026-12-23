@@ -335,6 +335,11 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   nên khối mà global của DLL free trong destructor không bị báo leak. Dòng
   `[mlt] exit report waits for N DLL(s) ...` thường in khi có DLL người dùng, báo rằng báo cáo sẽ
   ra muộn hơn. Khối cấp mới trong lúc destructor của DLL chạy chỉ có `module+0xOFFSET`.
+- DLL nạp trong lúc chương trình chạy cũng được chờ khi thoát bình thường (`return`, hoặc gọi `exit` một lần). Chỉ
+  không chờ khi mlt không thấy lời gọi `exit` đầu tiên, hoặc khi `exit` được gọi lại từ trong một handler thoát, vì
+  CRT có thể treo trước khi DLL đó được gỡ. Báo cáo khi đó in ngay, kèm dòng
+  `[mlt] exit report does not wait for N DLL(s) loaded at run time ...`: khối mà destructor của các DLL đó trả sau đó
+  có thể bị báo leak giả.
 - Nếu `FreeLibrary` gỡ DLL cuối cùng đang được chờ đúng lúc thread khác đang trong `mlt_report()`, báo cáo lúc
   thoát bị hoãn tới khi process kết thúc. Khi đó DLL đã được gỡ, nên khối cấp trong destructor của nó chỉ có
   `module+0xOFFSET`.
@@ -404,6 +409,9 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   46,5 ms. Khi có leak thì không chậm thêm.
 - Khi thread khác nạp hoặc gỡ DLL đúng lúc mlt liệt kê module, Windows có thể báo lỗi. mlt thử 20 lần; vẫn lỗi thì
   in dòng `[mlt] DbgHelp could not list the loaded modules ...`, và báo cáo đó có thể thiếu `file(dòng)`.
+- Khi một DLL chiếm địa chỉ cũ của DLL khác đúng lúc mlt đang tra ký hiệu, khung của các DLL từng chung địa chỉ chỉ có
+  `module+0xOFFSET` trong báo cáo đó, kèm dòng `[mlt] DLLs replaced each other while mlt read symbols ...`. Báo cáo
+  `mlt_report()` sau đó tra lại được.
 - Khối cấp sau khi `exit` bắt đầu, trong DLL mà trước đó chưa có khối nào còn sống hay lỗi nào, chỉ có
   `module+0xOFFSET` vì PDB của DLL đó chưa được nạp.
 - Exe không có object thoát của `mlt_lifetime`, hoặc thoát bằng `ExitProcess`, `_exit`, `quick_exit`,

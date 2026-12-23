@@ -7,6 +7,7 @@
 #include <iterator>
 
 #include "dll_main_plugin.h"
+#include "raw_export.h"
 #include "scenario.h"
 
 namespace {
@@ -74,23 +75,37 @@ ReportTimer report_timer;
 
 }  // namespace
 
+// Modes: nested, crt_callbacks, unhooked, and unawaited for a plugin without global destructors,
+// for which the exit report does not wait.
 int main(int argc, char** argv) {
     mlt_version();
-    mlt::test::load_dll_main_plugin();
+    const auto has_mode = [argc, argv](const char* mode) {
+        for (int index = 1; index < argc; ++index) {
+            if (std::strcmp(argv[index], mode) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+    mlt::test::load_dll_main_plugin(has_mode("unawaited") ? L"no_crt_main_plugin.dll"
+                                                          : L"dll_main_plugin.dll");
     unload_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     report_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     mlt::test::on_plugin_unload(&hold_loader_lock);
-    const char* const mode = argc > 1 ? argv[1] : "";
-    if (std::strcmp(mode, "nested") == 0) {
+    if (has_mode("nested")) {
         std::atexit(&exit_again);
     }
     std::atexit(&start_unload);
-    if (std::strcmp(mode, "crt_callbacks") == 0) {
+    if (has_mode("crt_callbacks")) {
         _beginthreadex(nullptr, 0, &sort_and_exit, nullptr, 0, nullptr);
         Sleep(INFINITE);
     }
-    if (*mode != '\0') {
-        // The plugin loaded after mlt.dll, so its call to exit has no hook.
+    if (has_mode("unhooked")) {
+        const wchar_t* const crt =
+            GetModuleHandleW(L"ucrtbased.dll") != nullptr ? L"ucrtbased.dll" : L"ucrtbase.dll";
+        mlt::test::raw_export<void (*)(int)>(crt, "exit")(0);
+    }
+    if (has_mode("nested")) {
         mlt::test::plugin_export<void (*)()>("plugin_exit")();
     }
     return 0;

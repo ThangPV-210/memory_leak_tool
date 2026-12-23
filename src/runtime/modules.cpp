@@ -31,6 +31,18 @@ std::size_t count_modules(Matches matches) {
     return count;
 }
 
+bool is_still_pending(core::ModuleEntry& entry) {
+    if (!entry.is_pending) {
+        return false;
+    }
+    // A DLL unloaded without calling the hook must not hold the exit report back.
+    const auto* const base = reinterpret_cast<const void*>(entry.identity.base);
+    if (module_at(base) != base) {
+        entry.is_pending = false;
+    }
+    return entry.is_pending.load();
+}
+
 }  // namespace
 
 void init_modules() { modules.init(heap_allocator()); }
@@ -75,18 +87,11 @@ std::string_view static_crt_module_path(std::size_t index) {
     return {};
 }
 
-std::size_t pending_dll_count() {
-    return count_modules([](core::ModuleEntry& entry) {
-        if (!entry.is_pending) {
-            return false;
-        }
-        // A DLL unloaded without calling the hook must not hold the exit report back.
-        const auto* const base = reinterpret_cast<const void*>(entry.identity.base);
-        if (module_at(base) != base) {
-            entry.is_pending = false;
-        }
-        return entry.is_pending.load();
-    });
+std::size_t pending_dll_count() { return count_modules(&is_still_pending); }
+
+std::size_t pending_start_dll_count() {
+    return count_modules(
+        [](core::ModuleEntry& entry) { return !entry.is_late && is_still_pending(entry); });
 }
 
 bool finish_pending_dll(const void* address) {

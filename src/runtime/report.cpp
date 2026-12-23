@@ -49,6 +49,8 @@ std::atomic<bool> exit_symbols_missed{false};
 // Why no symbols were loaded; a hooked exit that cannot load them changes it.
 enum class MissedSymbols { no_hooked_exit, in_exit_handler, in_dll_main };
 std::atomic<MissedSymbols> missed_symbols{MissedSymbols::no_hooked_exit};
+// The CRT can hang before DLL destructors run when exit is called while exit handlers run.
+std::atomic<bool> exit_is_nested{false};
 // mlt.dll detached while user DLL destructors were pending.
 std::atomic<bool> detach_passed{false};
 
@@ -511,6 +513,17 @@ void write_symbol_notice(const ReportOutput& output, const SymbolSession& symbol
     emit_line(output, line, notice);
 }
 
+void write_replaced_dll_notice(const ReportOutput& output, const SymbolSession& symbols) {
+    if (!symbols.skipped_replaced_dll()) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put(
+        "[mlt] DLLs replaced each other while mlt read symbols, so some frames have no file(line)");
+    emit_line(output, line, notice);
+}
+
 // One diagnostic per module in every report format, so an empty leak list never looks clean.
 void write_static_crt_warnings(const ReportOutput& output) {
     for (std::size_t index = 0; index < static_crt_module_count(); ++index) {
@@ -722,6 +735,7 @@ bool format_report(const ReportOutput& output, SymbolSession& symbols) {
     write_hidden_groups(output, aggregator, shown_count);
     write_missed_drops(output);
     write_errors(output, &symbols, is_text);
+    write_replaced_dll_notice(output, symbols);
     if (is_text) {
         write_summary(output, aggregator);
     }
@@ -996,6 +1010,20 @@ void set_report_trap() {
     }
 }
 
+// For a report that must print before the CRT can hang, so it cannot wait for these DLLs.
+void write_late_dll_notice() {
+    const std::size_t late_count = pending_dll_count();
+    if (late_count == 0) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] exit report does not wait for ");
+    notice.put_decimal(late_count);
+    notice.put(" DLL(s) loaded at run time, so blocks their destructors free may be listed\n");
+    write_stderr({line, notice.length()});
+}
+
 void write_pending_warning(std::size_t pending_count) {
     char line[line_capacity];
     core::Formatter warning(line, text_capacity);
@@ -1024,13 +1052,17 @@ namespace {
 // Loads what the exit report needs from DbgHelp.
 void prepare_exit_symbols() {
     const ReentryGuard guard;
-    if (exit_symbols_ready || exit_report_done || !runtime_state().is_active) {
+    if (exit_report_done || !runtime_state().is_active) {
         return;
     }
     const bool owns_loader_lock = holds_loader_lock();
     // Another thread that owns the loader lock may be waiting for the exit lock.
     if (!owns_loader_lock && is_running_exit_handlers()) {
+        exit_is_nested = true;
         missed_symbols = MissedSymbols::in_exit_handler;
+        return;
+    }
+    if (exit_symbols_ready) {
         return;
     }
     // In DllMain, the report that holds the symbols may be waiting for this thread.
@@ -1108,7 +1140,8 @@ void write_exit_report() {
     if (!exit_symbols_ready && uses_shared_exit(GetModuleHandleW(nullptr))) {
         exit_symbols_missed = true;
         // With DLL destructors pending, mlt.dll prints the report when the process detaches it.
-        if (pending_dll_count() != 0) {
+        const bool may_hang = missed_symbols != MissedSymbols::in_dll_main;
+        if ((may_hang ? pending_start_dll_count() : pending_dll_count()) != 0) {
             arm_exit_trap();
             if (close_exit_gate(!guard.entered()) || !is_debug_crt_loaded()) {
                 return;
@@ -1116,12 +1149,13 @@ void write_exit_report() {
         }
         if (!exit_report_done.exchange(true)) {
             write_fallback_reason();
+            write_late_dll_notice();
             print_exit_report(
                 [] { format_raw_report({false, runtime_state().options.debugger_output}); });
         }
         return;
     }
-    if (pending_dll_count() != 0) {
+    if ((exit_is_nested ? pending_start_dll_count() : pending_dll_count()) != 0) {
         // DLL destructors may still free blocks, so print after the last one.
         cache_live_symbols();
         take_exit_snapshot([] {
@@ -1143,6 +1177,7 @@ void write_exit_report() {
         }
     }
     if (!exit_report_done.exchange(true)) {
+        write_late_dll_notice();
         print_exit_report(&write_report);
     }
 }

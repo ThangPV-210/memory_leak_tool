@@ -662,13 +662,14 @@ bool is_system_path(std::wstring_view path) {
 }
 
 // May run twice for a module that loads while mlt starts; the second run only fills gaps.
-void hook_module(HMODULE module, std::wstring_view wide_path) {
+void hook_module(HMODULE module, std::wstring_view wide_path, bool is_late) {
     char path_buffer[utf8_path_capacity];
     const std::string_view path = to_utf8(wide_path, path_buffer);
     core::ModuleEntry* const entry = add_module(module, path);
     const bool is_system = is_system_path(wide_path);
     if (entry != nullptr) {
         entry->is_system = is_system;
+        entry->is_late = is_late;
     }
     if (module == mlt_module) {
         return;
@@ -710,7 +711,7 @@ void CALLBACK on_dll_event(ULONG reason, const DllNotificationData* data, void*)
         mark_module_unloaded(module);
     } else if (reason == dll_loaded) {
         resolve_late_crt(module, to_view(*data->base_name), std::make_index_sequence<crt_count>{});
-        hook_module(module, to_view(*data->full_path));
+        hook_module(module, to_view(*data->full_path), true);
     }
 }
 
@@ -749,7 +750,7 @@ void hook_loaded_modules() {
         wchar_t path[max_path_length];
         // A path that does not fit is cut, and counts as one outside the Windows directory.
         const DWORD length = GetModuleFileNameW(modules[index], path, max_path_length);
-        hook_module(modules[index], {path, length < max_path_length ? length : length - 1});
+        hook_module(modules[index], {path, length < max_path_length ? length : length - 1}, false);
     }
     allocator.deallocate(modules, allocator.context);
 }

@@ -2,12 +2,13 @@
 
 #include <windows.h>
 
-// Loaded at runtime, so the exit report waits for no DLL and prints before ExitProcess.
 namespace mlt::test {
 
 inline HMODULE dll_main_plugin = nullptr;
 
-inline void load_dll_main_plugin() { dll_main_plugin = LoadLibraryW(L"dll_main_plugin.dll"); }
+inline void load_dll_main_plugin(const wchar_t* name = L"dll_main_plugin.dll") {
+    dll_main_plugin = LoadLibraryW(name);
+}
 
 template <class Function>
 Function plugin_export(const char* name) {
