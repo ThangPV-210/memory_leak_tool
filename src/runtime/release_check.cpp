@@ -6,6 +6,7 @@
 #include "core/freed_table.h"
 #include "core/stack_depot.h"
 #include "runtime/capture.h"
+#include "runtime/heap_ids.h"
 #include "runtime/hooks_iat.h"
 #include "runtime/registry.h"
 #include "runtime/report.h"
@@ -256,6 +257,29 @@ ReleaseCheck finish_tracked(void* block, const core::AllocRecord& record, core::
     return {action_for(core::is_aligned(record.kind)), block, true, record};
 }
 
+// Logs a call that would corrupt the heap; the block is still alive, so its record goes back.
+ReleaseCheck refuse_release(void* ptr, const core::AllocRecord& record, core::ReleaseForm form,
+                            const void* caller, std::uint32_t stack_id) {
+    track_block(ptr, record.size, record.stack_id, record.kind, record.heap_id);
+    log_error({core::ErrorCode::mismatched_free, record.kind, form, ptr, record.size, caller,
+               stack_id, record.stack_id, core::invalid_stack_id, 1});
+    return {ReleaseAction::skip, ptr, false, record};
+}
+
+bool is_valid_in_heap(HANDLE heap, DWORD flags, const void* ptr) {
+    __try {
+        return HeapValidate(heap, flags & HEAP_NO_SERIALIZE, ptr) != FALSE;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// A block of an unnumbered heap counts as a match, as nothing is known against the call.
+bool is_from_heap(const core::AllocRecord& record, HANDLE heap) {
+    return record.kind == core::BlockKind::heap_block &&
+           (record.heap_id == core::unknown_heap_id || is_id_of_heap(record.heap_id, heap));
+}
+
 }  // namespace
 
 void init_release_check(HMODULE self_module) {
@@ -276,6 +300,15 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     core::AllocRecord record{};
     const bool aligned = core::is_aligned(form);
     if (untrack_block(ptr, &record)) {
+        // The release CRT uses the process heap, so it can free HeapAlloc blocks from there.
+        if (record.kind == core::BlockKind::heap_block) {
+            if (!is_live_block(ptr, aligned, heap)) {
+                return refuse_release(ptr, record, form, caller, stack_id);
+            }
+            // HeapAlloc never makes an aligned block, so this one reused the address unseen.
+            return aligned ? ReleaseCheck{ReleaseAction::aligned_free, ptr, false, {}}
+                           : finish_tracked(ptr, record, form, caller, stack_id, false);
+        }
         // A block that fits the call but not its record was freed behind our back and reused.
         if (core::is_aligned(record.kind) != aligned && fits_alignment(ptr, aligned, heap)) {
             return {action_for(aligned), ptr, false, {}};
@@ -320,6 +353,19 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     }
     log_error(error);
     return {ReleaseAction::skip, ptr, false, record};
+}
+
+ReleaseCheck check_heap_release(void* ptr, core::ReleaseForm form, HANDLE heap, DWORD flags,
+                                const void* caller) {
+    core::AllocRecord record{};
+    if (!untrack_block(ptr, &record)) {
+        return {ReleaseAction::plain_free, ptr, false, record};
+    }
+    // The record may be stale and malloc may share the heap, so Windows has the last word.
+    if (!is_from_heap(record, heap) && !is_valid_in_heap(heap, flags, ptr)) {
+        return refuse_release(ptr, record, form, caller, core::invalid_stack_id);
+    }
+    return finish_tracked(ptr, record, form, caller, core::invalid_stack_id, false);
 }
 
 void release_block(void* ptr, core::ReleaseForm form, const CrtHeap& heap, const void* caller) {

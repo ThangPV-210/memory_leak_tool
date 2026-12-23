@@ -9,9 +9,10 @@ using mlt::core::check_pair;
 using mlt::core::PairStatus;
 using mlt::core::ReleaseForm;
 
-constexpr BlockKind all_kinds[] = {BlockKind::malloc_block,       BlockKind::aligned_malloc_block,
-                                   BlockKind::new_scalar,         BlockKind::new_array,
-                                   BlockKind::aligned_new_scalar, BlockKind::aligned_new_array};
+constexpr BlockKind all_kinds[] = {BlockKind::malloc_block,     BlockKind::aligned_malloc_block,
+                                   BlockKind::heap_block,       BlockKind::new_scalar,
+                                   BlockKind::new_array,        BlockKind::aligned_new_scalar,
+                                   BlockKind::aligned_new_array};
 
 constexpr ReleaseForm all_forms[] = {
     ReleaseForm::free_call,           ReleaseForm::realloc_call, ReleaseForm::aligned_free_call,
@@ -25,14 +26,23 @@ TEST(BlockKind, ChecksEveryPair) {
     constexpr PairStatus bad = PairStatus::mismatch;
     constexpr PairStatus maybe = PairStatus::ambiguous;
     // Rows follow all_kinds, columns follow all_forms.
-    constexpr PairStatus expected[6][7] = {
+    constexpr PairStatus expected[7][7] = {
         {ok, ok, bad, maybe, maybe, bad, bad},  {bad, bad, ok, bad, bad, maybe, maybe},
-        {maybe, maybe, bad, ok, bad, bad, bad}, {maybe, maybe, bad, bad, ok, bad, bad},
-        {bad, bad, maybe, bad, bad, ok, bad},   {bad, bad, maybe, bad, bad, bad, ok}};
-    for (int row = 0; row < 6; ++row) {
+        {ok, ok, bad, maybe, maybe, bad, bad},  {maybe, maybe, bad, ok, bad, bad, bad},
+        {maybe, maybe, bad, bad, ok, bad, bad}, {bad, bad, maybe, bad, bad, ok, bad},
+        {bad, bad, maybe, bad, bad, bad, ok}};
+    for (int row = 0; row < 7; ++row) {
         for (int column = 0; column < 7; ++column) {
             EXPECT_EQ(check_pair(all_kinds[row], all_forms[column]), expected[row][column])
                 << name_of(all_kinds[row]) << " / " << name_of(all_forms[column]);
         }
     }
+}
+
+TEST(BlockKind, HeapFunctionOnEitherSideUsesTheHeapApi) {
+    using mlt::core::uses_heap_api;
+    EXPECT_TRUE(uses_heap_api(BlockKind::heap_block, ReleaseForm::free_call));
+    EXPECT_TRUE(uses_heap_api(BlockKind::malloc_block, ReleaseForm::heap_free_call));
+    EXPECT_TRUE(uses_heap_api(BlockKind::malloc_block, ReleaseForm::heap_realloc_call));
+    EXPECT_FALSE(uses_heap_api(BlockKind::new_scalar, ReleaseForm::free_call));
 }

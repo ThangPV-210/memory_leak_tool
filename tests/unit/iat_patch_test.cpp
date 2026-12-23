@@ -11,6 +11,7 @@
 
 using mlt::runtime::crt_hook_kind;
 using mlt::runtime::CrtHook;
+using mlt::runtime::HookKind;
 using mlt::runtime::patch_image;
 using mlt::runtime::PatchResult;
 using mlt::runtime::PatchStatus;
@@ -322,6 +323,25 @@ TEST(IatPatch, ExitOnlyImageHasNoHeapSlots) {
     EXPECT_EQ(result.slot_count, 1u);
     EXPECT_EQ(result.heap_slot_count, 0u);
     EXPECT_FALSE(result.imports_onexit);
+}
+
+TEST(IatPatch, PatchesHeapApiReleasesBeforeHeapAlloc) {
+    char heap_exports[2];
+    char heap_hooks[2];
+    const Replacement heap_replacements[] = {
+        {&heap_exports[0], &heap_hooks[0], HookKind::heap_api_release},
+        {&heap_exports[1], &heap_hooks[1], HookKind::heap_api_allocate},
+    };
+    FakeImage image({{&heap_exports[1], &heap_exports[0]}});
+    RecordingWriter writer;
+    const PatchResult result =
+        patch_image(image.base(), heap_replacements, 2, unlimited_slots, writer.slot_writer());
+    EXPECT_EQ(result.status, PatchStatus::patched);
+    EXPECT_EQ(result.slot_count, 2u);
+    // A module with only release hooks tracks nothing, so banners must not count it.
+    EXPECT_EQ(result.heap_slot_count, 1u);
+    const std::vector<void*> expected_writes = {&heap_hooks[0], &heap_hooks[1]};
+    EXPECT_EQ(writer.written_values(), expected_writes);
 }
 
 TEST(IatPatch, WritableProtectionKeepsExecute) {

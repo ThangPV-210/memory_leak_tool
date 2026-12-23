@@ -391,6 +391,9 @@ void put_error_details(core::Formatter& out, SymbolSession* symbols,
         put_place(out, symbols, error.alloc_stack_id);
         out.put(", freed with ");
         out.put(core::name_of(error.form));
+        if (core::uses_heap_api(error.kind, error.form)) {
+            out.put(" on a heap that does not own it");
+        }
     } else if (error.code == core::ErrorCode::double_free) {
         const bool knows_free = error.free_stack_id != core::invalid_stack_id;
         const std::uint32_t stack_id = knows_free ? error.free_stack_id : error.alloc_stack_id;

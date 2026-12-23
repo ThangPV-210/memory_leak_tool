@@ -4,10 +4,20 @@
 
 ### Known limitations
 
-- Leaks of modules built with `/MT` or `/MTd` are not listed; the report only warns with MLT005
+- Leaks of modules built with `/MT` or `/MTd` are not listed; the report only warns with MLT005.
+  Blocks such a module takes straight from `HeapAlloc` are not listed either, as its CRT uses the same
+  import
 - Modules that use an older shared CRT (`msvcrt.dll`, `msvcr120.dll` and other `msvcr*.dll`) are not
   tracked and there is no warning yet, so the report can still say `0 leak groups` when they leak
-- `HeapAlloc` and DLLs loaded while the program runs are not tracked
+- DLLs loaded while the program runs are not tracked
+- `HeapAlloc` and `HeapFree` obtained through `GetProcAddress` are not seen; `LocalAlloc`,
+  `GlobalAlloc` and `VirtualAlloc` are not tracked, and a `HeapAlloc` block given to `LocalFree` shows as
+  a false leak
+- A small block given back to the wrong heap is usually not reported and can still corrupt the heap:
+  once both heaps use the Low Fragmentation Heap for its size, `HeapValidate` accepts it
+- `HeapDestroy` takes longer the more blocks the whole program has live, up to about 16 ms with a million
+- A refused `HeapReAlloc` returns null even on a heap made with `HEAP_GENERATE_EXCEPTIONS`
+- In debug builds `HeapFree` of a `malloc` block on the process heap is not reported and still crashes
 - A second `_aligned_free` of a block can free another live `malloc` block that got the same memory,
   as it would without mlt
 - Once the process has had a user DLL without hooks, even one unloaded since, MLT003 only covers
@@ -119,3 +129,5 @@
 - MLT005 names each user module that appears to link the CRT statically (`/MT`, `/MTd`). It is printed
   in every report format, and the text report's header and summary say `incomplete`
 - `[mlt] could not hook <path>` also goes to the debugger, unless `debugger_output=0`
+- `HeapAlloc`, `HeapReAlloc`, `HeapFree` and `HeapDestroy` are tracked on every heap; a block given back to
+  the wrong heap is reported as MLT003 and the call is skipped
