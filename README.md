@@ -23,17 +23,19 @@ Phiên bản hiện tại: 1.0.0. Các thay đổi nằm trong [CHANGELOG.md](CH
   `could not hook`), kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy, nên từ lúc đó mlt chỉ
   còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
   destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
-  free và invalid free vẫn được báo. DLL người dùng đặt dưới `C:\Windows`, hoặc process có trên 1024 module, thì mlt
-  không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là báo giả.
+  free và invalid free vẫn được báo. Khi `MLT003` bị tắt một phần như vậy, mỗi báo cáo có một dòng
+  `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`. DLL người dùng đặt dưới `C:\Windows`, hoặc
+  process có trên 1024 module, thì mlt không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là
+  báo giả.
 - **`MLT003` có thể là báo giả khi DLL của Windows free khối của chương trình.** Ca đã gặp: `std::ctype<char>` nhận
   bảng cấp bằng `new[]` với `del=true`, `msvcp140.dll` tự `delete[]` bảng đó, rồi `free` một khối được cấp ở nơi mlt
   không thấy (ví dụ `_strdup`) trùng địa chỉ cũ bị báo `from new[], freed with free`. Khối vẫn được free đúng. Cách
   tránh: chạy với `MLT_OPTIONS=hook_system_modules=1`.
-- **Bản Debug có thể mất cả báo cáo lúc thoát** nếu lúc đó thread khác đang kết thúc hoặc đang ở trong `fopen`,
-  `fclose`, `fprintf`. Hãy join mọi thread trước khi thoát.
-- **Có thể treo khi `FreeLibrary` và `mlt_report()` chạy cùng lúc ở hai thread lúc chương trình đang thoát.** Báo cáo
-  in từ `FreeLibrary` có thể chờ `mlt_report()` trong khi `mlt_report()` chờ lại nó. Khả năng này tìm thấy khi đọc
-  code, chưa tái hiện được.
+- **Chương trình có DLL người dùng có thể mất cả báo cáo lúc thoát, ở cả Debug và Release**, nếu lúc đó thread khác
+  đang `setlocale`, đang nạp hoặc gỡ DLL, hoặc đang in ra `stderr` trong khi destructor của DLL cũng in ra `stderr`.
+  Bản Debug còn mất khi thread khác đang kết thúc, đang ở trong `fopen`, `fclose`, `fprintf`, hoặc đang cấp phát ở
+  nơi mlt không hook. Nguyên nhân: thread đó bị giết khi đang giữ khóa của CRT hoặc của Windows, và Windows dừng
+  process trước khi mlt kịp in. Số đo ở mục [Giới hạn](#giới-hạn). Cách tránh: join mọi thread trước khi thoát.
 
 **Chưa có:**
 
@@ -142,7 +144,7 @@ Dòng cuối chạy trong Git Bash và PowerShell; trong cmd thì gõ `build\Deb
 ==== mlt: 1 leak groups, 1 blocks, 32 bytes ====
 C:\demo\main.cpp(4): warning MLT001: 32 bytes in 1 blocks (32 B each)
     main.cpp(4) main
-Summary: 32 bytes leaked; peak about 32 B (within 1.0 MB); 1 allocations
+Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 ```
 
 `find_package(mlt 1.0)` nhận mọi bản 1.x và từ chối 2.0 trở lên.
@@ -282,9 +284,10 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 
 ## Giới hạn
 
-- Số `peak about ...` ở dòng `Summary` là số gần đúng, sai tối đa 1 MB: mỗi thread gom thay đổi rồi
-  mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Chương trình một thread có
-  peak chính xác. Số khối và số byte leak luôn chính xác.
+- Số `peak about ...` ở dòng `Summary` là số gần đúng, thường sai dưới 1 MB: mỗi thread gom thay đổi
+  rồi mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Khi có hơn 16 thread, sai số có thể
+  vượt 1 MB trong ca rất hiếm: tải thật đo được nhiều nhất 0,66 MB, còn 40 thread xếp thứ tự bằng tay thì được
+  1,19 MB. Chương trình một thread có peak chính xác. Số khối và số byte leak luôn chính xác.
 - `mlt.dll` tự pin khi nạp và không bao giờ gỡ hook, nên `FreeLibrary` không unload được nó.
   Gỡ hook lúc unload có thể ghi vào IAT của module đã unload hoặc đụng thread đang ở trong hook.
   Heap riêng của mlt sống tới khi process thoát.
@@ -297,6 +300,9 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
   nên khối mà global của DLL free trong destructor không bị báo leak. Dòng
   `[mlt] exit report waits for N DLL(s) ...` thường in khi có DLL người dùng, báo rằng báo cáo sẽ
   ra muộn hơn. Khối cấp mới trong lúc destructor của DLL chạy chỉ có `module+0xOFFSET`.
+- Nếu `FreeLibrary` gỡ DLL cuối cùng đang được chờ đúng lúc thread khác đang trong `mlt_report()`, báo cáo lúc
+  thoát bị hoãn tới khi process kết thúc. Khi đó DLL đã được gỡ, nên khối cấp trong destructor của nó chỉ có địa
+  chỉ trần, không có tên DLL.
 - Chỉ chờ DLL dùng phần khởi động DLL của CRT (có import `_initterm`). DLL có phần đó nhưng đặt
   entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
 - Có DLL người dùng mà còn thread chạy lúc thoát: mlt giữ các thread khác ở cửa hook (tối đa 2 giây)
@@ -311,11 +317,28 @@ Số đo và cách đo lại bằng `bench_alloc` nằm trong [docs/perf.md](doc
 - Thread chết ngay trong lời gọi CRT đã hook (`ExitThread` trong new handler, `TerminateThread`) vẫn bị
   tính là đang dở, nên lúc thoát mlt chờ đủ 1 giây.
 - Cửa chặn đó không phủ module không được hook (module hệ thống, DLL nạp sau `mlt.dll`, module bị bỏ
-  qua với `could not hook`), cũng không phủ phần CRT tự cấp phát hoặc tự khóa bên trong. Với debug CRT,
-  thread bị giết ở những chỗ đó có thể làm Windows kết thúc process mà không có báo cáo nào. Đã gặp khi
-  thread khác đang `fopen`/`fclose` (gần như luôn mất), đang kết thúc (khoảng 1/10 số lần nếu tạo
-  thread liên tục) hoặc đang `fprintf` (hiếm). Không có debug CRT thì ca thread đang kết thúc vẫn mất
-  báo cáo dưới 1% số lần. Hãy join mọi thread trước khi thoát.
+  qua với `could not hook`), cũng không phủ phần CRT hoặc Windows tự khóa bên trong. Thread bị giết ở
+  những chỗ đó có thể làm Windows kết thúc process mà không có báo cáo nào. Số lượt mất báo cáo trong 200
+  lượt thoát, khi có DLL người dùng và 2 thread khác làm liên tục một việc:
+
+  | Việc của thread khác | Debug | Release |
+  |---|---|---|
+  | `setlocale` | 200 | 196 |
+  | in ra `stderr`, destructor của DLL cũng in ra `stderr` | 200 | 200 |
+  | `LoadLibrary`/`FreeLibrary` | 5 | 36 |
+  | `fopen`/`fclose` | 168 | 0 |
+  | tạo và kết thúc thread bằng `_beginthreadex` | 53 | 1 |
+  | `fprintf` ra file | 6 | 0 |
+
+  Hãy join mọi thread trước khi thoát.
+- Báo cáo lúc thoát nạp ký hiệu ngay trước khi gọi `exit` thật, vì nạp muộn hơn có thể treo với thread đang nạp
+  hoặc gỡ DLL. Nếu lời gọi `exit` không qua hook của mlt (ví dụ từ DLL nạp sau `mlt.dll`), hoặc đến từ `DllMain`
+  trong lúc thread khác đang `mlt_report()`, thì báo cáo chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao, và không
+  có ảnh chụp để dùng khi một lock của mlt bị thread đã chết giữ. Nếu trong lúc đó một handler `atexit` lại gọi
+  `exit` khi thread khác đang gỡ DLL, thì CRT tự treo sau báo cáo, dù có mlt hay không; gọi từ destructor của biến
+  `thread_local` thì treo trước khi có báo cáo.
+- Khối cấp sau khi `exit` bắt đầu, trong DLL mà trước đó chưa có khối nào còn sống hay lỗi nào, chỉ có
+  `module+0xOFFSET` vì PDB của DLL đó chưa được nạp.
 - Exe không có object thoát của `mlt_lifetime`, hoặc thoát bằng `ExitProcess`, `_exit`, `quick_exit`,
   thì không có cửa chặn lẫn ảnh chụp. Khi còn thread cấp phát lúc thoát, exe đó có thể chỉ nhận
   `[mlt] exit report skipped: ...`, hoặc không có gì với debug CRT.

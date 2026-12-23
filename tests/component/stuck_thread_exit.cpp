@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 
 #include "scenario.h"
 
@@ -28,12 +29,15 @@ DWORD WINAPI enter_new_handler(void*) {
 
 }  // namespace
 
-// Any argument leaves out the leaks.
-int main(int argc, char**) {
+// Any argument leaves out the leaks; late_dll also loads a DLL that mlt does not hook.
+int main(int argc, char** argv) {
     if (argc == 1) {
         plugin_keep_block();
         plugin_leak_block();
         mlt::test::keep(std::malloc(24));
+    }
+    if (argc > 1 && std::strcmp(argv[1], "late_dll") == 0) {
+        mlt::test::check(LoadLibraryW(L"late_plugin.dll") != nullptr, "late plugin loads");
     }
     handler_entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     _set_new_mode(1);

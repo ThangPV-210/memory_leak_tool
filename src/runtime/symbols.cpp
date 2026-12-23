@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstring>
 #include <cwchar>
+#include <iterator>
 #include <string_view>
 
 #include "core/hash.h"
@@ -22,6 +23,7 @@ constexpr DWORD max_path_length = 1024;
 constexpr ULONG max_symbol_name = 512;
 constexpr std::size_t string_chunk_size = 64 * 1024;
 constexpr std::size_t initial_cache_capacity = 1024;
+constexpr std::size_t max_seen_modules = 1024;
 
 // Statically linked CRT and STL code, matched in lower case against PDB source paths.
 constexpr std::string_view library_source_markers[] = {"\\vctools\\crt\\", "\\minkernel\\crts\\",
@@ -36,6 +38,12 @@ struct DbgHelp {
     decltype(&SymRefreshModuleList) refresh_modules;
     decltype(&SymFromAddrW) from_address;
     decltype(&SymGetLineFromAddrW64) line_from_address;
+    decltype(&SymGetModuleInfoW64) module_info;
+};
+
+struct ModuleRange {
+    std::uintptr_t base;
+    std::uintptr_t size;
 };
 
 struct CacheSlot {
@@ -45,10 +53,15 @@ struct CacheSlot {
 
 SRWLOCK symbol_lock = SRWLOCK_INIT;
 bool init_attempted = false;
+// Set at exit, where a DLL load could wait forever for the loader lock.
+bool loading_stopped = false;
 DbgHelp dbghelp{};
 // A duplicated handle gives mlt its own DbgHelp session, apart from any the user opened.
 HANDLE symbol_process = nullptr;
 HMODULE self_module = nullptr;
+// Modules load_module has seen.
+ModuleRange seen_modules[max_seen_modules];
+std::size_t seen_module_count = 0;
 wchar_t windows_dir[MAX_PATH];
 UINT windows_dir_length = 0;
 
@@ -71,7 +84,8 @@ bool load_dbghelp() {
            load_function(module, "SymInitializeW", dbghelp.initialize) &&
            load_function(module, "SymRefreshModuleList", dbghelp.refresh_modules) &&
            load_function(module, "SymFromAddrW", dbghelp.from_address) &&
-           load_function(module, "SymGetLineFromAddrW64", dbghelp.line_from_address);
+           load_function(module, "SymGetLineFromAddrW64", dbghelp.line_from_address) &&
+           load_function(module, "SymGetModuleInfoW64", dbghelp.module_info);
 }
 
 void init_symbols() {
@@ -201,14 +215,44 @@ void resolve_symbol(std::uintptr_t address, ResolvedFrame& frame) {
     }
 }
 
+HMODULE module_at(std::uintptr_t address) {
+    HMODULE module = nullptr;
+    const DWORD flags =
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    return GetModuleHandleExW(flags, reinterpret_cast<LPCWSTR>(address), &module) ? module
+                                                                                  : nullptr;
+}
+
+// Copies, since another thread may unload the module meanwhile.
+bool read_image_headers(HMODULE module, IMAGE_NT_HEADERS& headers) {
+    const HANDLE process = GetCurrentProcess();
+    const auto* const base = reinterpret_cast<const unsigned char*>(module);
+    IMAGE_DOS_HEADER dos_header{};
+    return ReadProcessMemory(process, base, &dos_header, sizeof(dos_header), nullptr) &&
+           ReadProcessMemory(process, base + dos_header.e_lfanew, &headers, sizeof(headers),
+                             nullptr);
+}
+
+// Also false when another DLL has taken the address range since the PDB was loaded.
+bool has_loaded_pdb(HMODULE module, const wchar_t* path) {
+    IMAGEHLP_MODULEW64 info{};
+    info.SizeOfStruct = sizeof(info);
+    const auto base = reinterpret_cast<std::uintptr_t>(module);
+    IMAGE_NT_HEADERS headers{};
+    return dbghelp.module_info(symbol_process, base, &info) && info.SymType != SymDeferred &&
+           read_image_headers(module, headers) && info.BaseOfImage == base &&
+           info.ImageSize == headers.OptionalHeader.SizeOfImage &&
+           info.TimeDateStamp == headers.FileHeader.TimeDateStamp &&
+           // DbgHelp cuts a long path; two DLLs linked in one second differ only here.
+           _wcsnicmp(info.ImageName, path, std::size(info.ImageName) - 1) == 0;
+}
+
 ResolvedFrame resolve_uncached(std::uintptr_t address, bool use_dbghelp) {
     ResolvedFrame frame{"", "", "", 0, address, false};
-    HMODULE module = nullptr;
+    const HMODULE module = module_at(address);
     wchar_t path[max_path_length];
     DWORD path_length = 0;
-    if (GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            reinterpret_cast<LPCWSTR>(address), &module)) {
+    if (module != nullptr) {
         path_length = GetModuleFileNameW(module, path, max_path_length);
     }
     if (path_length == 0 || path_length >= max_path_length) {
@@ -226,7 +270,8 @@ ResolvedFrame resolve_uncached(std::uintptr_t address, bool use_dbghelp) {
     // Library modules skip DbgHelp, so system PDBs are never loaded or downloaded.
     frame.is_library =
         module == self_module || is_windows_path(path, path_length) || is_crt_module(module_name);
-    if (use_dbghelp && !frame.is_library && symbol_process != nullptr) {
+    if (use_dbghelp && !frame.is_library && symbol_process != nullptr &&
+        (!loading_stopped || has_loaded_pdb(module, path))) {
         resolve_symbol(address, frame);
     }
     return frame;
@@ -273,20 +318,28 @@ void cache_frame(std::uintptr_t address, const ResolvedFrame& frame) {
 
 }  // namespace
 
-SymbolSession::SymbolSession(bool cache_only) : cache_only_(cache_only) {
-    AcquireSRWLockExclusive(&symbol_lock);
-    if (cache_only_) {
+SymbolSession::SymbolSession(bool cache_only, SymbolWait wait)
+    : is_open_(TryAcquireSRWLockExclusive(&symbol_lock) != 0), cache_only_(cache_only) {
+    if (!is_open_ && wait == SymbolWait::until_free) {
+        AcquireSRWLockExclusive(&symbol_lock);
+        is_open_ = true;
+    }
+    if (!is_open_ || cache_only_) {
         return;
     }
     if (!init_attempted) {
         init_symbols();
-    } else if (symbol_process != nullptr) {
+    } else if (symbol_process != nullptr && !loading_stopped) {
         // Picks up DLLs loaded since the last report.
         dbghelp.refresh_modules(symbol_process);
     }
 }
 
-SymbolSession::~SymbolSession() { ReleaseSRWLockExclusive(&symbol_lock); }
+SymbolSession::~SymbolSession() {
+    if (is_open_) {
+        ReleaseSRWLockExclusive(&symbol_lock);
+    }
+}
 
 ResolvedFrame SymbolSession::resolve(const void* frame) {
     const auto address = reinterpret_cast<std::uintptr_t>(frame);
@@ -301,6 +354,36 @@ ResolvedFrame SymbolSession::resolve(const void* frame) {
         cache_frame(address, resolved);
     }
     return resolved;
+}
+
+void SymbolSession::load_module(const void* frame) {
+    const auto address = reinterpret_cast<std::uintptr_t>(frame);
+    for (std::size_t index = 0; index < seen_module_count; ++index) {
+        if (address - seen_modules[index].base < seen_modules[index].size) {
+            return;
+        }
+    }
+    const HMODULE module = module_at(address);
+    IMAGE_NT_HEADERS headers{};
+    if (module == nullptr || !read_image_headers(module, headers)) {
+        return;
+    }
+    if (seen_module_count < max_seen_modules) {
+        seen_modules[seen_module_count++] = {reinterpret_cast<std::uintptr_t>(module),
+                                             headers.OptionalHeader.SizeOfImage};
+    }
+    resolve(frame);
+}
+
+void SymbolSession::stop_loading() {
+    // Global destructors of the exe may still leak.
+    const HMODULE exe = GetModuleHandleW(nullptr);
+    IMAGE_NT_HEADERS headers{};
+    if (read_image_headers(exe, headers)) {
+        load_module(reinterpret_cast<const unsigned char*>(exe) +
+                    headers.OptionalHeader.AddressOfEntryPoint + 1);
+    }
+    loading_stopped = true;
 }
 
 bool reclaim_symbol_lock() { return reclaim_lock(symbol_lock); }

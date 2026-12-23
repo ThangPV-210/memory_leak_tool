@@ -18,7 +18,7 @@ struct StatsSnapshot {
     std::uint64_t total_frees;
     std::uint64_t live_blocks;
     std::uint64_t live_bytes;
-    std::uint64_t peak_bytes;  // Off by at most LiveBytes::peak_error_limit.
+    std::uint64_t peak_bytes;  // Usually off by less than LiveBytes::usual_peak_error.
     std::uint64_t size_histogram[size_bucket_count];
 };
 
@@ -41,8 +41,9 @@ private:
 class LiveBytes {
 public:
     static constexpr std::size_t stripe_count = 16;
-    static constexpr std::int64_t max_pending_bytes = 64 * 1024;
-    static constexpr std::uint64_t peak_error_limit = stripe_count * max_pending_bytes;
+    static constexpr std::int64_t max_pending_bytes = 32 * 1024;
+    // Twice what the stripes hold back; not a limit, as stripes can be shared.
+    static constexpr std::uint64_t usual_peak_error = 2 * stripe_count * max_pending_bytes;
 
     void on_alloc(std::size_t size);
     void on_free(std::size_t size);

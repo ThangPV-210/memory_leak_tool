@@ -58,7 +58,7 @@
 | Hook `LoadLibrary*` + `GetProcAddress` | Patch được DLL nạp sau; trả hàm hook khi code lấy địa chỉ động | Thêm bề mặt lỗi khi có loader lock. Phải test kỹ |
 | Bỏ qua module hệ thống và `mlt.dll` | Giảm nhiễu, tránh đệ quy | Bỏ sót leak do API hệ thống cấp cho người dùng. Có tùy chọn `hook_system_modules` để bật lại |
 | Chụp stack lúc cấp phát, resolve lúc báo cáo | Hot path không cấp phát, không lock (F.7) | Nếu DLL đã bị unload trước lúc báo cáo thì mất symbol. Cách xử lý: lưu module base + offset |
-| Báo cáo kích hoạt từ EXE (`init_seg(lib)` được ép link); resolve symbol ở atexit của exe, in sau khi destructor global của DLL người dùng chạy xong (hook `_execute_onexit_table`) | Resolve symbol **ngoài** loader lock (E.5, G.6); khối do global của DLL người dùng free trong destructor không bị báo leak giả | Thoát bằng `ExitProcess`/`_exit` thì không chạy. Fallback rút gọn ở `DLL_PROCESS_DETACH`. Báo cáo có thể in từ `DllMain` của DLL người dùng (chỉ đọc cache symbol, không gọi DbgHelp) |
+| Báo cáo kích hoạt từ EXE (`init_seg(lib)` được ép link); nạp symbol trong hook `exit` của exe (trước khi CRT lấy khóa exit), resolve ở atexit, in sau khi destructor global của DLL người dùng chạy xong (hook `_execute_onexit_table`) | Resolve symbol **ngoài** loader lock (E.5, G.6); khối do global của DLL người dùng free trong destructor không bị báo leak giả | Thoát bằng `ExitProcess`/`_exit` thì không chạy. Fallback rút gọn ở `DLL_PROCESS_DETACH`. Báo cáo có thể in từ `DllMain` của DLL người dùng (chỉ đọc cache symbol, không gọi DbgHelp) |
 
 ## Cấu trúc repo
 ```
@@ -179,10 +179,10 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - `hooks_loader.cpp`: `LoadLibrary{A,W,ExA,ExW}` và `GetProcAddress`.
   - DLL nạp sau phải được `add_pending` như lúc attach, để báo cáo lúc thoát chờ destructor của chúng. Khi đó `FreeLibrary` lúc thoát từ thread khác thành có thật. Hai việc cần cho ca này đã xong: cửa chặn và ảnh chụp lúc thoát, và chỉ thử lấy lại lock khi process đã thật sự shutdown (scenario `delay_load_exit`).
   - Việc tồn đọng của báo cáo lúc thoát:
-    - **Kiểm cùng việc `add_pending` ở trên:** báo cáo in từ `FreeLibrary` chờ lock của DbgHelp trong khi giữ loader lock. Nếu đúng lúc đó thread khác đang trong `mlt_report()` và DbgHelp cần loader lock thì hai bên có thể chờ nhau. Tìm qua đọc code, chưa tái hiện.
+    - **Làm cùng việc theo dõi DLL nạp động:** giữ tên DLL đã gỡ. Khi báo cáo bị hoãn vì `mlt_report()` đang chạy lúc `FreeLibrary`, khối cấp trong destructor của DLL đó chỉ còn địa chỉ trần thay cho `plugin.dll+0x...`, vì DLL đã bị gỡ khi in.
     - Cắt ảnh chụp theo nhóm và luôn giữ dòng `Summary`. Hiện cắt theo dòng, nên nhóm cuối có thể mất dòng stack.
     - `HeapAlloc` lỗi khi chụp cũng in `snapshot cut at its size limit`, sai nguyên nhân.
-    - Chưa có test giữ `_msize` đi qua cửa chặn và tham số `caller_in_hook`.
+    - Debug mất báo cáo khi thread bị giết lúc giữ khóa heap của `ucrtbased`: `LdrShutdownProcess` gọi callback FLS của `ucrtbased` trước mọi `DllMain`, callback này cần đúng khóa đó nên ntdll dừng process trước khi mlt kịp in. Chưa có cách sửa gọn: phải vá `ExitProcess` trong `ucrtbased` và dò khóa nội bộ của CRT.
   - **Xong (nhánh `fix/static-crt-warning`, điều kiện bắt buộc trước 1.0):** phát hiện module `/MT` và in cảnh báo MLT005 ở mọi định dạng báo cáo, ra cả stderr lẫn cửa sổ Debug.
     - Cách nhận biết: module import đủ `GetACP`, `GetOEMCP`, `GetCPInfo`, `IsValidCodePage` và không import `_initterm`. Không dùng luật "không import CRT nào", vì luật đó báo thừa với DLL chỉ chứa tài nguyên, DLL không dùng CRT và DLL dùng CRT qua một DLL khác.
     - Bỏ qua module hệ thống, và bản CRT dùng chung đặt cạnh exe (module tự export `_initterm`).
@@ -191,7 +191,6 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
     - Còn lại: khi có `hooks_loader.cpp` thì DLL nạp lúc đang chạy cũng phải được xét. Exe bị nén hoặc giấu bảng import không nhận ra được.
   - Free địa chỉ không có trong bảng: chỉ đếm `untracked_free`.
   - README: sửa câu về `exit` gọi từ module không được hook. Khi đó destructor global của exe cũng chạy dưới guard nên cũng bị leak giả (probe `nh_exit_unhooked`: thêm 64 B), không chỉ global của DLL.
-  - Thêm `[[noreturn]]` cho `hooked_exit`.
   - Cân nhắc tạm tắt guard quanh lời gọi thật trong `hooked_execute_onexit_table`, để phủ phần destructor của DLL khi `_exit`, `quick_exit`, `ExitProcess` được gọi từ trong callback. Việc này thêm API cho guard, nên khi bắt tay làm phải trình chủ quyết trước.
   - Test phía `_free_dbg`, ví dụ `delete` trong alloc hook của debug CRT. Hiện bỏ guard ở `hooked_free_dbg` thì không test nào đỏ.
   - Slot `exit` cũng tính vào giới hạn 1024 slot (`max_patched_slots`, M2), mỗi module thêm tối đa 1 slot: gộp vào đợt sửa M2.
@@ -218,6 +217,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
   - `quarantine_kb` để bắt UAF; `MLT_TRACK_NEW_LOCATION`; `abort_on_error`.
   - Test tầng 2: overrun, underrun, uaf.
 - **Việc tồn đọng của phần phát hiện lỗi:**
+  - Đường đăng ký callback nạp DLL thất bại (`register_dll_notification` trả về false) chưa có test, vì phải ghi đè hàm trong `ntdll.dll` hoặc thêm cửa chỉ dành cho test vào `mlt.dll`.
   - Gói cài đặt cho `find_package` chưa có target `mlt::new`.
   - Hai thread free cùng một khối gần như cùng lúc vẫn crash trong CRT. Hướng thu hẹp: đánh dấu "đang free" trong freed table, thread thứ hai chờ ngắn cho dấu này tắt rồi mới gọi `HeapValidate`; tốn thêm một lần ghi mỗi lần free, chưa thử.
   - Freed table không xóa mục khi địa chỉ được cấp lại, nên một invalid free có thể bị ghi nhãn double free.
@@ -256,14 +256,14 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 | 7 | `feat/release-v1` | v1.0.0 | 22 + ví dụ |
 
 **Backlog sau v1.0** (đề xuất, chưa chốt): báo cáo JSON/HTML, quét reachability (C.6), snapshot/diff cho chương trình chạy lâu, hỗ trợ ARM64.
+- ARM64: xem lại offset `0x110` của `PEB->LoaderLock` trong `exit_gate.cpp`. Offset này không có tài liệu và mới chỉ dùng cho x64; đọc sai thì thread giữ loader lock lại bị giữ ở cửa chặn.
 - CI: job ASan cho `mlt_core`, chuyển từ Sprint 7 (chủ quyết 22/12, CI vẫn tắt tới sau v1.0).
 
 **Việc tồn đọng của phần đa luồng và hiệu năng:**
 - `stack_walk.cpp` còn ba nhánh chưa có test, bỏ đi thì test vẫn xanh: chặn `StackBase`, bỏ qua code sinh lúc chạy, và đi theo chained info.
 - `bench_alloc` luôn đo bên không có mlt trước; nên đảo thứ tự xen kẽ theo vòng.
-- Peak có thể sai quá 1 MB trong ca rất hiếm: đo được 1,56 MB khi có 512 thread, trong đó 32 thread chung nhóm liên tục cấp khối sát 64 KB. Hướng xử lý: giảm `max_pending_bytes` xuống 32 KB; phải đo lại tốc độ.
+- Peak có thể sai quá 1 MB: tải thật đo được nhiều nhất 0,66 MB, nhưng 40 thread xếp thứ tự bằng tay thì vượt 1,19 MB. README, CHANGELOG và dòng `Summary` đã ghi là thường dưới 1 MB; thuật toán giữ nguyên.
 - Test `LiveBytes` về hai thread chung nhóm chỉ bắt được lỗi ở nhánh `on_free` khoảng 1/3 số lần (5/15); nhánh `on_alloc` thì luôn bắt được. Muốn chắc chắn phải thêm điểm dừng chỉ dùng trong test vào `stats.cpp`.
-- Hai lỗi cố ý cài vào bộ đếm mà test vẫn xanh: `track_block` không trừ byte của bản ghi cũ bị thay (peak cao hơn thật), và shard không đếm số lần free (báo cáo chưa in số này).
 - Chốt lại mốc overhead: bản 1.0.0 đã gộp đo được 7,6x đến 8,5x ở khối 16 B một stack, vượt mốc 6x (xem `docs/perf.md`).
 
 ## Rủi ro chính

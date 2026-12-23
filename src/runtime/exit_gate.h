@@ -40,6 +40,8 @@ inline HookSlot& enter_hook() {
 
 inline void leave_hook(HookSlot& slot) { --slot.active_calls; }
 
+bool holds_loader_lock();
+
 // False when threads other than the caller are still inside a hook after one second.
 bool close_exit_gate(bool caller_in_hook);
 
