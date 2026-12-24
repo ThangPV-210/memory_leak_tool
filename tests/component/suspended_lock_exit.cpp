@@ -33,7 +33,7 @@ constexpr int exit_code = 0;
 void* blocks[block_count] = {};
 const char* use = "";
 const char* place = "";
-bool resumes_worker = false;
+bool resumes_holder = false;
 
 bool is_same(const char* left, const char* right) { return std::strcmp(left, right) == 0; }
 
@@ -65,7 +65,7 @@ DWORD WINAPI use_mlt_under_loader_lock(void*) {
 }
 
 void catch_lock_holder() {
-    mlt::test::check(mlt::test::suspend_lock_holder(), "worker caught holding the mlt lock");
+    mlt::test::check(mlt::test::suspend_lock_holder(), "a thread caught holding the mlt lock");
 }
 
 void use_mlt_late() {
@@ -79,7 +79,7 @@ void use_mlt_late() {
     }
     // One wait for the whole exit, not one for each call.
     mlt::test::check(GetTickCount64() - start < longest_use_ms, "one wait for the lock");
-    if (resumes_worker) {
+    if (resumes_holder) {
         mlt::test::let_worker_run();
         mlt::test::park_lock_workers();
     }
@@ -142,7 +142,7 @@ int main(int argc, char** argv) {
     }
     mlt::test::want_shard_lock = is_same(argv[1], "shard");
     use = argv[3];
-    resumes_worker = argc > 4;
+    resumes_holder = argc > 4;
 #ifndef NO_USER_DLL
     plugin_keep_block();
     plugin_leak_block();

@@ -11,7 +11,7 @@ constexpr DWORD resume_delay_ms = 500;
 
 HMODULE plugin = nullptr;
 HANDLE unload_started = nullptr;
-bool resumes_worker = true;
+bool resumes_holder = true;
 
 void call_plugin(const char* name) { reinterpret_cast<void (*)()>(GetProcAddress(plugin, name))(); }
 
@@ -35,7 +35,7 @@ struct LateUnload {
             SetEvent(unload_started);
         }
         FreeLibrary(plugin);
-        if (!resumes_worker) {
+        if (!resumes_holder) {
             mlt::test::finish();
             return;
         }
@@ -49,9 +49,9 @@ LateUnload late_unload;
 
 }  // namespace
 
-// With an argument the worker keeps the lock for good.
+// With an argument the thread keeps the lock for good.
 int main(int argument_count, char**) {
-    resumes_worker = argument_count == 1;
+    resumes_holder = argument_count == 1;
     plugin = LoadLibraryW(L"global_plugin.dll");
     // Loads mlt.dll only now, so the exit report waits for a DLL that FreeLibrary can unload.
     mlt_version();
@@ -59,9 +59,9 @@ int main(int argument_count, char**) {
     call_plugin("plugin_leak_block");
     mlt::test::keep(std::malloc(24));
     unload_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (resumes_worker) {
+    if (resumes_holder) {
         CreateThread(nullptr, 0, &resume_worker, nullptr, 0, nullptr);
     }
     mlt::test::start_lock_workers();
-    return resumes_worker ? mlt::test::finish() : 0;
+    return resumes_holder ? mlt::test::finish() : 0;
 }
