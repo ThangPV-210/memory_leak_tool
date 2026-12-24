@@ -71,8 +71,8 @@ void for_each_block(BlockVisitor visit, void* context);
 // See reclaim_lock; false when any shard lock is held or records are lost.
 bool reclaim_registry_locks();
 
-// See wait_until_free.
-bool wait_for_registry_locks(ULONGLONG deadline);
+// False when any shard lock stays held for longest_lock_wait_ms.
+bool wait_for_registry_locks();
 
 core::StatsSnapshot stats_snapshot();
 

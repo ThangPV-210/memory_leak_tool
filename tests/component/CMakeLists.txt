@@ -1362,3 +1362,9 @@ add_test(NAME component.suspended_unload COMMAND scenario_delay_load_exit stuck)
 set_tests_properties(component.suspended_unload PROPERTIES TIMEOUT 60
   PASS_REGULAR_EXPRESSION "^[[]mlt[]] a stopped thread holds an mlt lock[;] printing a snapshot [^\n]*\n.*${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n$"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;Summary: .*Summary: ")
+# No thread is suspended here, so many busy threads must not cost the report.
+add_mlt_scenario(busy_threads_exit SOURCES busy_threads_exit.cpp
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: .* 24 bytes in 1 blocks .*\nSummary: "
+  FAIL_REGEX "report skipped" "printing a snapshot")
+use_lock_holder(scenario_busy_threads_exit)
+set_tests_properties(component.busy_threads_exit PROPERTIES TIMEOUT 60)

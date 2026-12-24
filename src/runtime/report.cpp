@@ -904,18 +904,16 @@ void cache_live_symbols() {
 
 // A suspended thread may keep a lock that a report needs. Checked first at exit, as the report
 // itself waits without a limit.
-bool can_read_records(ULONGLONG deadline) {
+bool can_read_records() {
     if (has_lost_records()) {
         return false;
     }
-    if (wait_for_registry_locks(deadline) && wait_for_depot_lock(deadline)) {
+    if (wait_for_registry_locks() && wait_for_depot_lock()) {
         return true;
     }
     give_up_records();
     return false;
 }
-
-bool can_read_records() { return can_read_records(GetTickCount64() + longest_lock_wait_ms); }
 
 // ExitProcess has already killed the other threads; a lock one of them held stays held.
 bool reclaim_exit_locks(bool needs_symbols) {
@@ -1227,7 +1225,7 @@ void arm_exit_trap_until(ULONGLONG deadline) {
     // An exe without the exit object gets here in exit and once more when the CRT ends the process.
     static std::atomic<bool> has_waited{false};
     if (!exit_report_done && !exit_snapshot_taken && !has_waited.exchange(true) &&
-        wait_for_late_drop_lock(deadline) && can_read_records(deadline)) {
+        wait_for_late_drop_lock(deadline) && can_read_records()) {
         take_exit_snapshot([] { return format_raw_report({false, false, &exit_snapshot}); });
     }
     set_report_trap();

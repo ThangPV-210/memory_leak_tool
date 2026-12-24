@@ -240,9 +240,10 @@ bool reclaim_registry_locks() {
     return true;
 }
 
-bool wait_for_registry_locks(ULONGLONG deadline) {
+bool wait_for_registry_locks() {
     for (std::size_t index = 0; index < shard_count; ++index) {
-        if (!wait_until_free(shards[index].lock, deadline)) {
+        // A limit for each lock: on a busy PC many threads may each hold one for a moment.
+        if (!wait_until_free(shards[index].lock, GetTickCount64() + longest_lock_wait_ms)) {
             return false;
         }
     }

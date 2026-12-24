@@ -99,6 +99,24 @@ std::uint32_t copy_stack(std::uint32_t stack_id, const void** frames, std::uint3
 
 bool reclaim_depot_lock() { return reclaim_lock(depot_lock); }
 
-bool wait_for_depot_lock(ULONGLONG deadline) { return wait_until_free(depot_lock, deadline); }
+bool wait_for_depot_lock() {
+    if (depot == nullptr) {
+        return true;
+    }
+    const ULONGLONG deadline = GetTickCount64() + longest_lock_wait_ms;
+    const std::uint32_t first_count = depot->size();
+    while (!TryAcquireSRWLockExclusive(&depot_lock)) {
+        // Busy threads can keep the lock taken all the time, but a second stack proves it moves on.
+        if (depot->size() - first_count >= 2) {
+            return true;
+        }
+        if (GetTickCount64() >= deadline) {
+            return false;
+        }
+        Sleep(1);
+    }
+    ReleaseSRWLockExclusive(&depot_lock);
+    return true;
+}
 
 }  // namespace mlt::runtime
