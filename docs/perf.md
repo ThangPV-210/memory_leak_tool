@@ -89,6 +89,31 @@ Khối 16 B. Hai cột ns là thời gian có mlt, cột overhead là trung vị
   cần đo lại khi máy rảnh.
 - **Giá phải trả:** cache tốn thêm 448 KB. Khi có DLL nạp hoặc gỡ, cache chỉ bị xóa nếu đang có dữ liệu.
 
+## Trước và sau khi chờ khóa có hạn lúc thoát
+
+Đo ngày 25/12/2026, để xem bản sửa treo lúc thoát có làm `malloc`/`free` chậm đi không. "Trước" là `ccd35de`, "sau" là
+`c10bf2d`. Ba lượt, mỗi lượt chạy hai bản liền nhau và đổi thứ tự; số trong bảng là trung vị của ba lượt, đơn vị ns, có
+mlt. Chương trình bị ghim vào 4 nhân tiết kiệm điện (CPU 8 đến 11), ưu tiên thấp, trong lúc máy có việc khác, nên **chỉ
+so hai cột với nhau, đừng so với các bảng trên**.
+
+| Ca | Thread | Trước (ns) | Sau (ns) | Ba lượt trước | Ba lượt sau |
+|---|---:|---:|---:|---:|---:|
+| 16 B, một stack | 1 | 358,4 | 342,4 | 304,5 đến 366,8 | 333,4 đến 365,4 |
+| 16 B, một stack | 4 | 666,3 | 589,8 | 643,3 đến 689,3 | 551,6 đến 628,9 |
+| 16 B, một stack | 16 | 2706,4 | 2573,9 | 2624,6 đến 2762,5 | 2457,7 đến 2786,2 |
+| 256 B, một stack | 1 | 412,1 | 407,2 | 391,8 đến 441,8 | 376,6 đến 435,2 |
+| 256 B, một stack | 4 | 804,2 | 692,0 | 696,6 đến 905,9 | 675,1 đến 698,8 |
+| 256 B, một stack | 16 | 2613,4 | 2857,3 | 2565,6 đến 2989,6 | 2611,5 đến 3411,4 |
+| 4096 B, một stack | 1 | 402,0 | 417,2 | 372,9 đến 449,2 | 401,1 đến 485,0 |
+| 4096 B, một stack | 4 | 695,9 | 712,1 | 643,9 đến 715,4 | 660,1 đến 775,5 |
+| 4096 B, một stack | 16 | 2737,3 | 2660,0 | 2611,0 đến 3008,6 | 2657,9 đến 2743,6 |
+| 16 B, 256 stack | 1 | 663,7 | 669,3 | 642,1 đến 696,0 | 638,1 đến 682,9 |
+| 16 B, 256 stack | 4 | 943,9 | 1006,2 | 938,9 đến 952,5 | 943,9 đến 1082,1 |
+| 16 B, 256 stack | 16 | 3799,1 | 3776,3 | 3602,0 đến 3995,8 | 3630,8 đến 3813,6 |
+
+Chưa thấy chậm đi: có dòng nhanh hơn, có dòng chậm hơn, và ở hầu hết các dòng các lượt của hai bản chồng nhau. Đường đi
+thường ngày của `malloc`/`free` không đổi; phần thêm vào chỉ chạy khi một khóa đang bị giữ hoặc lúc thoát.
+
 ## So với mốc
 
 Mốc là overhead tối đa 6 lần cho malloc/free thuần với `stack_depth=16`. **Bản 0.0.1 chưa đạt mốc này.**

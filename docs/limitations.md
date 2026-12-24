@@ -197,8 +197,10 @@ Giới hạn:
   trong CRT, thì báo cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng
   `printing a snapshot ...` ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác
   free sau đó, và bị cắt ở 1 MiB. Không có debug CRT thì hết 1 giây vẫn in báo cáo muộn như thường.
-- Một thread bị treo (`SuspendThread`) đang giữ lock của mlt không còn làm chương trình treo lúc thoát. mlt chờ lock đó
-  tối đa 1 giây, một lần cho cả lần thoát, rồi thôi theo dõi; `malloc` và `free` vẫn chạy.
+- Một thread bị treo (`SuspendThread`) đang giữ lock của mlt không còn làm chương trình treo lúc thoát, trừ ba ca ở mục
+  dưới. mlt chờ lock đó tối đa 1 giây, một lần cho cả lần thoát, rồi thôi theo dõi; `malloc` và `free` vẫn chạy.
+  - Lock bận vì nhiều thread cùng cấp phát thì không bị coi là kẹt: đã thử 64 thread trên 4 nhân, 60 lượt đều đủ báo
+    cáo. Máy quá tải tới mức một thread đang giữ lock không được chạy suốt 1 giây thì báo cáo vẫn có thể bị bỏ.
   - Thread bị treo sau khi mlt đã chụp ảnh ở điểm thoát: báo cáo lúc thoát là ảnh chụp nói trên.
   - Thread bị treo từ trước đó, ví dụ trước khi `main` trả về, hoặc chương trình không có DLL người dùng nên không có
     ảnh chụp: chỉ còn dòng `[mlt] exit report skipped: ...`.
