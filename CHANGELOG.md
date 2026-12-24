@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.0.0] - 2026-12-22
+## [0.0.1-beta] - 2026-12-24
 
 ### Known limitations
 

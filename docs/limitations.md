@@ -1,6 +1,6 @@
 # Hạn chế và hành vi chi tiết
 
-Trang này dành cho bản 1.0.0 đang hoàn thiện. Phần tóm tắt nằm ở [README](../README.md#hạn-chế).
+Trang này dành cho bản 0.0.1 Beta. Phần tóm tắt nằm ở [README](../README.md#hạn-chế).
 
 - [Báo cáo có thể sai hoặc thiếu](#báo-cáo-có-thể-sai-hoặc-thiếu)
 - [Chưa có](#chưa-có)

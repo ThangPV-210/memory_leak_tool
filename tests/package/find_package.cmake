@@ -51,18 +51,22 @@ foreach(config IN ITEMS Debug Release)
   endif()
 endforeach()
 
-# 1.x releases stay compatible with each other, but not with other major versions.
+# 0.0.x releases stay compatible with each other, but not with other minor versions.
 function(check_version requested expected)
-  string(REGEX MATCH "^[0-9]+" PACKAGE_FIND_VERSION_MAJOR ${requested})
+  string(REGEX MATCH "^([0-9]+)[.]([0-9]+)" ignored ${requested})
+  set(PACKAGE_FIND_VERSION_MAJOR ${CMAKE_MATCH_1})
+  set(PACKAGE_FIND_VERSION_MINOR ${CMAKE_MATCH_2})
   set(PACKAGE_FIND_VERSION ${requested})
   include("${prefix}/lib/cmake/mlt/mltConfigVersion.cmake")
   if(NOT "${PACKAGE_VERSION_COMPATIBLE}" STREQUAL "${expected}")
     message(FATAL_ERROR "find_package(mlt ${requested}): compatible is '${PACKAGE_VERSION_COMPATIBLE}'")
   endif()
 endfunction()
-check_version(1.0 TRUE)
+check_version(0.0.1 TRUE)
+check_version(0.0 TRUE)
+check_version(0.0.2 FALSE)
 check_version(0.1 FALSE)
-check_version(2.0 FALSE)
+check_version(1.0 FALSE)
 
 # Every project config but Debug must get the Release mlt.dll, also one CMake does not know.
 set(ENV{CMAKE_CONFIGURATION_TYPES} "Debug;Release;RelWithDebInfo;MinSizeRel;Profile")

@@ -184,10 +184,10 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
     - `HeapAlloc` lỗi khi chụp cũng in `snapshot cut at its size limit`, sai nguyên nhân.
     - Debug mất báo cáo khi thread bị giết lúc giữ khóa heap của `ucrtbased`: `LdrShutdownProcess` gọi callback FLS của `ucrtbased` trước mọi `DllMain`, callback này cần đúng khóa đó nên ntdll dừng process trước khi mlt kịp in. Đã xử lý bằng bẫy ở `NtTerminateProcess` (`exit_trap.cpp`): mlt in bản tạm chụp trước khi thoát, không có báo cáo đầy đủ.
     - **Làm cùng việc theo dõi DLL nạp động:** hook `_exit`, `quick_exit`, `ExitProcess` cho DLL nạp sau `mlt.dll` và cho lời gọi qua `GetProcAddress`, để bẫy được cài cả ở các đường đó.
-  - **Xong (nhánh `fix/static-crt-warning`, điều kiện bắt buộc trước 1.0):** phát hiện module `/MT` và in cảnh báo MLT005 ở mọi định dạng báo cáo, ra cả stderr lẫn cửa sổ Debug.
+  - **Xong (nhánh `fix/static-crt-warning`, điều kiện bắt buộc trước 0.0.1):** phát hiện module `/MT` và in cảnh báo MLT005 ở mọi định dạng báo cáo, ra cả stderr lẫn cửa sổ Debug.
     - Cách nhận biết: module import đủ `GetACP`, `GetOEMCP`, `GetCPInfo`, `IsValidCodePage` và không import `_initterm`. Không dùng luật "không import CRT nào", vì luật đó báo thừa với DLL chỉ chứa tài nguyên, DLL không dùng CRT và DLL dùng CRT qua một DLL khác.
     - Bỏ qua module hệ thống, và bản CRT dùng chung đặt cạnh exe (module tự export `_initterm`).
-    - Để sau 1.0: cảnh báo riêng cho module import hàm heap từ CRT dùng chung đời cũ (`msvcrt.dll`, `msvcr*.dll`). Cần câu chữ khác, vì "/MT" không đúng cho ca này; rủi ro chính là nhiều cảnh báo cho DLL bên thứ ba.
+    - Để sau 0.0.1: cảnh báo riêng cho module import hàm heap từ CRT dùng chung đời cũ (`msvcrt.dll`, `msvcr*.dll`). Cần câu chữ khác, vì "/MT" không đúng cho ca này; rủi ro chính là nhiều cảnh báo cho DLL bên thứ ba.
     - Còn lại: khi có `hooks_loader.cpp` thì DLL nạp lúc đang chạy cũng phải được xét. Exe bị nén hoặc giấu bảng import không nhận ra được.
   - **Xong (nhánh `feat/static-crt`):** theo dõi module `/MT` và `/MTd` nạp sẵn, qua `HeapAlloc` của chính module đó. `core/crt_owner.*` phân loại khối: của chương trình, chắc chắn của CRT (ẩn, một dòng tổng, `crt_blocks=1` để liệt kê), chưa chắc (liệt kê kèm ghi chú). `/MTd` đọc header của debug heap, `/MT` dựa vào PDB.
     - Còn lại: DLL `/MT` nạp lúc đang chạy; `hooks_loader.cpp` chỉ cần gọi `add_static_module` cho module mới hook.
@@ -227,18 +227,18 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 - **DoD thêm:** tool không crash ở mọi kịch bản lỗi; có bảng mã lỗi MLT001–MLT00x trong README.
 - **Đọc lại:** A.4–A.8, B.1–B.6, B.10.
 
-### Sprint 7: Hoàn thiện và phát hành v1.0. Nhánh `feat/release-v1`
+### Sprint 7: Hoàn thiện và phát hành 0.0.1 Beta. Nhánh `feat/release-v1`
 - **Việc cần làm:**
   - Đủ tùy chọn và API: `exitcode`, `min_bytes`, `break_on_alloc`, `hook_system_modules`, `quiet`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable`.
     - Quy ước cho `exitcode` với module `/MT`: khối chưa chắc (`may belong to the C runtime`) **có** tính vào mã thoát. Khối của CRT và khối cấp trước constructor global (khi không có PDB) **không** tính.
   - `break_on_alloc` cần bộ đếm thứ tự riêng, chỉ bật khi dùng option này. Từ Sprint 4, `seq` lấy từ đồng hồ CPU (`rdtsc`) nên tăng dần nhưng không còn là 1, 2, 3.
   - Lọc false positive theo module hệ thống.
   - `install()` + `mltConfig.cmake` → `find_package(mlt)`; hỗ trợ `FetchContent`.
-  - Quy tắc phiên bản của gói là `SameMajorVersion`: `find_package(mlt 1.0)` nhận mọi bản 1.x.
+  - Quy tắc phiên bản của gói là `SameMinorVersion`: `find_package(mlt 0.0.1)` nhận các bản 0.0.x từ 0.0.1. Lên 1.0 thì đổi sang `SameMajorVersion`.
   - README đầy đủ, `examples/basic`, `examples/vscode`.
   - CI: upload artifact zip (dll + lib + pdb + include).
-- **Còn lại sau 1.0.0:** các option và API ở mục đầu (trừ `hook_system_modules`), lọc false positive, zip từ CI.
-- **Đóng gói, để sau 1.0.0:**
+- **Còn lại sau 0.0.1:** các option và API ở mục đầu (trừ `hook_system_modules`), lọc false positive, zip từ CI.
+- **Đóng gói, để sau 0.0.1:**
   - Thêm `mlt::new` vào gói cài đặt: cài kèm `mlt_new.cpp` và `new_layer.h`, tách `BUILD_INTERFACE` với `INSTALL_INTERFACE`, thêm test.
   - Thêm file `.rc` để `mlt.dll` có thông tin phiên bản.
   - Bỏ đường dẫn máy build khỏi `mlt_lifetime.lib` bằng `/experimental:deterministic` và `/pathmap`. Đã thử được, nhưng đây là cờ thử nghiệm.
@@ -256,9 +256,9 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 | 4 | `feat/multithread-perf` | Đa luồng, số đo hiệu năng | 7 |
 | 5 | `feat/heap-and-loader-hooks` | HeapAlloc, DLL nạp động | 11 |
 | 6 | `feat/new-layer-error-detection` | Mismatch, double free, overrun, UAF | 22 |
-| 7 | `feat/release-v1` | v1.0.0 | 22 + ví dụ |
+| 7 | `feat/release-v1` | v0.0.1 | 22 + ví dụ |
 
-**Backlog sau v1.0** (đề xuất, chưa chốt): báo cáo JSON/HTML, quét reachability (C.6), snapshot/diff cho chương trình chạy lâu, hỗ trợ ARM64.
+**Backlog sau v0.0.1** (đề xuất, chưa chốt): báo cáo JSON/HTML, quét reachability (C.6), snapshot/diff cho chương trình chạy lâu, hỗ trợ ARM64.
 - ARM64: xem lại offset `0x110` của `PEB->LoaderLock` trong `exit_gate.cpp`. Offset này không có tài liệu và mới chỉ dùng cho x64; đọc sai thì thread giữ loader lock lại bị giữ ở cửa chặn.
 - CI: job ASan cho `mlt_core`, chuyển từ Sprint 7 (chủ quyết 22/12, CI vẫn tắt tới sau v1.0).
 
@@ -267,7 +267,7 @@ Phần "Đọc lại" chỉ ra mục tài liệu trong `knowledge/` nên xem tr�
 - `bench_alloc` luôn đo bên không có mlt trước; nên đảo thứ tự xen kẽ theo vòng.
 - Peak có thể sai quá 1 MB: tải thật đo được nhiều nhất 0,66 MB, nhưng 40 thread xếp thứ tự bằng tay thì vượt 1,19 MB. README, CHANGELOG và dòng `Summary` đã ghi là thường dưới 1 MB; thuật toán giữ nguyên.
 - Test `LiveBytes` về hai thread chung nhóm chỉ bắt được lỗi ở nhánh `on_free` khoảng 1/3 số lần (5/15); nhánh `on_alloc` thì luôn bắt được. Muốn chắc chắn phải thêm điểm dừng chỉ dùng trong test vào `stats.cpp`.
-- Chốt lại mốc overhead: bản 1.0.0 đã gộp đo được 7,6x đến 8,5x ở khối 16 B một stack, vượt mốc 6x (xem `docs/perf.md`).
+- Chốt lại mốc overhead: bản 0.0.1 đã gộp đo được 7,6x đến 8,5x ở khối 16 B một stack, vượt mốc 6x (xem `docs/perf.md`).
 
 ## Rủi ro chính
 | Rủi ro | Cách xử lý |

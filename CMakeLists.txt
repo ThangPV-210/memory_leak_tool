@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(mlt VERSION 1.0.0 LANGUAGES CXX ASM_MASM)
+project(mlt VERSION 0.0.1 LANGUAGES CXX ASM_MASM)
 
 if(NOT MSVC)
   message(FATAL_ERROR "mlt supports MSVC only")
