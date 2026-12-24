@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Internal registry scan for the coming live view: it can be stopped between shards and skips a shard whose
+  lock stays taken for 50 ms, and its result says so. No report uses it yet
+- `bench_scan` (`MLT_BUILD_BENCH`) times that scan and how long it holds each shard; see `docs/perf.md`
+
 ## [0.0.1-beta] - 2026-12-24
 
 ### Known limitations
