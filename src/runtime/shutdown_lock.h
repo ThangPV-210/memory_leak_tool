@@ -4,6 +4,9 @@
 
 namespace mlt::runtime {
 
+// For a lock whose holder may be suspended while the process exits.
+constexpr ULONGLONG longest_lock_wait_ms = 1000;
+
 // Call only once every other thread is gone; false when a killed thread holds the lock.
 inline bool reclaim_lock(SRWLOCK& lock) {
     if (!TryAcquireSRWLockExclusive(&lock)) {

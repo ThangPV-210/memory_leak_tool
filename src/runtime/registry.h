@@ -21,8 +21,13 @@ bool is_private_heap(HANDLE heap);
 
 // True once ExitProcess has killed every other thread and started detaching DLLs.
 bool process_is_exiting();
-// Returns false at process shutdown when a killed thread still holds the lock.
+// Returns false when a killed thread still holds the lock at process shutdown, or a suspended one
+// holds up the exit with it. From then on every call fails at once.
 bool acquire_lock(SRWLOCK& lock);
+// True after acquire_lock has failed or give_up_records was called.
+bool has_lost_records();
+// Makes every later acquire_lock fail at once.
+void give_up_records();
 
 // Marks the thread as inside mlt; returns false when it already was.
 bool enter_reentry_guard();
@@ -63,7 +68,7 @@ void untrack_blocks(BlockFilter matches, void* context);
 using BlockVisitor = void (*)(const void* ptr, const core::AllocRecord& record, void* context);
 // Holds each shard lock in shared mode while visiting that shard.
 void for_each_block(BlockVisitor visit, void* context);
-// See reclaim_lock; false when any shard lock is held.
+// See reclaim_lock; false when any shard lock is held or records are lost.
 bool reclaim_registry_locks();
 
 // See wait_until_free.

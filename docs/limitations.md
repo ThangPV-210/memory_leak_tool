@@ -197,6 +197,20 @@ Giới hạn:
   trong CRT, thì báo cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng
   `printing a snapshot ...` ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác
   free sau đó, và bị cắt ở 1 MiB. Không có debug CRT thì hết 1 giây vẫn in báo cáo muộn như thường.
+- Một thread bị treo (`SuspendThread`) đang giữ lock của mlt không còn làm chương trình treo lúc thoát. mlt chờ lock đó
+  tối đa 1 giây, một lần cho cả lần thoát, rồi thôi theo dõi; `malloc` và `free` vẫn chạy.
+  - Thread bị treo sau khi mlt đã chụp ảnh ở điểm thoát: báo cáo lúc thoát là ảnh chụp nói trên.
+  - Thread bị treo từ trước đó, ví dụ trước khi `main` trả về, hoặc chương trình không có DLL người dùng nên không có
+    ảnh chụp: chỉ còn dòng `[mlt] exit report skipped: ...`.
+  - Đã thôi theo dõi thì không quay lại, kể cả khi thread đó chạy tiếp ngay sau 1 giây. `mlt_report()` gọi sau đó chỉ in
+    `[mlt] report skipped: ...`.
+  - Nếu thread đó còn giữ cả khóa của bảng 65.536 ô nói bên dưới thì chờ tối đa 2 giây.
+- Vẫn còn ba ca hiếm mà thread bị treo giữ lock của mlt làm chương trình treo lúc thoát:
+  - code thoát chờ một thread khác, mà thread đó đang chờ lock này. Thread giữ loader lock cũng vậy nếu nó đã chờ từ
+    trước khi cửa chặn đóng;
+  - thread bị treo sau khi `exit` bắt đầu nhưng trước khi cửa chặn đóng (ví dụ do một handler `atexit` treo nó), rồi
+    một handler hay destructor chạy trước cửa chặn lại cấp phát hoặc free. Cửa chỉ đóng khi chương trình có DLL người dùng;
+  - `HeapCreate` và `HeapDestroy` dùng một lock riêng của mlt, và trước khi cửa chặn đóng thì lock đó chưa có hạn chờ.
 - DLL nằm dưới `C:\Windows` chỉ được gỡ hoặc cập nhật bản ghi khi nó free hay realloc khối của chương trình. Khối do nó
   tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`. mlt thấy `free`, `realloc`,
   `_recalloc`, `_expand`, `_aligned_free`, `_aligned_realloc`, `_free_dbg`, `_realloc_dbg`, `HeapFree`, `HeapReAlloc` và
@@ -259,6 +273,7 @@ Giới hạn:
   trong DLL của Windows tối đa 1 giây để xong, rồi ghi những lần sau vào bảng nói trên. Một thread bị treo
   (`SuspendThread`) đang giữ lock của mlt làm lần thoát đó chậm thêm tối đa khoảng 1 giây (exe không có object thoát:
   2 giây, nếu thread đó đang ở trong hook của DLL Windows), và chỉ còn dòng `[mlt] exit report skipped: ...`.
+  Với exe không có object thoát, handler `atexit` chạy sau lần chờ đó nên cấp phát và free không treo.
 - Ba trường hợp hiếm khi thoát theo các đường vừa nêu, suy ra từ đọc code, chưa dựng lại được:
   - chụp bản tạm lâu hơn 1 giây vì có rất nhiều stack thì vẫn có thể chỉ có ảnh chụp;
   - `quick_exit` với handler chạy lâu có thể làm đầy bảng 65.536 ô, và báo cáo có dòng báo điều đó;

@@ -7,6 +7,7 @@
 #include <new>
 
 #include "core/hash.h"
+#include "runtime/exit_gate.h"
 #include "runtime/record_drop.h"
 #include "runtime/shutdown_lock.h"
 
@@ -31,7 +32,8 @@ using ShutdownInProgressFn = BOOLEAN(NTAPI*)();
 
 HANDLE private_heap = nullptr;
 ShutdownInProgressFn shutdown_in_progress = nullptr;
-// Set at shutdown once a killed thread is found to hold an mlt lock.
+// Set once a killed or suspended thread is found to keep an mlt lock at exit. Never cleared, since
+// blocks go unrecorded from then on.
 std::atomic<bool> lock_orphaned{false};
 Shard* shards = nullptr;
 core::LiveBytes live_bytes;
@@ -84,9 +86,20 @@ bool acquire_lock(SRWLOCK& lock) {
         lock_orphaned = true;
         return false;
     }
+    if (is_holding_up_exit()) {
+        if (try_lock_until(lock, GetTickCount64() + longest_lock_wait_ms)) {
+            return true;
+        }
+        lock_orphaned = true;
+        return false;
+    }
     AcquireSRWLockExclusive(&lock);
     return true;
 }
+
+bool has_lost_records() { return lock_orphaned; }
+
+void give_up_records() { lock_orphaned = true; }
 
 core::RawAllocator heap_allocator() { return {&heap_allocate, &heap_deallocate, nullptr}; }
 
@@ -215,6 +228,10 @@ void for_each_block(BlockVisitor visit, void* context) {
 }
 
 bool reclaim_registry_locks() {
+    // The lock may be free again, but the records are wrong.
+    if (lock_orphaned) {
+        return false;
+    }
     for (std::size_t index = 0; index < shard_count; ++index) {
         if (!reclaim_lock(shards[index].lock)) {
             return false;
