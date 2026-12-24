@@ -85,10 +85,13 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
   giữ lại vì `_CRTDBG_DELAY_FREE_MEM_DF` thì tính vào phần của CRT, không thành leak.
 - Ở bản `/MTd`, chương trình còn thread đang ghi file (`fprintf`, `fflush`) lúc `main` thoát có thể crash và mất báo cáo.
   CRT đóng file trong lúc thread đó còn dùng. Hãy join thread trước khi thoát.
-- Exe `/MTd` không có object thoát của mlt, còn thread đang `malloc`, `free` lúc chương trình thoát, có thể crash
-  (`0xc0000005`) và mất báo cáo. Đo trên máy phát triển, bản Debug, test `static_crt_end_busy` chạy 20 lần: 16 trên 100
-  lượt thoát bị crash, 8 lượt mất báo cáo. Cách tránh: join mọi thread trước khi thoát, hoặc cho exe có object thoát bằng
-  cách link `mlt::mlt` và `#include <mlt/mlt.h>` trong ít nhất một file `.cpp` của exe.
+- Exe `/MTd` không có object thoát của mlt, còn thread đang `malloc`, `free` lúc chương trình thoát, trong ca hiếm vẫn có
+  thể crash (`0xc0000005`) và mất báo cáo: debug CRT xóa các khóa của nó một chút trước khi process kết thúc. Đo trên máy
+  phát triển, bản Debug, test `static_crt_end_busy`: 0 trên 400 lượt thoát bị crash, bản trước đó là 69 trên 400. Khi CRT
+  của exe đã đóng, mlt dùng heap của process thay cho handle heap mà CRT vừa xóa. Exe tự gọi `FlsFree` cũng bị coi là CRT
+  đang đóng, nên từ đó `HeapAlloc` với heap `NULL` trong exe chạy được thay vì crash. Cách tránh crash
+  lúc thoát: join mọi thread trước, hoặc cho exe có object thoát bằng cách link `mlt::mlt` và `#include <mlt/mlt.h>`
+  trong ít nhất một file `.cpp` của exe.
 - Không có PDB thì global đặt trong `init_seg(compiler)` hoặc `init_seg(lib)` chạy trước mốc mà mlt dùng, nên leak của nó
   nằm trong dòng `come from before the global constructors ran`, không được liệt kê.
 - `FILE*` quên `fclose` nằm trong phần của CRT, không thành leak. Ở bản `/MTd`, `_locale_t` quên `_free_locale` cũng vậy.
@@ -222,10 +225,10 @@ Giới hạn:
   process đúng lúc mlt đang in thì phần đã in được giữ, theo sau là dòng `... the report above is not
   complete`. Muốn luôn có báo cáo đầy đủ, hãy join mọi thread trước khi thoát.
 - Để in được bản tạm, mlt sửa vài byte mã của hàm `NtTerminateProcess` (ntdll) trong bộ nhớ của chính
-  chương trình. Việc này chỉ làm khi chương trình bắt đầu thoát, và không ghi gì ra file hệ thống. Phần mềm
-  diệt virus có thể cảnh báo hoặc chặn việc sửa đó. Bị chặn (kể cả khi process bật ACG), hoặc mã của hàm
-  khác mẫu đã biết, thì mlt không sửa, in một dòng `... the exit report can be lost`, và báo cáo có thể mất
-  trong trường hợp trên.
+  chương trình. Việc này chỉ làm khi chương trình bắt đầu thoát, và không ghi gì ra file hệ thống. Lúc khởi động
+  mlt chỉ đọc mã của hàm và xin sẵn một trang nhớ ở gần, chưa sửa gì. Phần mềm diệt virus có thể cảnh báo
+  hoặc chặn việc sửa đó. Bị chặn (kể cả khi process bật ACG), hoặc mã của hàm khác mẫu đã biết, thì mlt không sửa, in
+  một dòng `... the exit report can be lost`, và báo cáo có thể mất trong trường hợp trên.
 - Vẫn có thể mất báo cáo khi có lock không ai trả, nếu process kết thúc bằng đường mlt không thấy: `ExitProcess`
   gọi từ DLL nạp sau `mlt.dll` hoặc qua con trỏ lấy bằng `GetProcAddress`, và `RtlExitUserProcess` gọi thẳng.
   `exit`, `_exit` và `quick_exit` gọi theo hai kiểu đó vẫn có bản tạm, vì chính CRT gọi `ExitProcess` qua ô import mà

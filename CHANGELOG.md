@@ -8,6 +8,12 @@
   lock stays taken for 50 ms, and its result says so. No report uses it yet
 - `bench_scan` (`MLT_BUILD_BENCH`) times that scan and how long it holds each shard; see `docs/perf.md`
 
+### Fixed
+
+- A `/MTd` exe without mlt's exit object crashed (`0xc0000005`) in about one exit of six while another thread
+  still used `malloc` and `free`. The exit is shorter now, and mlt uses the process heap once the debug CRT
+  has cleared its heap handle. A rare crash is still possible, because the CRT also deletes its locks
+
 ## [0.0.1-beta] - 2026-12-24
 
 ### Known limitations

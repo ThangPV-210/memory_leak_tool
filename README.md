@@ -175,8 +175,8 @@ $env:MLT_OPTIONS = "stack_depth=32:max_groups=20"
 
 - Báo cáo có thể chỉ là bản tạm, thiếu ký hiệu hoặc bị mất. Trong ca hiếm, chương trình có thể treo hoặc crash lúc
   thoát. Hãy join mọi thread trước khi thoát.
-- Exe `/MTd` không có object thoát của mlt dễ crash và mất báo cáo nếu thread khác còn `malloc`, `free` lúc thoát. Xem
-  [Module build bằng `/MT`](docs/limitations.md#module-build-bằng-mt-hoặc-mtd).
+- Exe `/MTd` không có object thoát của mlt trong ca hiếm có thể crash và mất báo cáo nếu thread khác còn `malloc`, `free`
+  lúc thoát. Xem [Module build bằng `/MT`](docs/limitations.md#module-build-bằng-mt-hoặc-mtd).
 - Để in được bản tạm, mlt sửa vài byte mã của ntdll trong bộ nhớ của chính chương trình khi nó bắt đầu thoát, không ghi
   gì ra file hệ thống. Phần mềm diệt virus có thể cảnh báo.
 
