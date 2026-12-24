@@ -4,11 +4,10 @@
 
 #include <intrin.h>
 
-#include <atomic>
 #include <cstddef>
 
 #include "runtime/dll_notification.h"
-#include "runtime/fill_tracker.h"
+#include "runtime/frame_size_cache.h"
 
 namespace mlt::runtime {
 
@@ -16,32 +15,19 @@ namespace {
 
 // Room for the skipped frames when CaptureStackBackTrace does the walk.
 constexpr std::uint32_t skip_allowance = 8;
-constexpr unsigned cache_bits = 16;
-constexpr std::size_t cache_capacity = std::size_t{1} << cache_bits;
-constexpr unsigned address_bits = 48;
-constexpr std::uint64_t address_mask = (std::uint64_t{1} << address_bits) - 1;
-// Sizes count 8-byte units; the top value marks a frame whose size can change between calls.
-constexpr std::uint64_t variable_size = 0xffff;
+constexpr std::uint64_t address_mask = (std::uint64_t{1} << FrameSizeCache::address_bits) - 1;
+// A step counts the stack slots up to the next return address; the top value marks a frame whose
+// size can change between calls.
+constexpr std::uint64_t variable_step = FrameSizeCache::max_step;
 
-// Address and size share one word, so readers never see half an entry.
-std::atomic<std::uint64_t> frame_cache[cache_capacity];
-FillTracker cache_fills;
+FrameSizeCache frame_cache;
 bool cache_enabled = false;
-
-void forget_frame_sizes() {
-    if (!cache_fills.take_needs_clear()) {
-        return;
-    }
-    for (std::atomic<std::uint64_t>& slot : frame_cache) {
-        slot.store(0, std::memory_order_relaxed);
-    }
-}
 
 // Another DLL may load at the same address, and a late walk may refill the cache after an unload.
 void CALLBACK on_dll_change(ULONG reason, const DllNotificationData*, void*) {
     // Goes first, so whatever else runs here never walks with stale sizes.
     if (reason == dll_loaded || reason == dll_unloaded) {
-        forget_frame_sizes();
+        frame_cache.forget_all();
     }
 }
 
@@ -72,7 +58,7 @@ bool has_fixed_size(DWORD64 image_base, const RUNTIME_FUNCTION* function) {
     }
 }
 
-std::uint64_t unwind_size(DWORD64 image_base, RUNTIME_FUNCTION* function,
+std::uint64_t unwind_step(DWORD64 image_base, RUNTIME_FUNCTION* function,
                           std::uintptr_t return_address, std::uintptr_t stack_pointer) {
     CONTEXT context{};
     context.Rip = return_address;
@@ -83,26 +69,24 @@ std::uint64_t unwind_size(DWORD64 image_base, RUNTIME_FUNCTION* function,
         RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, return_address, function, &context,
                          &handler_data, &establisher_frame, nullptr);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return variable_size;
+        return variable_step;
     }
     if (context.Rsp <= stack_pointer) {
-        return variable_size;
+        return variable_step;
     }
-    const std::uint64_t frame_bytes = context.Rsp - stack_pointer - sizeof(void*);
-    return frame_bytes % 8 == 0 && frame_bytes / 8 < variable_size ? frame_bytes / 8
-                                                                   : variable_size;
+    const std::uint64_t step_bytes = context.Rsp - stack_pointer;
+    const std::uint64_t step = step_bytes / sizeof(void*);
+    return step_bytes % sizeof(void*) == 0 && step < variable_step ? step : variable_step;
 }
 
-std::uint64_t frame_size_of(std::uintptr_t return_address, std::uintptr_t stack_pointer) {
+std::uint64_t frame_step_of(std::uintptr_t return_address, std::uintptr_t stack_pointer,
+                            std::uint64_t generation) {
     if (return_address > address_mask) {
-        return variable_size;
+        return variable_step;
     }
-    // Fibonacci hashing: one multiply per frame.
-    std::atomic<std::uint64_t>& slot =
-        frame_cache[(return_address * 0x9e3779b97f4a7c15ULL) >> (64 - cache_bits)];
-    const std::uint64_t cached = slot.load(std::memory_order_relaxed);
-    if ((cached & address_mask) == return_address) {
-        return cached >> address_bits;
+    const std::uint64_t cached = frame_cache.find(return_address, generation);
+    if (cached != FrameSizeCache::not_cached) {
+        return cached;
     }
     DWORD64 image_base = 0;
     RUNTIME_FUNCTION* function = RtlLookupFunctionEntry(return_address, &image_base, nullptr);
@@ -111,16 +95,14 @@ std::uint64_t frame_size_of(std::uintptr_t return_address, std::uintptr_t stack_
     if (function == nullptr ||
         RtlPcToFileHeader(reinterpret_cast<void*>(return_address), &module_base) == nullptr ||
         reinterpret_cast<DWORD64>(module_base) != image_base) {
-        return variable_size;
+        return variable_step;
     }
-    const std::uint64_t size =
+    const std::uint64_t step =
         has_fixed_size(image_base, function)
-            ? unwind_size(image_base, function, return_address, stack_pointer)
-            : variable_size;
-    cache_fills.begin_fill();
-    slot.store((size << address_bits) | return_address, std::memory_order_relaxed);
-    cache_fills.end_fill();
-    return size;
+            ? unwind_step(image_base, function, return_address, stack_pointer)
+            : variable_step;
+    frame_cache.store(return_address, generation, step);
+    return step;
 }
 
 bool contains(CodeRange range, std::uintptr_t address) {
@@ -135,6 +117,7 @@ void init_stack_walk() { cache_enabled = register_dll_notification(&on_dll_chang
 __declspec(noinline) std::uint32_t walk_stack(CodeRange skipped, const void** frames,
                                               std::uint32_t capacity) {
     bool can_walk = cache_enabled;
+    const std::uint64_t generation = frame_cache.generation();
     std::uint32_t count = 0;
     const auto stack_base = static_cast<std::uintptr_t>(__readgsqword(offsetof(NT_TIB, StackBase)));
     const auto* return_slot = static_cast<const std::uintptr_t*>(_AddressOfReturnAddress());
@@ -144,11 +127,10 @@ __declspec(noinline) std::uint32_t walk_stack(CodeRange skipped, const void** fr
             return count;
         }
         const auto stack_pointer = reinterpret_cast<std::uintptr_t>(return_slot + 1);
-        const std::uint64_t frame_size = frame_size_of(return_address, stack_pointer);
+        const std::uint64_t step = frame_step_of(return_address, stack_pointer, generation);
         // The next return address must still lie on this stack.
-        can_walk = frame_size != variable_size &&
-                   (frame_size + 1) * sizeof(void*) <= stack_base - stack_pointer;
-        return_slot += 1 + frame_size;
+        can_walk = step != variable_step && step * sizeof(void*) <= stack_base - stack_pointer;
+        return_slot += step;
         if (count != 0 || !contains(skipped, return_address)) {
             frames[count++] = reinterpret_cast<const void*>(return_address);
         }
