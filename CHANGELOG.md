@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+### Known limitations
+
+- The program can still hang at exit on an mlt lock that a suspended thread holds: when the exit code
+  waits for another thread that waits for that lock, or when the thread was suspended after `exit` began
+  and an exit handler allocates or frees before the exit gate closes
+
+### Added
+
+- Internal registry scan for the coming live view: it can be stopped between shards and skips a shard whose
+  lock stays taken for 50 ms, and its result says so. No report uses it yet
+- `bench_scan` (`MLT_BUILD_BENCH`) times that scan and how long it holds each shard; see `docs/perf.md`
+
+### Fixed
+
+- A suspended thread that holds an mlt lock no longer hangs the exit, also when it was suspended before
+  `main` returned: mlt waits one second once and stops tracking. The exit report falls back to the
+  snapshot, or to an `exit report skipped` line when the lock was held before the snapshot was taken
+
 ## [0.0.1-beta] - 2026-12-24
 
 ### Known limitations
@@ -42,9 +62,6 @@
 - While the process exits, mlt keeps up to 65,536 releases that other threads make inside Windows DLLs
   and `/MT` modules. Past that, blocks they free are still listed as leaks and the report says so. The
   same holds when a suspended thread keeps the lock of that log
-- The program can still hang at exit on an mlt lock that a suspended thread holds: when the exit code
-  waits for another thread that waits for that lock, or when the thread was suspended after `exit` began
-  and an exit handler allocates or frees before the exit gate closes
 - Programs with a user DLL get a provisional exit report, taken before DLL destructors ran, when a thread
   killed at exit held a lock of the CRT or of Windows that a DLL destructor waits for. The report is still
   lost when the process ends where mlt cannot see it: `ExitProcess` called by a DLL loaded after mlt.dll or
@@ -108,9 +125,6 @@
   that owns the loader lock is let through, since `ExitProcess` waits for that lock, and so is one in a
   `/MT` module, whose C runtime may call the heap while it owns a lock the exit needs. On timeout the
   snapshot is printed at once if the debug CRT is loaded, otherwise the report still comes last
-- A suspended thread that holds an mlt lock no longer hangs the exit, also when it was suspended before
-  `main` returned: mlt waits one second once and stops tracking. The exit report falls back to the
-  snapshot, or to an `exit report skipped` line when the lock was held before the snapshot was taken
 - `report=msbuild` no longer calls the exit report skipped when the snapshot has no leaks
 - A user DLL unloaded by a live process after the exit point gets the full report, not the snapshot
 - `FreeLibrary` during exit no longer deadlocks with a concurrent `mlt_report()`; the exit report then

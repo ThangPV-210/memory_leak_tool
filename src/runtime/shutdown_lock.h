@@ -28,6 +28,17 @@ inline bool try_lock_until(SRWLOCK& lock, ULONGLONG deadline) {
     return true;
 }
 
+// The same in shared mode.
+inline bool try_lock_shared_until(SRWLOCK& lock, ULONGLONG deadline) {
+    while (!TryAcquireSRWLockShared(&lock)) {
+        if (GetTickCount64() >= deadline) {
+            return false;
+        }
+        Sleep(1);
+    }
+    return true;
+}
+
 // False when the lock never got free before the deadline.
 inline bool wait_until_free(SRWLOCK& lock, ULONGLONG deadline) {
     if (!try_lock_until(lock, deadline)) {

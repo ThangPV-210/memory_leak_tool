@@ -91,10 +91,11 @@ Khối 16 B. Hai cột ns là thời gian có mlt, cột overhead là trung vị
 
 ## Trước và sau khi chờ khóa có hạn lúc thoát
 
-Đo ngày 25/12/2026, để xem bản sửa treo lúc thoát có làm `malloc`/`free` chậm đi không. "Trước" là `ccd35de`, "sau" là
-`c10bf2d`. Ba lượt, mỗi lượt chạy hai bản liền nhau và đổi thứ tự; số trong bảng là trung vị của ba lượt, đơn vị ns, có
-mlt. Chương trình bị ghim vào 4 nhân tiết kiệm điện (CPU 8 đến 11), ưu tiên thấp, trong lúc máy có việc khác, nên **chỉ
-so hai cột với nhau, đừng so với các bảng trên**.
+Đo ngày 25/12/2026, để xem bản sửa treo lúc thoát có làm `malloc`/`free` chậm đi không. "Trước" là `ccd35de`
+(thư mục `src` giống hệt `ba34fce`), "sau" là `c10bf2d`; cả hai chưa có `scan_blocks`. Ba lượt, mỗi lượt chạy hai bản
+liền nhau và đổi thứ tự; số trong bảng là trung vị của ba lượt, đơn vị ns, có mlt. Chương trình bị ghim vào 4 nhân tiết
+kiệm điện (CPU 8 đến 11), ưu tiên thấp, trong lúc máy có việc khác, nên **chỉ so hai cột với nhau, đừng so với các bảng
+trên**.
 
 | Ca | Thread | Trước (ns) | Sau (ns) | Ba lượt trước | Ba lượt sau |
 |---|---:|---:|---:|---:|---:|
@@ -135,3 +136,34 @@ bằng bản đầu của `bench_alloc`, một lượt, lấy vòng nhanh nhất
 - Stack có alloca, frame pointer hoặc đi qua exception phải dùng `CaptureStackBackTrace` nên chậm hơn cả hai bảng.
 - `stack_depth` nhỏ hơn thì nhanh hơn, nhưng báo cáo có ít frame hơn.
 - Bench luôn đo bên không có mlt trước trong mỗi vòng, nên có thể lệch nhẹ về một phía.
+
+## Quét registry có hạn
+
+`scan_blocks` duyệt mọi khối đang theo dõi, từng shard một (256 shard). Trong lúc duyệt một shard, mọi thread khác
+`malloc` hoặc `free` vào shard đó phải chờ. Đo bằng `bench/bench_scan.cpp`.
+
+- Đo ngày 24/12/2026, cùng máy với các bảng trên, 1 thread quét, hàm nhận khối chỉ cộng kích thước. Không có thread nào
+  cấp phát cùng lúc.
+- Địa chỉ khối là số giả, không cấp bộ nhớ thật; bảng, khóa và code quét là code thật của registry.
+- Ba lượt mỗi cấu hình, mỗi lượt quét 101 lần. Cột "Lần quét", "Mỗi shard, trung bình" và "Shard lâu nhất, thường gặp"
+  là trung vị của ba lượt; hai cột "lớn nhất" là số lớn nhất trong cả 303 lần quét.
+- "Shard lâu nhất, thường gặp" là trung vị của thời gian giữ shard lâu nhất trong từng lần quét.
+- **Máy không rảnh:** việc khác chiếm phần lớn trong 50% đến 75% CPU, và bench chạy ở mức ưu tiên thấp hơn bình thường
+  trên 4 luồng CPU. Hai cột "lớn nhất" vì vậy có thể gồm cả lúc Windows tạm dừng thread quét.
+
+| Bản | Khối | Lần quét (ms) | Ba lượt (ms) | Lần quét lớn nhất (ms) | Mỗi shard, trung bình (µs) | Shard lâu nhất, thường gặp (µs) | Shard lớn nhất (µs) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Debug | 100.000 | 2,74 | 2,70 đến 2,98 | 5,87 | 11,1 | 51,6 | 2573,7 |
+| Debug | 1.000.000 | 24,89 | 23,17 đến 25,42 | 81,20 | 101,8 | 427,4 | 17327,2 |
+| Release | 100.000 | 1,70 | 1,56 đến 1,88 | 3,33 | 6,9 | 27,3 | 547,9 |
+| Release | 1.000.000 | 15,95 | 15,21 đến 17,74 | 42,38 | 64,3 | 342,3 | 7493,9 |
+
+- Thời gian giữ shard tính từ khối đầu của shard này đến khối đầu của shard kế tiếp, nên gồm cả lúc nhả và lấy khóa.
+- Bảng của shard chỉ nở, không co. Chương trình từng có 1.000.000 khối thì lần quét sau vẫn đi qua từng đó ô, kể cả khi
+  phần lớn khối đã được free.
+- Shard có khóa bị giữ thì chờ tối đa 50 ms (mặc định, sai số một nhịp đồng hồ của Windows, khoảng 16 ms) rồi bỏ qua.
+  Lúc chờ, thread quét không giữ khóa nào.
+
+```bash
+./build-bench/bin/Release/bench_scan.exe
+```

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -68,6 +69,21 @@ void untrack_blocks(BlockFilter matches, void* context);
 using BlockVisitor = void (*)(const void* ptr, const core::AllocRecord& record, void* context);
 // Holds each shard lock in shared mode while visiting that shard.
 void for_each_block(BlockVisitor visit, void* context);
+
+struct ScanResult {
+    bool stopped_early = false;
+    std::size_t skipped_shards = 0;
+
+    bool is_complete() const { return !stopped_early && skipped_shards == 0; }
+};
+
+// Long enough for a preempted lock holder to run again.
+constexpr ULONGLONG default_shard_wait_ms = 50;
+// Like for_each_block, but looks at stop_requested before each shard and skips a shard whose lock
+// stays taken for shard_wait_ms. visit runs under that lock, so it must not call Windows.
+ScanResult scan_blocks(BlockVisitor visit, void* context, const std::atomic<bool>& stop_requested,
+                       ULONGLONG shard_wait_ms = default_shard_wait_ms);
+
 // See reclaim_lock; false when any shard lock is held or records are lost.
 bool reclaim_registry_locks();
 
