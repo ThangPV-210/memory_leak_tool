@@ -2,6 +2,8 @@
 
 #include "scenario.h"
 
+extern "C" __declspec(dllimport) void plugin_free_fls_index();
+
 namespace {
 
 bool raises_without_heap() {
@@ -35,12 +37,25 @@ void use_closed_heap() {
     }
 }
 
+// False once the lock is deleted, since Windows clears it.
+bool survives_delete() {
+    CRITICAL_SECTION lock;
+    InitializeCriticalSection(&lock);
+    DeleteCriticalSection(&lock);
+    return TryEnterCriticalSection(&lock) != FALSE;
+}
+
 }  // namespace
 
-// The CRT frees its FLS index right before it clears the handle.
+// The CRT frees its FLS index right before it clears the handle and deletes its locks.
 int main() {
     mlt::test::check(raises_without_heap(), "a null heap still fails before the CRT closes");
+    mlt::test::check(!survives_delete(), "locks are still deleted before the CRT closes");
+    plugin_free_fls_index();
+    mlt::test::check(raises_without_heap(), "a null heap still fails after a DLL frees an index");
+    mlt::test::check(!survives_delete(), "locks are still deleted after a DLL frees an index");
     FlsFree(FlsAlloc(nullptr));
     use_closed_heap();
+    mlt::test::check(survives_delete(), "the locks stay usable");
     return mlt::test::finish();
 }

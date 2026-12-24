@@ -52,11 +52,13 @@ struct HeapFunctions {
 using HeapValidateFn = BOOL(WINAPI*)(HANDLE, DWORD, const void*);
 using HeapSizeFn = SIZE_T(WINAPI*)(HANDLE, DWORD, const void*);
 using FlsFreeFn = BOOL(WINAPI*)(DWORD);
+using DeleteLockFn = void(WINAPI*)(CRITICAL_SECTION*);
 
 struct ClosingCrtFunctions {
     HeapValidateFn validate;
     HeapSizeFn size;
     FlsFreeFn fls_free;
+    DeleteLockFn delete_lock;
 };
 
 // Only kernel32 and kernelbase export these names.
@@ -87,12 +89,17 @@ SIZE_T WINAPI hooked_heap_size(HANDLE heap, DWORD flags, const void* ptr) {
 // Until then a null heap is a bug of the program, and must fail as it does without mlt.
 template <std::size_t provider>
 BOOL WINAPI hooked_fls_free(DWORD index) {
-    void* caller_module = nullptr;
-    RtlPcToFileHeader(_ReturnAddress(), &caller_module);
-    if (caller_module == GetModuleHandleW(nullptr)) {
-        exe_crt_is_closing = true;
-    }
+    exe_crt_is_closing = true;
     return real_closing_crt[provider].fls_free(index);
+}
+
+// ucrt internal/locks.cpp: __acrt_uninitialize_locks deletes locks that other threads still use.
+// Windows takes them back when the process ends.
+template <std::size_t provider>
+void WINAPI hooked_delete_lock(CRITICAL_SECTION* lock) {
+    if (!exe_crt_is_closing) {
+        real_closing_crt[provider].delete_lock(lock);
+    }
 }
 
 template <std::size_t provider>
@@ -382,21 +389,34 @@ void add_record_drops(Replacement* out, std::size_t& count) {
 }
 
 template <std::size_t provider>
-void add_closing_crt_hooks(Replacement* out, std::size_t& count) {
+bool resolve_closing_crt_provider() {
     const HMODULE module = GetModuleHandleW(providers[provider].module);
     ClosingCrtFunctions& real = real_closing_crt[provider];
     real.validate = reinterpret_cast<HeapValidateFn>(GetProcAddress(module, "HeapValidate"));
     real.size = reinterpret_cast<HeapSizeFn>(GetProcAddress(module, "HeapSize"));
     real.fls_free = reinterpret_cast<FlsFreeFn>(GetProcAddress(module, "FlsFree"));
-    // Counted like the release hooks, since they track no block.
-    if (real.validate != nullptr && real.size != nullptr && real.fls_free != nullptr) {
-        out[count++] = make_replacement(real.validate, &hooked_heap_validate<provider>,
-                                        HookKind::heap_api_release);
-        out[count++] =
-            make_replacement(real.size, &hooked_heap_size<provider>, HookKind::heap_api_release);
-        out[count++] =
-            make_replacement(real.fls_free, &hooked_fls_free<provider>, HookKind::heap_api_release);
-    }
+    real.delete_lock =
+        reinterpret_cast<DeleteLockFn>(GetProcAddress(module, "DeleteCriticalSection"));
+    return real.validate != nullptr && real.size != nullptr && real.fls_free != nullptr &&
+           real.delete_lock != nullptr;
+}
+
+// Counted like the release hooks, since they track no block.
+template <std::size_t provider>
+void add_closing_crt_hooks(Replacement* out, std::size_t& count) {
+    const ClosingCrtFunctions& real = real_closing_crt[provider];
+    out[count++] = make_replacement(real.validate, &hooked_heap_validate<provider>,
+                                    HookKind::heap_api_release);
+    out[count++] =
+        make_replacement(real.size, &hooked_heap_size<provider>, HookKind::heap_api_release);
+    out[count++] = make_replacement(real.delete_lock, &hooked_delete_lock<provider>,
+                                    HookKind::heap_api_release);
+}
+
+template <std::size_t provider>
+void add_fls_free_hook(Replacement* out, std::size_t& count) {
+    out[count++] = make_replacement(real_closing_crt[provider].fls_free, &hooked_fls_free<provider>,
+                                    HookKind::heap_api_release);
 }
 
 template <std::size_t provider, GateMode mode>
@@ -435,12 +455,19 @@ std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
                                   : add_heap_hooks<GateMode::hold>(out, release_count);
 }
 
-std::size_t resolve_closing_crt_hooks(Replacement (&out)[max_closing_crt_hooks]) {
-    std::size_t count = 0;
-    if (heap_functions_resolved) {
-        add_closing_crt_hooks<0>(out, count);
-        add_closing_crt_hooks<1>(out, count);
+std::size_t resolve_closing_crt_hooks(Replacement (&out)[max_closing_crt_hooks],
+                                      std::size_t& dll_count) {
+    dll_count = 0;
+    if (!heap_functions_resolved || !resolve_closing_crt_provider<0>() ||
+        !resolve_closing_crt_provider<1>()) {
+        return 0;
     }
+    std::size_t count = 0;
+    add_closing_crt_hooks<0>(out, count);
+    add_closing_crt_hooks<1>(out, count);
+    dll_count = count;
+    add_fls_free_hook<0>(out, count);
+    add_fls_free_hook<1>(out, count);
     return count;
 }
 
