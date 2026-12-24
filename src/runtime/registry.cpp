@@ -214,6 +214,26 @@ void for_each_block(BlockVisitor visit, void* context) {
     }
 }
 
+ScanResult scan_blocks(BlockVisitor visit, void* context, const std::atomic<bool>& stop_requested,
+                       ULONGLONG shard_wait_ms) {
+    ScanResult result;
+    for (std::size_t index = 0; index < shard_count; ++index) {
+        if (stop_requested) {
+            result.stopped_early = true;
+            break;
+        }
+        Shard& shard = shards[index];
+        if (!try_lock_shared_until(shard.lock, GetTickCount64() + shard_wait_ms)) {
+            ++result.skipped_shards;
+            continue;
+        }
+        shard.table.for_each(
+            [&](const void* ptr, const core::AllocRecord& record) { visit(ptr, record, context); });
+        ReleaseSRWLockShared(&shard.lock);
+    }
+    return result;
+}
+
 bool reclaim_registry_locks() {
     for (std::size_t index = 0; index < shard_count; ++index) {
         if (!reclaim_lock(shards[index].lock)) {

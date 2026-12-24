@@ -1,11 +1,87 @@
-#include <gtest/gtest.h>
-
 #include "runtime/registry.h"
 
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <future>
+#include <set>
+#include <thread>
+
+using mlt::core::AllocRecord;
 using mlt::core::StatsSnapshot;
+using mlt::runtime::scan_blocks;
+using mlt::runtime::ScanResult;
 using mlt::runtime::stats_snapshot;
 using mlt::runtime::track_block;
 using mlt::runtime::untrack_block;
+
+namespace {
+
+constexpr std::size_t block_count = 512;
+constexpr auto test_time_limit = std::chrono::seconds(10);
+
+// The registry only stores addresses, so the blocks need no memory.
+const void* block_at(std::size_t index) {
+    return reinterpret_cast<const void*>(static_cast<std::uintptr_t>(index + 1) * 16);
+}
+
+void track_all_blocks() {
+    for (std::size_t index = 0; index < block_count; ++index) {
+        ASSERT_TRUE(track_block(block_at(index), 1, 0));
+    }
+}
+
+void untrack_all_blocks() {
+    for (std::size_t index = 0; index < block_count; ++index) {
+        EXPECT_TRUE(untrack_block(block_at(index)));
+    }
+}
+
+using SeenBlocks = std::multiset<const void*>;
+
+void remember_block(const void* ptr, const AllocRecord&, void* context) {
+    static_cast<SeenBlocks*>(context)->insert(ptr);
+}
+
+// Holds one shard lock exclusively, as a suspended malloc would.
+class ShardHolder {
+public:
+    ShardHolder() : thread_([this] { mlt::runtime::untrack_blocks(&hold_first, this); }) {
+        held_.get_future().wait();
+    }
+    ~ShardHolder() {
+        release();
+        thread_.join();
+    }
+
+    void release() {
+        if (!was_released_) {
+            was_released_ = true;
+            released_.set_value();
+        }
+    }
+
+private:
+    static bool hold_first(const AllocRecord&, void* context) {
+        auto& holder = *static_cast<ShardHolder*>(context);
+        if (!holder.has_held_) {
+            holder.has_held_ = true;
+            holder.held_.set_value();
+            holder.released_.get_future().wait();
+        }
+        return false;
+    }
+
+    bool has_held_ = false;
+    bool was_released_ = false;
+    std::promise<void> held_;
+    std::promise<void> released_;
+    std::thread thread_;
+};
+
+}  // namespace
 
 TEST(Registry, ReplacedRecordAndFreeLeaveTheTotals) {
     ASSERT_TRUE(mlt::runtime::init_registry());
@@ -25,4 +101,86 @@ TEST(Registry, ReplacedRecordAndFreeLeaveTheTotals) {
     EXPECT_EQ(released.total_frees, 2u);
     EXPECT_EQ(released.live_blocks, 0u);
     EXPECT_EQ(released.live_bytes, 0u);
+}
+
+TEST(RegistryScan, VisitsEveryBlockOnce) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    track_all_blocks();
+    SeenBlocks seen;
+    const std::atomic<bool> stop_requested{false};
+    const ScanResult result = scan_blocks(&remember_block, &seen, stop_requested);
+    EXPECT_TRUE(result.is_complete());
+    EXPECT_FALSE(result.stopped_early);
+    EXPECT_EQ(result.skipped_shards, 0u);
+    EXPECT_EQ(seen.size(), block_count);
+    for (std::size_t index = 0; index < block_count; ++index) {
+        EXPECT_EQ(seen.count(block_at(index)), 1u);
+    }
+    untrack_all_blocks();
+}
+
+TEST(RegistryScan, StopsBeforeTheNextShard) {
+    struct StopAtFirstBlock {
+        std::atomic<bool> stop_requested{false};
+        std::size_t visited = 0;
+    };
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    track_all_blocks();
+    StopAtFirstBlock scan;
+    const ScanResult result = scan_blocks(
+        [](const void*, const AllocRecord&, void* context) {
+            auto& current = *static_cast<StopAtFirstBlock*>(context);
+            ++current.visited;
+            current.stop_requested = true;
+        },
+        &scan, scan.stop_requested);
+    EXPECT_TRUE(result.stopped_early);
+    EXPECT_FALSE(result.is_complete());
+    EXPECT_EQ(result.skipped_shards, 0u);
+    EXPECT_GE(scan.visited, 1u);
+    // One shard holds about two of the blocks.
+    EXPECT_LT(scan.visited, block_count / 8);
+    untrack_all_blocks();
+}
+
+TEST(RegistryScan, SkipsAShardThatStaysLocked) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    track_all_blocks();
+    const std::atomic<bool> stop_requested{false};
+    SeenBlocks seen;
+    {
+        ShardHolder holder;
+        auto scan = std::async(std::launch::async,
+                               [&] { return scan_blocks(&remember_block, &seen, stop_requested); });
+        EXPECT_EQ(scan.wait_for(test_time_limit), std::future_status::ready);
+        // Lets a scan that waits for good end, so the test fails instead of hanging.
+        holder.release();
+        const ScanResult result = scan.get();
+        EXPECT_EQ(result.skipped_shards, 1u);
+        EXPECT_FALSE(result.is_complete());
+        EXPECT_FALSE(result.stopped_early);
+    }
+    EXPECT_LT(seen.size(), block_count);
+    EXPECT_GT(seen.size(), block_count - block_count / 8);
+
+    seen.clear();
+    EXPECT_TRUE(scan_blocks(&remember_block, &seen, stop_requested).is_complete());
+    EXPECT_EQ(seen.size(), block_count);
+    untrack_all_blocks();
+}
+
+TEST(RegistryScan, WaitsForAShardThatIsReleasedInTime) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    track_all_blocks();
+    const std::atomic<bool> stop_requested{false};
+    SeenBlocks seen;
+    ShardHolder holder;
+    auto scan = std::async(std::launch::async, [&] {
+        return scan_blocks(&remember_block, &seen, stop_requested, 10'000);
+    });
+    EXPECT_EQ(scan.wait_for(std::chrono::milliseconds(200)), std::future_status::timeout);
+    holder.release();
+    EXPECT_TRUE(scan.get().is_complete());
+    EXPECT_EQ(seen.size(), block_count);
+    untrack_all_blocks();
 }
