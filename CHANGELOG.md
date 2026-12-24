@@ -10,9 +10,15 @@
 
 ### Fixed
 
-- A `/MTd` exe without mlt's exit object crashed (`0xc0000005`) in about one exit of six while another thread
-  still used `malloc` and `free`. The exit is shorter now, and mlt uses the process heap once the debug CRT
-  has cleared its heap handle. A rare crash is still possible, because the CRT also deletes its locks
+- A `/MTd` exe without mlt's exit object crashed (`0xc0000005`) at exit while another thread still used
+  `malloc` and `free`: in 92 of 400 exits, and in 587 of 700 when the parent process turns Windows' error
+  dialogs off. Once the debug CRT starts to close, mlt uses the process heap in place of the handle that the CRT
+  cleared, and keeps the CRT's locks from being deleted. Now 0 of 400 and 0 of 700. An exe with a static CRT
+  that calls `FlsFree` itself sets this off too; see `docs/limitations.md`
+
+### Changed
+
+- mlt.dll takes about 0.7 ms longer to load, in every program, to have less to do at exit
 
 ## [0.0.1-beta] - 2026-12-24
 

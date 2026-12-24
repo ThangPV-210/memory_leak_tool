@@ -83,15 +83,27 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
   cho việc này, vì khối của debug CRT có ghi sẵn chủ của nó.
 - Ở bản `/MTd`, leak cấp trong lúc chương trình tắt `_CRTDBG_ALLOC_MEM_DF` vẫn được liệt kê. Khối đã free mà debug CRT còn
   giữ lại vì `_CRTDBG_DELAY_FREE_MEM_DF` thì tính vào phần của CRT, không thành leak.
-- Ở bản `/MTd`, chương trình còn thread đang ghi file (`fprintf`, `fflush`) lúc `main` thoát có thể crash và mất báo cáo.
-  CRT đóng file trong lúc thread đó còn dùng. Hãy join thread trước khi thoát.
-- Exe `/MTd` không có object thoát của mlt, còn thread đang `malloc`, `free` lúc chương trình thoát, trong ca hiếm vẫn có
-  thể crash (`0xc0000005`) và mất báo cáo: debug CRT xóa các khóa của nó một chút trước khi process kết thúc. Đo trên máy
-  phát triển, bản Debug, test `static_crt_end_busy`: 0 trên 400 lượt thoát bị crash, bản trước đó là 69 trên 400. Khi CRT
-  của exe đã đóng, mlt dùng heap của process thay cho handle heap mà CRT vừa xóa. Exe tự gọi `FlsFree` cũng bị coi là CRT
-  đang đóng, nên từ đó `HeapAlloc` với heap `NULL` trong exe chạy được thay vì crash. Cách tránh crash
-  lúc thoát: join mọi thread trước, hoặc cho exe có object thoát bằng cách link `mlt::mlt` và `#include <mlt/mlt.h>`
-  trong ít nhất một file `.cpp` của exe.
+- Exe `/MT` hoặc `/MTd` còn thread đang ghi file (`fprintf`, `fflush`) lúc `main` thoát hay crash (`0xc0000005`) và mất báo
+  cáo, cả khi không có mlt: CRT đóng và trả `FILE` trong lúc thread đó còn dùng. Đo bản Release khi process cha tắt hộp báo
+  lỗi: 47 trên 60 lượt thoát bị crash, tắt mlt thì 54 trên 60. Hãy join thread trước khi thoát.
+- Lúc thoát, debug CRT của exe `/MTd` bỏ heap và xóa các khóa của nó khi thread khác có thể còn `malloc`, `free`, nên
+  chương trình crash (`0xc0000005`), cả khi không có mlt. Từ lúc CRT của exe bắt đầu đóng, mlt dùng heap của process thay
+  cho handle heap đã bị xóa, và không cho xóa khóa nào. Đo bản Debug của test `static_crt_end_busy`, số lượt thoát bị
+  crash:
+
+  | Hộp báo lỗi của Windows | Trước khi sửa | Bản này |
+  |---|---:|---:|
+  | Bật | 92/400 | 0/400 |
+  | Tắt (process cha đặt `SEM_NOGPFAULTERRORBOX`) | 587/700 | 0/700 |
+
+  Mới kiểm với ucrt của Windows SDK 10.0.26100.0. CRT cũ hơn có thể gọi `FlsFree` theo đường mlt không thấy, khi đó
+  chương trình vẫn crash như trước.
+- mlt nhận ra CRT đang đóng qua lời gọi `FlsFree` trong exe CRT tĩnh. Nếu code của exe, kể cả thư viện link tĩnh vào exe, tự
+  gọi `FlsFree` thì từ đó, trong exe và mọi DLL `/MT`, `/MTd`: hàm heap nhận heap `NULL` chạy được thay vì crash, và
+  `DeleteCriticalSection` không làm gì. Application Verifier có thể báo các khóa đó chưa được xóa. DLL gọi `FlsFree` thì
+  không sao.
+- `_heapmin`, `_heapwalk` và `_expand` của CRT tĩnh không được thay heap như trên, nên thread gọi chúng đúng lúc exe `/MTd`
+  thoát vẫn có thể crash.
 - Không có PDB thì global đặt trong `init_seg(compiler)` hoặc `init_seg(lib)` chạy trước mốc mà mlt dùng, nên leak của nó
   nằm trong dòng `come from before the global constructors ran`, không được liệt kê.
 - `FILE*` quên `fclose` nằm trong phần của CRT, không thành leak. Ở bản `/MTd`, `_locale_t` quên `_free_locale` cũng vậy.
@@ -236,9 +248,11 @@ Giới hạn:
 - Thoát bằng `ExitProcess`, `_exit`, `_Exit`, `quick_exit` lâu gần gấp đôi khi có rất nhiều stack, vì mlt chụp
   bản tạm trước rồi mới tạo báo cáo thường. Đo trước và sau: 0 stack 0,7 và 1,6 ms (Release), 0,8 và 1,8 ms
   (Debug); 100.000 stack 13,3 và 25,6 ms (Release), 50,0 và 98,1 ms (Debug). `return` và `exit` không chậm thêm.
-- Exe link mlt khởi động chậm thêm vài ms tuỳ máy (đo được 1,3 đến 2,2 ms, và 3,5 đến 5,2 ms trên nhân tiết kiệm
-  điện): mlt nạp trước vài DLL hệ thống mà `dbghelp.dll` cần, vì nạp lúc thoát có thể treo khi một thread đang giữ
-  lock locale của CRT. Exe nạp trễ `mlt.dll` (`/DELAYLOAD`) không có bước này nên vẫn có thể treo trong ca đó.
+- Exe link mlt khởi động chậm thêm vài ms tuỳ máy. Riêng nạp `mlt.dll`, trung vị 41 lần: 2,1 ms (Release) và 2,7 ms
+  (Debug), trên nhân tiết kiệm điện là 4,4 và 6,2 ms. Khoảng 0,7 ms trong đó, hoặc 1,7 ms trên nhân tiết kiệm điện, là
+  chuẩn bị sẵn việc sửa `NtTerminateProcess` để lúc thoát nhanh hơn. Phần khác là nạp trước vài DLL hệ thống mà
+  `dbghelp.dll` cần, vì nạp lúc thoát có thể treo khi một thread đang giữ lock locale của CRT. Exe nạp trễ
+  `mlt.dll` (`/DELAYLOAD`) không có bước này nên vẫn có thể treo trong ca đó.
 - Báo cáo lúc thoát nạp ký hiệu ngay trước khi gọi `exit` thật, vì nạp muộn hơn có thể treo với thread đang nạp
   hoặc gỡ DLL. Báo cáo (cả ảnh chụp và bản tạm) chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao, khi:
   - handler thoát chạy mà không có lời gọi `exit` nào qua hook của mlt: `exit` gọi từ DLL nạp sau `mlt.dll`,
