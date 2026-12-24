@@ -100,7 +100,8 @@ std::size_t replacement_count = 0;
 // How many come before the HeapAlloc hooks, which not every module gets.
 std::size_t shared_replacement_count = 0;
 // The same hooks for modules with a static CRT, except that the heap ones never hold a thread.
-Replacement static_crt_replacements[max_replacements];
+Replacement static_crt_replacements[max_replacements + max_closing_crt_hooks];
+std::size_t static_crt_replacement_count = 0;
 // The hooks of Windows DLLs, which only keep the records right.
 Replacement record_drops[max_record_drops];
 std::size_t record_drop_count = 0;
@@ -510,6 +511,10 @@ void add_heap_replacements() {
         static_crt_replacements[replacement_count] = passing_replacements[index];
         replacements[replacement_count++] = heap_replacements[index];
     }
+    Replacement closing_crt_hooks[max_closing_crt_hooks];
+    const std::size_t closing_count = resolve_closing_crt_hooks(closing_crt_hooks);
+    std::copy_n(closing_crt_hooks, closing_count, static_crt_replacements + replacement_count);
+    static_crt_replacement_count = replacement_count + closing_count;
     Replacement heap_record_drops[max_heap_record_drops];
     const std::size_t drop_count = resolve_heap_record_drops(heap_record_drops);
     for (std::size_t index = 0; index < drop_count; ++index) {
@@ -591,11 +596,12 @@ std::size_t patch_module(HMODULE module, bool is_system, bool has_static_crt,
     const SlotWriter writer{&write_slot, nullptr};
     // Windows DLLs keep HeapAlloc blocks for the life of the process, or let ntdll free them.
     const bool hooks_heap_alloc = !is_system && !is_crt_module(module);
-    const PatchResult result =
-        patch_image(reinterpret_cast<unsigned char*>(module),
-                    has_static_crt ? static_crt_replacements : replacements,
-                    hooks_heap_alloc ? replacement_count : shared_replacement_count,
-                    max_patched_slots - patched_slot_count, writer);
+    const std::size_t full_count =
+        has_static_crt ? static_crt_replacement_count : replacement_count;
+    const PatchResult result = patch_image(reinterpret_cast<unsigned char*>(module),
+                                           has_static_crt ? static_crt_replacements : replacements,
+                                           hooks_heap_alloc ? full_count : shared_replacement_count,
+                                           max_patched_slots - patched_slot_count, writer);
     if (result.status == PatchStatus::over_limit || result.status == PatchStatus::write_failed) {
         warn_not_hooked(module);
         unhooked_dll_seen = true;

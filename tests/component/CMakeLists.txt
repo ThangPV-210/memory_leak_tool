@@ -1289,6 +1289,9 @@ add_test(NAME component.static_crt_end_busy
 set_tests_properties(component.static_crt_end_busy PROPERTIES TIMEOUT 90
   PASS_REGULAR_EXPRESSION "REPEAT OK"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9];provisional;printing a snapshot;skipped")
+# A debug CRT clears its heap handle during exit while other threads still use it.
+add_mlt_scenario(static_crt_closed_heap SOURCES static_crt_closed_heap.cpp STATIC_CRT
+  PASS_REGEX "SCENARIO OK\n.*==== mlt: 0 leak groups, 0 blocks, 0 bytes ====\n" FAIL_REGEX "MLT00[2-9]")
 # The lock holder knows a block by the address that malloc returns, so not in a debug CRT.
 use_lock_holder(scenario_windows_dll_end_process_no_object_mt)
 foreach(end return exit)
