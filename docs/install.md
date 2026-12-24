@@ -91,11 +91,11 @@ Không cần cài. Giữ nguyên `CMakeLists.txt` và `main.cpp` ở trên, ch�
 include(FetchContent)
 FetchContent_Declare(mlt
   GIT_REPOSITORY https://github.com/ThangPV-210/memory_leak_tool.git
-  GIT_TAG v0.0.1)
+  GIT_TAG main)
 FetchContent_MakeAvailable(mlt)
 ```
 
-Muốn thử code mới nhất thì đặt `GIT_TAG develop`; nhánh này còn thay đổi.
+Nhánh `main` là bản phát hành. Nhánh `develop` là code mới nhất, còn thay đổi; muốn thử thì đặt `GIT_TAG develop`.
 
 Rồi configure không cần `CMAKE_PREFIX_PATH`:
 

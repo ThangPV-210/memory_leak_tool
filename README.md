@@ -41,7 +41,7 @@ project(app LANGUAGES CXX)
 include(FetchContent)
 FetchContent_Declare(mlt
   GIT_REPOSITORY https://github.com/ThangPV-210/memory_leak_tool.git
-  GIT_TAG v0.0.1)
+  GIT_TAG main)
 FetchContent_MakeAvailable(mlt)
 
 add_executable(app main.cpp)
@@ -80,8 +80,9 @@ cmake --build build --config Debug
 Với project có sẵn, chỉ cần ba việc: link `mlt::mlt` vào exe, `#include <mlt/mlt.h>` trong ít nhất một file `.cpp` của
 exe, và đặt `mlt.dll` cạnh exe.
 
-Muốn thử code mới nhất thì đặt `GIT_TAG develop`; nhánh này còn thay đổi. Muốn cài mlt một lần rồi dùng
-`find_package`, hoặc project của bạn là thư viện, thì xem [docs/install.md](docs/install.md).
+Nhánh `main` là bản phát hành. Nhánh `develop` là code mới nhất, còn thay đổi; muốn thử thì đặt `GIT_TAG develop`.
+Muốn cài mlt một lần rồi dùng `find_package`, hoặc project của bạn là thư viện, thì xem
+[docs/install.md](docs/install.md).
 
 ## Đọc báo cáo
 
