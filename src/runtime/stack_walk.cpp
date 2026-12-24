@@ -84,9 +84,9 @@ std::uint64_t frame_step_of(std::uintptr_t return_address, std::uintptr_t stack_
     if (return_address > address_mask) {
         return variable_step;
     }
-    const std::uint64_t cached = frame_cache.find(return_address, generation);
-    if (cached != FrameSizeCache::not_cached) {
-        return cached;
+    std::uint64_t cached_step = 0;
+    if (frame_cache.find(return_address, generation, cached_step)) {
+        return cached_step;
     }
     DWORD64 image_base = 0;
     RUNTIME_FUNCTION* function = RtlLookupFunctionEntry(return_address, &image_base, nullptr);

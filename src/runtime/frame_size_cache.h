@@ -14,23 +14,23 @@ public:
     static constexpr std::size_t capacity = std::size_t{1} << 16;
     // Steps count stack slots and are never zero.
     static constexpr std::uint64_t max_step = 0xffff;
-    static constexpr std::uint64_t not_cached = 0;
 
     // Read it before looking at any code; an entry stored after a change is then void.
     std::uint64_t generation() const {
-        return (generation_.load(std::memory_order_acquire) & 0xffffULL) << step_bits;
+        return std::uint64_t{generation_.load(std::memory_order_acquire)} << 48;
     }
 
-    std::uint64_t find(std::uint64_t address, std::uint64_t generation) const {
+    // One comparison rejects another address, another generation and an empty entry.
+    bool find(std::uint64_t address, std::uint64_t generation, std::uint64_t& step) const {
         const std::uint64_t hash = hash_of(address);
-        const std::uint64_t key = key_of(hash, generation);
         const std::uint64_t entry = entries_[index_of(hash)].load(std::memory_order_relaxed);
-        return (entry ^ key) <= max_step ? entry & max_step : not_cached;
+        step = entry & max_step;
+        return (entry ^ hash ^ generation) - 1 < max_step;
     }
 
     void store(std::uint64_t address, std::uint64_t generation, std::uint64_t step) {
         const std::uint64_t hash = hash_of(address);
-        entries_[index_of(hash)].store(key_of(hash, generation) | step, std::memory_order_relaxed);
+        entries_[index_of(hash)].store(hash ^ generation ^ step, std::memory_order_relaxed);
     }
 
     void forget_all() {
@@ -42,19 +42,14 @@ public:
     }
 
 private:
-    static constexpr unsigned step_bits = 16;
-
-    // Fibonacci hashing into the high 48 bits. An odd factor maps no two addresses to one hash, so
-    // the index and the 32 bits kept in the entry identify the address.
+    // Fibonacci hashing into the high 48 bits. An odd factor maps no two addresses to one hash.
     static std::uint64_t hash_of(std::uint64_t address) {
         return address * (0x9e3779b97f4bULL << (64 - address_bits));
     }
     static std::size_t index_of(std::uint64_t hash) { return hash >> 48; }
-    static std::uint64_t key_of(std::uint64_t hash, std::uint64_t generation) {
-        return hash << 16 | generation;
-    }
 
-    // Hash, generation and step share one word, so readers never see half an entry.
+    // The hash, its high 16 bits mixed with the generation, and the step below it. All in one word,
+    // so readers never see half an entry.
     std::atomic<std::uint64_t> entries_[capacity] = {};
     std::atomic<std::uint32_t> generation_{0};
 };
