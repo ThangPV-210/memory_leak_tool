@@ -1,6 +1,6 @@
 # Hạn chế và hành vi chi tiết
 
-Trang này dành cho bản 1.0.0 đang hoàn thiện. Phần tóm tắt nằm ở [README](../README.md#hạn-chế).
+Trang này dành cho bản 0.0.1 Beta. Phần tóm tắt nằm ở [README](../README.md#hạn-chế).
 
 - [Báo cáo có thể sai hoặc thiếu](#báo-cáo-có-thể-sai-hoặc-thiếu)
 - [Chưa có](#chưa-có)
@@ -85,6 +85,10 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
   giữ lại vì `_CRTDBG_DELAY_FREE_MEM_DF` thì tính vào phần của CRT, không thành leak.
 - Ở bản `/MTd`, chương trình còn thread đang ghi file (`fprintf`, `fflush`) lúc `main` thoát có thể crash và mất báo cáo.
   CRT đóng file trong lúc thread đó còn dùng. Hãy join thread trước khi thoát.
+- Exe `/MTd` không có object thoát của mlt, còn thread đang `malloc`, `free` lúc chương trình thoát, có thể crash
+  (`0xc0000005`) và mất báo cáo. Đo trên máy phát triển, bản Debug, test `static_crt_end_busy` chạy 20 lần: 16 trên 100
+  lượt thoát bị crash, 8 lượt mất báo cáo. Cách tránh: join mọi thread trước khi thoát, hoặc cho exe có object thoát bằng
+  cách link `mlt::mlt` và `#include <mlt/mlt.h>` trong ít nhất một file `.cpp` của exe.
 - Không có PDB thì global đặt trong `init_seg(compiler)` hoặc `init_seg(lib)` chạy trước mốc mà mlt dùng, nên leak của nó
   nằm trong dòng `come from before the global constructors ran`, không được liệt kê.
 - `FILE*` quên `fclose` nằm trong phần của CRT, không thành leak. Ở bản `/MTd`, `_locale_t` quên `_free_locale` cũng vậy.

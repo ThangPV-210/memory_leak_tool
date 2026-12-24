@@ -1284,7 +1284,7 @@ foreach(scenario static_crt_busy_exit windows_dll_end_process)
   keep_pdb(${target})
 endforeach()
 add_test(NAME component.static_crt_end_busy
-  COMMAND repeat_exit 5 1000 "24 bytes in 1 blocks "
+  COMMAND repeat_exit 5 1000 "24 bytes in 1 blocks (24 B each)"
           $<TARGET_FILE:scenario_static_crt_busy_exit_no_object_mt> allocate)
 set_tests_properties(component.static_crt_end_busy PROPERTIES TIMEOUT 90
   PASS_REGULAR_EXPRESSION "REPEAT OK"

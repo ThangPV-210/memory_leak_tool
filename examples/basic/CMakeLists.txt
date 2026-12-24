@@ -9,7 +9,7 @@ if(BASIC_FETCH_MLT)
   FetchContent_Declare(mlt SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../..)
   FetchContent_MakeAvailable(mlt)
 else()
-  find_package(mlt 1.0 REQUIRED)
+  find_package(mlt 0.0.1 REQUIRED)
 endif()
 
 add_executable(basic main.cpp)

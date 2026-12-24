@@ -69,7 +69,7 @@ void destroy(Node* node) { delete node; }   // Freed elsewhere, later.
 
 - Một cache global giữ dữ liệu đến cuối chương trình cũng bị báo là leak, dù vẫn còn con trỏ trỏ tới.
 - Muốn phân biệt "mất hẳn con trỏ" với "vẫn còn giữ" thì phải **quét RAM** tìm con trỏ, như LeakSanitizer làm.
-- Plan để việc này trong backlog sau v1.0 (quét reachability, `knowledge/` mục C.6).
+- Plan để việc này trong backlog sau v0.0.1 (quét reachability, `knowledge/` mục C.6).
 
 ### 6. Vì sao leak vẫn quan trọng dù OS thu hồi hết khi thoát
 

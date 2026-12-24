@@ -7,7 +7,7 @@ Thời gian của một cặp `malloc`/`free` khi không có mlt và khi có mlt
 - Máy: Intel Core i7-13620H (10 nhân, 16 luồng), 16 GB RAM, Windows 11, MSVC 19.44, bản Release.
 - Mỗi thread chạy 50.000 cặp, giữ 64 khối sống, gọi từ độ sâu 16 frame, `stack_depth=16` (mặc định).
 - Mỗi vòng đo không có mlt rồi có mlt ngay sau đó, nên việc khác trên máy ảnh hưởng cả hai như nhau.
-- **Số chính thức của 1.0.0:** đo ngày 22/12/2026 trên bản đã gộp cả bốn phần (báo cáo lúc thoát, tối ưu đa luồng,
+- **Số chính thức của 0.0.1:** đo ngày 22/12/2026 trên bản đã gộp cả bốn phần (báo cáo lúc thoát, tối ưu đa luồng,
   phát hiện lỗi `new`/`delete`, gói CMake). Ba lượt liên tiếp, mỗi lượt 15 vòng.
 - Bảng số được ghi ở commit `72672ba`. Từ đó develop đã sửa báo giả lúc free (#4), báo cáo lúc thoát (#6) và thêm hook
   `HeapAlloc` (#5), nhưng chưa đo lại. Số của bản hiện tại có thể khác.
@@ -91,7 +91,7 @@ Khối 16 B. Hai cột ns là thời gian có mlt, cột overhead là trung vị
 
 ## So với mốc
 
-Mốc là overhead tối đa 6 lần cho malloc/free thuần với `stack_depth=16`. **Bản 1.0.0 chưa đạt mốc này.**
+Mốc là overhead tối đa 6 lần cho malloc/free thuần với `stack_depth=16`. **Bản 0.0.1 chưa đạt mốc này.**
 
 - **Một stack:** khối 16 B chậm 7,6x đến 8,5x, khối 256 B chậm 6,8x đến 7,7x, khối 4096 B chậm 5,8x đến 7,9x. Chỉ khối
   4096 B với 8 và 16 thread nằm trong mốc.

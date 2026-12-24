@@ -10,7 +10,7 @@ C:\demo\main.cpp(4): warning MLT001: 32 bytes in 1 blocks (32 B each)
 Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 ```
 
-> **Trạng thái:** bản 1.0.0 đang hoàn thiện, chưa phát hành và chưa có tag `v1.0.0`. Hiện hãy dùng nhánh `develop`.
+> **Trạng thái:** 0.0.1 Beta: API và định dạng báo cáo có thể còn đổi.
 
 **Mục lục:** [Tính năng](#tính-năng) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Đọc báo cáo](#đọc-báo-cáo) ·
 [Kiểm new và delete](#kiểm-new-và-delete) · [Tùy chọn](#tùy-chọn) · [Hạn chế](#hạn-chế) ·
@@ -41,7 +41,7 @@ project(app LANGUAGES CXX)
 include(FetchContent)
 FetchContent_Declare(mlt
   GIT_REPOSITORY https://github.com/ThangPV-210/memory_leak_tool.git
-  GIT_TAG develop)
+  GIT_TAG v0.0.1)
 FetchContent_MakeAvailable(mlt)
 
 add_executable(app main.cpp)
@@ -80,8 +80,8 @@ cmake --build build --config Debug
 Với project có sẵn, chỉ cần ba việc: link `mlt::mlt` vào exe, `#include <mlt/mlt.h>` trong ít nhất một file `.cpp` của
 exe, và đặt `mlt.dll` cạnh exe.
 
-Nhánh `develop` còn thay đổi. Muốn cố định một bản thì đặt `GIT_TAG` bằng SHA của một commit. Muốn cài mlt một lần rồi
-dùng `find_package`, hoặc project của bạn là thư viện, thì xem [docs/install.md](docs/install.md).
+Muốn thử code mới nhất thì đặt `GIT_TAG develop`; nhánh này còn thay đổi. Muốn cài mlt một lần rồi dùng
+`find_package`, hoặc project của bạn là thư viện, thì xem [docs/install.md](docs/install.md).
 
 ## Đọc báo cáo
 
@@ -175,6 +175,8 @@ $env:MLT_OPTIONS = "stack_depth=32:max_groups=20"
 
 - Báo cáo có thể chỉ là bản tạm, thiếu ký hiệu hoặc bị mất. Trong ca hiếm, chương trình có thể treo hoặc crash lúc
   thoát. Hãy join mọi thread trước khi thoát.
+- Exe `/MTd` không có object thoát của mlt dễ crash và mất báo cáo nếu thread khác còn `malloc`, `free` lúc thoát. Xem
+  [Module build bằng `/MT`](docs/limitations.md#module-build-bằng-mt-hoặc-mtd).
 - Để in được bản tạm, mlt sửa vài byte mã của ntdll trong bộ nhớ của chính chương trình khi nó bắt đầu thoát, không ghi
   gì ra file hệ thống. Phần mềm diệt virus có thể cảnh báo.
 
