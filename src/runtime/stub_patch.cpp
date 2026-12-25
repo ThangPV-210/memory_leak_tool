@@ -62,20 +62,15 @@ void store_code(unsigned char* target, const unsigned char (&code)[sizeof(LONG64
     FlushInstructionCache(GetCurrentProcess(), target, sizeof(code));
 }
 
-PatchState patch(unsigned char* stub, const void* relay) {
+PatchState patch(unsigned char* stub, void* relay_address) {
+    // Another tool may have changed the code since the start.
     if (!is_known_stub(stub)) {
         return PatchState::unknown_code;
     }
-    void* const relay_address = allocate_near(stub);
-    if (relay_address == nullptr) {
-        return PatchState::blocked;
-    }
-    std::memcpy(relay_address, &relay, sizeof(relay));
     DWORD old_protect = 0;
     // Keeps execute for other threads; fails when the process forbids dynamic code.
     if (!VirtualProtect(stub, stub_size, PAGE_EXECUTE_READWRITE | PAGE_TARGETS_NO_UPDATE,
                         &old_protect)) {
-        VirtualFree(relay_address, 0, MEM_RELEASE);
         return PatchState::blocked;
     }
     // jmp [relay_address], in the padding that never runs.
@@ -97,11 +92,25 @@ PatchState patch(unsigned char* stub, const void* relay) {
 
 }  // namespace
 
-PatchState StubPatch::apply(unsigned char* stub, const void* relay) {
+void StubPatch::prepare(unsigned char* stub, const void* relay) {
+    if (stub == nullptr || !is_known_stub(stub)) {
+        state_ = PatchState::unknown_code;
+        return;
+    }
+    relay_address_ = allocate_near(stub);
+    if (relay_address_ != nullptr) {
+        std::memcpy(relay_address_, &relay, sizeof(relay));
+        stub_ = stub;
+    }
+}
+
+PatchState StubPatch::apply() {
     AcquireSRWLockExclusive(&lock_);
     if (!tried_) {
         tried_ = true;
-        state_ = patch(stub, relay);
+        if (stub_ != nullptr) {
+            state_ = patch(stub_, relay_address_);
+        }
     }
     const PatchState state = state_;
     ReleaseSRWLockExclusive(&lock_);

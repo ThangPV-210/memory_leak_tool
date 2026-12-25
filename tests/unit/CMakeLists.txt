@@ -7,8 +7,8 @@ add_executable(mlt_unit_tests
   crt_owner_test.cpp
   error_log_test.cpp
   exit_gate_test.cpp
-  fill_tracker_test.cpp
   formatter_test.cpp
+  frame_size_cache_test.cpp
   freed_table_test.cpp
   heap_table_test.cpp
   iat_patch_test.cpp

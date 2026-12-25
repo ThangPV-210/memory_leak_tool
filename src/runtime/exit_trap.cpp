@@ -21,15 +21,18 @@ std::atomic<void (*)()> trap_handler{nullptr};
 
 }  // namespace
 
-PatchState set_exit_trap(void (*handler)()) {
+void prepare_exit_trap() {
     auto* const stub = reinterpret_cast<unsigned char*>(
         GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtTerminateProcess"));
-    if (stub == nullptr) {
-        return PatchState::unknown_code;
+    if (stub != nullptr) {
+        mlt_terminate_body = stub_body(stub);
     }
-    mlt_terminate_body = stub_body(stub);
+    terminate_patch.prepare(stub, reinterpret_cast<const void*>(&mlt_terminate_relay));
+}
+
+PatchState set_exit_trap(void (*handler)()) {
     trap_handler = handler;
-    return terminate_patch.apply(stub, reinterpret_cast<const void*>(&mlt_terminate_relay));
+    return terminate_patch.apply();
 }
 
 }  // namespace mlt::runtime
