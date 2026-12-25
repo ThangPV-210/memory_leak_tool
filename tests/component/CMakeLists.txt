@@ -301,7 +301,7 @@ endfunction()
 set(cannot_tell "[[]mlt watch[]] error: too many of the last scans were incomplete")
 foreach(mode any_block_lost other_shards_lost)
   add_lost_data_test(${mode} 125 ${mode} 0 OPTIONS --fail-on-growth
-    EXPECTED "28 scans. scan 12 had 0 growing leaks\n.*${cannot_tell}")
+    EXPECTED "28 scans. scan 12 had 0 growing leaks\n.*${cannot_tell}" REJECTED "in the last of")
 endforeach()
 add_lost_data_test(any_block_lost_program_code 7 any_block_lost 7 OPTIONS --fail-on-growth
   EXPECTED "28 scans" REJECTED "error")
