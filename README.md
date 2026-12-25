@@ -141,49 +141,58 @@ Báo cáo lúc thoát không thấy leak kiểu "danh sách cứ dài ra": chư�
 bộ nhớ tăng mãi. Với server hay ứng dụng chạy lâu, chạy chương trình qua `mlt_watch.exe`:
 
 ```bash
-mlt_watch --interval 60 ./build/Debug/app.exe
+mlt_watch --interval 30 ./build/Debug/app.exe
 ```
 
-Cứ mỗi `--interval` giây, `mlt_watch` xem mỗi call stack đang giữ bao nhiêu khối. Stack nào tăng ở 3 lần quét liên tiếp
-và tăng tổng cộng từ 10 khối hoặc 1 KB thì bị báo. Ví dụ với `--interval 1`, chương trình thêm vào một danh sách 10 lần
-mỗi giây (lược bớt các lần quét ở giữa):
+Cứ mỗi `--interval` giây, `mlt_watch` đo số byte mỗi call stack đang giữ. Nó chia 9 lần quét gần nhất thành ba đoạn cũ,
+giữa, mới, mỗi đoạn 3 lần. Stack bị báo khi đủ cả ba điều:
+
+1. Mức thấp nhất của mỗi đoạn cao hơn của đoạn trước.
+2. Mức thấp nhất của đoạn mới cao hơn mọi lần quét trước đoạn giữa, không tính lần quét đầu tiên.
+3. Từ đoạn cũ tới đoạn mới, mức thấp nhất tăng từ 1 KB hoặc 10 khối.
+
+Nhờ so mức thấp nhất, số khối lên xuống theo tải ít bị báo nhầm. Ví dụ với `--interval 1`, chương trình thêm vào một danh
+sách 10 lần mỗi giây (lược bớt các lần quét ở giữa):
 
 ```
-[mlt watch 10:09] not enough data yet: scan 1 of the 5 needed
+[mlt watch 12:27] not enough data yet: scan 1 of the 10 needed
 ...
-[mlt watch 10:09] 1 growing leak
-C:\demo\main.cpp(11): warning MLT006: +28 blocks, +5,600 bytes in 3.0 s; grew in 3 of 3 scans
+[mlt watch 12:27] 1 growing leak
+C:\demo\main.cpp(11): warning MLT006: +55 blocks, +11,000 bytes over 9 scans (8.0 s), now 92 blocks, 18,400 bytes
     main.cpp(11) handle_request <- main.cpp(16) main
 ...
 [mlt] active: stack_depth=16, hooked 1 modules
 ==== mlt: 0 leak groups, 0 blocks, 0 bytes ====
-Summary: 0 bytes leaked; peak about 18.3 KB (usually within 1.0 MB); 103 allocations
-[mlt watch] summary: 1 growing leak in the last of 9 scans
-C:\demo\main.cpp(11): warning MLT006: still growing: +65 blocks, +13,000 bytes in 7.0 s; grew in 7 of 7 scans
+Summary: 0 bytes leaked; peak about 31.0 KB (usually within 1.0 MB); 165 allocations
+[mlt watch] summary: 1 growing leak in the last of 16 scans
+C:\demo\main.cpp(11): warning MLT006: still growing: +55 blocks, +11,000 bytes over 9 scans (8.0 s), now 147 blocks, 29,400 bytes
     main.cpp(11) handle_request <- main.cpp(16) main
-[mlt watch] last totals: 86 live blocks, 17.2 KB, peak 17.2 KB
+[mlt watch] last totals: 149 live blocks, 30.4 KB, peak 30.5 KB
 ```
 
-- Số liệu là từ lần quét ngay trước khi bắt đầu tăng tới lần quét này. Stack không tăng trong 3 lần quét liên tiếp, hoặc
-  giảm, thì thôi bị báo; tóm tắt cuối vẫn ghi lại.
-- Cần ít nhất 5 lần quét mới kết luận được. Trước đó `mlt_watch` in `not enough data yet`.
+- Số có dấu cộng là mức tăng ở điều 3, kèm số lần quét và thời gian đã dùng để so; `now` là số đang giữ ở lần quét này.
+- Luật được xét lại ở mỗi lần quét. Hết đúng thì stack thôi bị báo; tóm tắt cuối vẫn ghi `stopped growing` kèm số của lần
+  báo cuối.
+- Cần ít nhất 10 lần quét mới kết luận được, tức khoảng 5 phút với `--interval 30`. Trước đó `mlt_watch` in
+  `not enough data yet`.
 - Mọi dòng ra `stderr`. Báo cáo lúc thoát của mlt vẫn in như thường, và `MLT_OPTIONS` vẫn có tác dụng.
 
 | Tùy chọn của `mlt_watch` | Mặc định | Tác dụng |
 |---|---|---|
-| `--interval N` | `60` | Số giây giữa hai lần quét |
-| `--interval-ms N` | `60000` | Như trên, tính bằng mili giây |
-| `--samples N` | `3` | Số lần quét tăng liên tiếp để bị báo, cũng là số lần không tăng để thôi bị báo |
-| `--min-blocks N` | `10` | Mức tăng tổng cộng tối thiểu, tính bằng khối |
+| `--interval N` | `30` | Số giây giữa hai lần quét |
+| `--interval-ms N` | `30000` | Như trên, tính bằng mili giây |
+| `--samples N` | `3` | Số lần quét của mỗi đoạn, tối đa 100. Cần 3N + 1 lần quét mới kết luận được |
+| `--min-blocks N` | `10` | Mức tăng tối thiểu ở điều 3, tính bằng khối |
 | `--min-bytes N` | `1024` | Như trên, tính bằng byte. Đạt một trong hai là đủ |
 | `--out FILE` | | Ghi thêm các dòng của `mlt_watch` ra file |
-| `--fail-on-growth` | tắt | Trả mã 1 nếu lần quét cuối còn stack đang bị báo, để dùng trên CI |
+| `--fail-on-growth` | tắt | Trả mã 1 nếu lần quét cuối còn stack đang bị báo, để dùng trên CI. Nên chạy dài và thêm `--samples 4` hoặc `5`: ít báo nhầm hơn, bắt leak nhỏ lẫn trong dao động tốt hơn |
 
-**Mã thoát:** mã của chương trình. `mlt_watch` tự hỏng (không chạy được chương trình, hoặc chương trình không dùng mlt) thì
-trả 125. Chương trình thoát khác 0 thì mã của nó luôn được giữ, kể cả khi có `--fail-on-growth`.
+**Mã thoát:** mã của chương trình. `mlt_watch` tự hỏng thì in dòng `error`, không in kết luận và trả 125: không chạy được
+chương trình, chương trình không dùng mlt, hoặc số liệu bị hỏng hay ngừng gửi khi chương trình còn chạy. Chương trình thoát khác 0 thì mã của nó luôn được giữ, kể cả khi có `--fail-on-growth`.
 
-**Lấy `mlt_watch.exe` ở đâu:** `bin/Debug` và `bin/Release` của gói đã cài. Với `FetchContent`, nó được build cùng
-project, đường dẫn là `$<TARGET_FILE:mlt::mlt_watch>`. Dùng bản đi cùng `mlt.dll` của chương trình.
+**Lấy `mlt_watch.exe` ở đâu:** cần mlt từ bản 0.0.2 trở lên; bản 0.0.1 chưa có. Nó nằm ở `bin/Debug` và `bin/Release` của
+gói đã cài. Với `FetchContent`, nó được build cùng project, đường dẫn là `$<TARGET_FILE:mlt::mlt_watch>`. Dùng bản đi cùng
+`mlt.dll` của chương trình.
 
 Exe phải link `mlt::mlt` như ở [Bắt đầu nhanh](#bắt-đầu-nhanh). Các giới hạn khác nằm ở
 [docs/limitations.md](docs/limitations.md#theo-dõi-khi-đang-chạy).

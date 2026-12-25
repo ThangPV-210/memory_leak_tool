@@ -176,18 +176,28 @@ Giới hạn:
 
 Những điều cần biết khi đọc kết quả của `mlt_watch`:
 
-- **Leak chậm có thể không bị báo.** Leak ít hơn một khối mỗi lần quét thì có lần quét không tăng, chuỗi 3 lần tăng liên
-  tiếp bị đứt. Hãy tăng `--interval`.
+- **Leak rất chậm có thể không bị báo.** Trong 9 lần quét, mức thấp nhất của ba đoạn phải tăng dần, và tăng từ 10 khối hoặc
+  1 KB. Leak chậm hơn thế thì hãy tăng `--interval` hoặc `--samples`, hoặc giảm `--min-bytes`.
+- **Chương trình đang nóng lên có thể bị báo tạm.** Cache đầy dần hay tải tăng dần trông giống leak. Báo tự hết sau khi
+  ngừng tăng khoảng 5 lần quét. Tải lên xuống theo chu kỳ dài cũng có thể bị báo một lúc khi đang lên.
+- **Vector lớn theo cấp số nhân chỉ được báo giữa chừng.** Giữa hai lần nở, số byte đứng yên và càng về sau càng lâu, nên
+  lúc cuối có thể không còn báo và `--fail-on-growth` không bắt được.
+- **Một đỉnh bộ nhớ lớn lúc đầu che leak.** Nếu cùng call stack từng giữ nhiều hơn, leak chỉ bị báo khi đã vượt đỉnh đó.
+  Riêng lần quét đầu tiên không được tính.
+- **Trên CI nên chạy dài và dùng `--samples 4` hoặc `5`.** Như vậy ít báo nhầm hơn, và bắt leak nhỏ lẫn trong dao động tốt
+  hơn. Lần chạy ngắn hơn 3N + 1 lần quét thì in `not enough data` và không làm CI hỏng.
 - **Leak đã ngừng tăng trước khi thoát không làm `--fail-on-growth` hỏng.** Cờ này chỉ xét lần quét định kỳ cuối cùng
   trước khi chương trình bắt đầu thoát. Khối còn sót lại thì do báo cáo lúc thoát của mlt bắt.
-- **Cache đang nạp cũng tăng.** Cache nạp lâu hơn 3 lần quét sẽ bị báo cho tới khi nó đứng yên 3 lần quét. Tăng
-  `--interval` hoặc `--samples` để tránh.
 - **Mỗi call stack được xét riêng.** Leak rải đều qua rất nhiều stack thì từng stack có thể tăng quá chậm để bị báo.
 - **Lần quét không phải ảnh chụp tại một thời điểm.** Khối được realloc đúng lúc quét có thể được đếm hai lần hoặc không
   được đếm.
 - **`incomplete` nghĩa là lần quét thiếu khối.** Danh sách khối chia làm 256 phần, mỗi phần một khóa. Phần nào bị khóa
   quá 50 ms thì bị bỏ qua, thường vì có rất nhiều thread cấp phát cùng lúc, hoặc một thread bị tạm dừng trong mlt. Lần
-  quét đó chỉ được so với lần quét trước ở những gì so được, nên không sinh ra lần tăng giả, nhưng có thể báo muộn hơn.
+  quét chỉ được so với các lần cùng thiếu đúng những phần đó, nên không sinh ra lần tăng giả, nhưng có thể báo muộn hơn.
+  `mlt_watch` nhớ một dãy cho lần quét đủ và một dãy cho kiểu thiếu gần nhất. Lần quét có thể thiếu bất kỳ khối nào
+  (`this scan may lack any block`) thì không được so với lần nào.
+- **Dòng `note: these numbers end before the program reported its exit`** nghĩa là chương trình kết thúc mà mlt không kịp
+  báo, ví dụ bị crash, bị `TerminateProcess` hay Ctrl+C. Tóm tắt chỉ tính tới lần quét cuối nhận được.
 - **Exe phải link mlt và nạp `mlt.dll` lúc khởi động.** Exe không có object thoát của mlt, nạp `mlt.dll` bằng
   `LoadLibrary` hoặc delay-load thì không theo dõi được; mlt và `mlt_watch` đều in một dòng báo.
 - **Chỉ theo dõi đúng chương trình được chạy,** không theo dõi các chương trình con của nó.

@@ -298,6 +298,13 @@ set(handles_out_file ${CMAKE_CURRENT_BINARY_DIR}/mlt_watch_handles_$<CONFIG>.txt
 add_mlt_watch_test(out_file_not_inherited EXIT_CODE 0
   COMMAND --out ${handles_out_file} $<TARGET_FILE:watch_fake_app> list_files 0
   EXPECTED "FAKE APP: [0-9]+ files open\n" REJECTED "mlt_watch_handles_")
+# A directory has the name of the program without ".exe".
+set(twin_directory ${CMAKE_CURRENT_BINARY_DIR}/twin_$<CONFIG>)
+add_custom_command(TARGET watch_fake_app POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${twin_directory}/app
+  COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:watch_fake_app> ${twin_directory}/app.exe)
+add_mlt_watch_test(directory_beside_program EXIT_CODE 0
+  COMMAND ${twin_directory}/app no_exit_frame 0 EXPECTED "summary: no growing leaks")
 add_mlt_watch_test(no_program EXIT_CODE 125 COMMAND mlt_watch_test_no_such_program
   EXPECTED "[[]mlt watch[]] error: cannot run mlt_watch_test_no_such_program, Windows error 2\n")
 add_mlt_watch_test(bad_option EXIT_CODE 125 COMMAND --interval 0 ${growth_app}
