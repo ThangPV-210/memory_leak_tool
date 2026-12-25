@@ -6,6 +6,7 @@ Trang này dành cho bản 0.0.1 Beta. Phần tóm tắt nằm ở [README](../R
 - [Chưa có](#chưa-có)
 - [Module build bằng `/MT` hoặc `/MTd`](#module-build-bằng-mt-hoặc-mtd)
 - [Kiểm lỗi free, new và delete](#kiểm-lỗi-free-new-và-delete)
+- [Theo dõi khi đang chạy](#theo-dõi-khi-đang-chạy)
 - [Theo dõi, báo cáo và lúc thoát](#theo-dõi-báo-cáo-và-lúc-thoát)
 
 ## Báo cáo có thể sai hoặc thiếu
@@ -115,6 +116,8 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
 | `MLT004` | error | Invalid free: địa chỉ không phải khối heap còn sống | Bỏ qua |
 | `MLT005` | warning | Module có vẻ link CRT tĩnh (`/MT`, `/MTd`) mà không hook được, hoặc không có symbol để tách khối của CRT | Không hook được: vẫn báo leak của các module khác, ghi báo cáo là `incomplete`. Không có symbol: vẫn liệt kê, kèm ghi chú |
 
+`MLT006` là của `mlt_watch`, xem [Theo dõi khi đang chạy](#theo-dõi-khi-đang-chạy).
+
 Dòng in ngay không có chữ `error`, để MSBuild chỉ đếm dòng có `file(line)` trong báo cáo.
 Lỗi cùng loại từ cùng call stack chỉ in dòng ngay một lần; báo cáo ghi số lần lặp. Tối đa 256 lỗi khác
 nhau được liệt kê, các lỗi sau đó chỉ được đếm.
@@ -153,6 +156,31 @@ Giới hạn:
 - `HeapReAlloc` bị bỏ qua vì sai heap luôn trả về null với `ERROR_INVALID_PARAMETER`, kể cả khi heap tạo với
   `HEAP_GENERATE_EXCEPTIONS`. Chương trình dùng cờ này thường không kiểm null.
 - `HeapFree` một địa chỉ mlt không theo dõi, kể cả `HeapFree` hai lần, không bị báo lỗi và đi thẳng tới Windows.
+
+## Theo dõi khi đang chạy
+
+Những điều cần biết khi đọc kết quả của `mlt_watch`:
+
+- **Leak chậm có thể không bị báo.** Leak ít hơn một khối mỗi lần quét thì có lần quét không tăng, chuỗi 3 lần tăng liên
+  tiếp bị đứt. Hãy tăng `--interval`.
+- **Leak đã ngừng tăng trước khi thoát không làm `--fail-on-growth` hỏng.** Cờ này chỉ xét lần quét định kỳ cuối cùng
+  trước khi chương trình bắt đầu thoát. Khối còn sót lại thì do báo cáo lúc thoát của mlt bắt.
+- **Cache đang nạp cũng tăng.** Cache nạp lâu hơn 3 lần quét sẽ bị báo cho tới khi nó đứng yên 3 lần quét. Tăng
+  `--interval` hoặc `--samples` để tránh.
+- **Mỗi call stack được xét riêng.** Leak rải đều qua rất nhiều stack thì từng stack có thể tăng quá chậm để bị báo.
+- **Lần quét không phải ảnh chụp tại một thời điểm.** Khối được realloc đúng lúc quét có thể được đếm hai lần hoặc không
+  được đếm.
+- **`incomplete` nghĩa là lần quét thiếu khối.** Danh sách khối chia làm 256 phần, mỗi phần một khóa. Phần nào bị khóa
+  quá 50 ms thì bị bỏ qua, thường vì có rất nhiều thread cấp phát cùng lúc, hoặc một thread bị tạm dừng trong mlt. Lần
+  quét đó chỉ được so với lần quét trước ở những gì so được, nên không sinh ra lần tăng giả, nhưng có thể báo muộn hơn.
+- **Exe phải link mlt và nạp `mlt.dll` lúc khởi động.** Exe không có object thoát của mlt, nạp `mlt.dll` bằng
+  `LoadLibrary` hoặc delay-load thì không theo dõi được; mlt và `mlt_watch` đều in một dòng báo.
+- **Chỉ theo dõi đúng chương trình được chạy,** không theo dõi các chương trình con của nó.
+- **`mlt.dll` có thêm một thread trong lúc theo dõi.** Chương trình mà thread chính gọi `ExitThread` rồi chờ process tự
+  hết khi mọi thread khác xong thì không tự kết thúc nữa. Không chạy qua `mlt_watch` thì mlt không tạo thread nào.
+- **Tắt `mlt_watch` giữa chừng thì chương trình vẫn chạy tiếp.** Ctrl+C được gửi cho cả hai; `mlt_watch` chờ chương trình
+  thoát rồi mới in tóm tắt.
+- DLL nạp trong lúc chạy chưa được theo dõi, giống báo cáo lúc thoát.
 
 ## Theo dõi, báo cáo và lúc thoát
 

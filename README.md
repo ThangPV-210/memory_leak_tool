@@ -13,7 +13,7 @@ Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 > **Trạng thái:** 0.0.1 Beta: API và định dạng báo cáo có thể còn đổi.
 
 **Mục lục:** [Tính năng](#tính-năng) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Đọc báo cáo](#đọc-báo-cáo) ·
-[Kiểm new và delete](#kiểm-new-và-delete) · [Tùy chọn](#tùy-chọn) · [Hạn chế](#hạn-chế) ·
+[Kiểm new và delete](#kiểm-new-và-delete) · [Theo dõi khi đang chạy](#theo-dõi-khi-đang-chạy) · [Tùy chọn](#tùy-chọn) · [Hạn chế](#hạn-chế) ·
 [Cách hoạt động](#cách-hoạt-động) · [Build và test mlt](#build-và-test-mlt) · [Tài liệu](#tài-liệu)
 
 ## Tính năng
@@ -22,6 +22,8 @@ Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 - **Bắt lỗi free**: free hai lần, free địa chỉ sai, free sai kiểu, trả khối cho heap khác. Chương trình chạy tiếp sau
   khi báo lỗi.
 - **Chỉ đúng dòng code.** Dòng báo cáo theo định dạng của MSBuild, nên bấm vào được trong Visual Studio và VS Code.
+- **Tìm leak khi chương trình còn chạy.** `mlt_watch` chỉ ra chỗ cấp phát cứ tăng mãi, kể cả khi chương trình free hết
+  lúc thoát.
 - **Không cần sửa code cấp phát.** Theo dõi cả exe và các DLL nạp sẵn cùng exe, build bằng `/MD` hay `/MT`, Debug hay
   Release.
 
@@ -109,6 +111,7 @@ Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 | `MLT003` | error | Free sai kiểu (ví dụ `new[]` với `delete`), hoặc trả khối cho heap khác | Sai kiểu: free đúng kiểu đã cấp. Sai heap: bỏ qua lời gọi. Nếu lỗi nằm ở `realloc` thì trả về null và giữ nguyên khối |
 | `MLT004` | error | Free một địa chỉ không phải khối còn sống | Bỏ qua |
 | `MLT005` | warning | Module `/MT` không theo dõi được, hoặc thiếu PDB để tách khối của CRT | Báo cáo tiếp, có ghi chú |
+| `MLT006` | warning | Khối cấp ở đây tăng liên tục trong lúc chạy | Chỉ `mlt_watch` báo, xem [Theo dõi khi đang chạy](#theo-dõi-khi-đang-chạy) |
 
 ## Kiểm new và delete
 
@@ -131,6 +134,47 @@ D:\demo\x.cpp(9): error MLT002: double free of 0x1c7171fa160 (4 B, freed earlier
   này.
 - `mlt::new` chỉ có khi lấy mlt bằng `FetchContent`.
 - Trong module `/MT`, lỗi của `malloc`, `free`, `new`, `delete` không được báo.
+
+## Theo dõi khi đang chạy
+
+Báo cáo lúc thoát không thấy leak kiểu "danh sách cứ dài ra": chương trình free hết khi đóng, nhưng trong lúc chạy thì
+bộ nhớ tăng mãi. Với server hay ứng dụng chạy lâu, chạy chương trình qua `mlt_watch.exe`:
+
+```bash
+mlt_watch --interval 60 ./build/Debug/app.exe
+```
+
+Cứ mỗi `--interval` giây, `mlt_watch` xem mỗi call stack đang giữ bao nhiêu khối. Stack nào tăng ở 3 lần quét liên tiếp
+và tăng tổng cộng từ 10 khối hoặc 1 KB thì bị báo. Ví dụ với `--interval 1`, chương trình thêm vào một danh sách 10 lần
+mỗi giây:
+
+```
+@@DEMO@@
+```
+
+- Số liệu là từ lần quét ngay trước khi bắt đầu tăng tới lần quét này. Stack không tăng trong 3 lần quét liên tiếp, hoặc
+  giảm, thì thôi bị báo; tóm tắt cuối vẫn ghi lại.
+- Cần ít nhất 5 lần quét mới kết luận được. Trước đó `mlt_watch` in `not enough data yet`.
+- Mọi dòng ra `stderr`. Báo cáo lúc thoát của mlt vẫn in như thường, và `MLT_OPTIONS` vẫn có tác dụng.
+
+| Tùy chọn của `mlt_watch` | Mặc định | Tác dụng |
+|---|---|---|
+| `--interval N` | `60` | Số giây giữa hai lần quét |
+| `--interval-ms N` | `60000` | Như trên, tính bằng mili giây |
+| `--samples N` | `3` | Số lần quét tăng liên tiếp để bị báo, cũng là số lần không tăng để thôi bị báo |
+| `--min-blocks N` | `10` | Mức tăng tổng cộng tối thiểu, tính bằng khối |
+| `--min-bytes N` | `1024` | Như trên, tính bằng byte. Đạt một trong hai là đủ |
+| `--out FILE` | | Ghi thêm các dòng của `mlt_watch` ra file |
+| `--fail-on-growth` | tắt | Trả mã 1 nếu lần quét cuối còn stack đang bị báo, để dùng trên CI |
+
+**Mã thoát:** mã của chương trình. `mlt_watch` tự hỏng (không chạy được chương trình, hoặc chương trình không dùng mlt) thì
+trả 125. Chương trình thoát khác 0 thì mã của nó luôn được giữ, kể cả khi có `--fail-on-growth`.
+
+**Lấy `mlt_watch.exe` ở đâu:** `bin/Debug` và `bin/Release` của gói đã cài. Với `FetchContent`, nó được build cùng
+project, đường dẫn là `$<TARGET_FILE:mlt::mlt_watch>`. Dùng bản đi cùng `mlt.dll` của chương trình.
+
+Exe phải link `mlt::mlt` như ở [Bắt đầu nhanh](#bắt-đầu-nhanh). Các giới hạn khác nằm ở
+[docs/limitations.md](docs/limitations.md#theo-dõi-khi-đang-chạy).
 
 ## Tùy chọn
 

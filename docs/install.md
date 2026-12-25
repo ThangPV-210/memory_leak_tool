@@ -15,7 +15,7 @@ cmake --install build-package --config Debug --prefix C:/libs/mlt
 cmake --install build-package --config Release --prefix C:/libs/mlt
 ```
 
-DLL nằm ở `bin/Debug` và `bin/Release`, file `.lib` ở `lib/Debug` và `lib/Release`. Cài xong có thể xóa
+DLL và `mlt_watch.exe` nằm ở `bin/Debug` và `bin/Release`, file `.lib` ở `lib/Debug` và `lib/Release`. Cài xong có thể xóa
 hoặc dời thư mục build. Project có cấu hình khác, như `RelWithDebInfo` hay `Profile`, dùng bản Release.
 Cấu hình tự đặt mà build bằng `/MDd` thì nên dùng bản Debug, ví dụ với cấu hình `DebugFast` thêm
 `-DCMAKE_MAP_IMPORTED_CONFIG_DEBUGFAST=Debug` khi configure.

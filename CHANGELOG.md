@@ -4,6 +4,9 @@
 
 ### Added
 
+- `mlt_watch` runs a program and reports the allocations that keep growing while it runs, as `MLT006` with
+  `file(line)`. `--fail-on-growth` makes it exit with 1, for CI. It is installed with the package and built with
+  `FetchContent`. See "Theo dõi khi đang chạy" in the README
 - Internal registry scan for the coming live view: it can be stopped between shards and skips a shard whose
   lock stays taken for 50 ms, and its result says so. No report uses it yet
 - `bench_scan` (`MLT_BUILD_BENCH`) times that scan and how long it holds each shard; see `docs/perf.md`
