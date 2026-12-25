@@ -11,6 +11,15 @@ Thời gian của một cặp `malloc`/`free` khi không có mlt và khi có mlt
   phát hiện lỗi `new`/`delete`, gói CMake). Ba lượt liên tiếp, mỗi lượt 15 vòng.
 - Bảng số được ghi ở commit `72672ba`. Từ đó develop đã sửa báo giả lúc free (#4), báo cáo lúc thoát (#6) và thêm hook
   `HeapAlloc` (#5), nhưng chưa đo lại. Số của bản hiện tại có thể khác.
+- **Các bảng một stack, 256 stack và mục "So với mốc" là số của 0.0.1; bản 0.0.2 chưa đo lại.** Phần thêm vào ở 0.0.2 chỉ
+  được đo riêng, ngày 25/12/2026, bằng `bench_alloc` Release trên máy có việc khác chạy cùng. Mỗi số so với một bản khác
+  nhau nên không cộng lại được:
+  - Chờ khóa có hạn lúc thoát (#15), so với develop ngay trước đó (`aa253d5`): `malloc`/`free` chậm thêm tối đa 0,6%. Bảng ở
+    [mục riêng](#trước-và-sau-khi-chờ-khóa-có-hạn-lúc-thoát).
+  - Phần gửi số liệu cho `mlt_watch` (#17, đo tại `20b30d7`), khi chương trình **không** được theo dõi, so với develop chưa có
+    phần này: 3 cặp, từ -1,3% đến +0,7%, trong mức nhiễu.
+  - Cũng bản đó, chương trình **được** theo dõi và quét mỗi giây, so với chính nó khi không được theo dõi: trung vị của
+    7 cặp là -0,1%, ca chậm nhất +2,2%.
 - Không có build hay test nào chạy cùng lúc. CPU nền đo ngay trước và sau từng lượt là 1% đến 11%.
 
 ```bash
@@ -87,7 +96,28 @@ Khối 16 B. Hai cột ns là thời gian có mlt, cột overhead là trung vị
 - **Một stack:** overhead của bản mới bằng hoặc cao hơn ở mọi dòng, nhiều nhất 0,5x. Riêng 16 thread thì các lượt
   không chồng nhau (5,1x đến 5,7x so với 5,8x đến 6,0x). Chưa biết đó là chậm thật hay do máy bận và thứ tự chạy;
   cần đo lại khi máy rảnh.
-- **Giá phải trả:** cache tốn thêm 448 KB. Khi có DLL nạp hoặc gỡ, cache chỉ bị xóa nếu đang có dữ liệu.
+- **Giá phải trả:** cache tốn thêm 448 KB. Khi có DLL nạp hoặc gỡ, mlt chỉ tăng số thế hệ và xóa hai ô,
+  không xóa cả cache.
+
+## Trước và sau khi chờ khóa có hạn lúc thoát
+
+Đo ngày 25/12/2026, để xem bản sửa treo lúc thoát có làm `malloc`/`free` chậm đi không. "Trước" là develop `aa253d5`,
+"sau" là bản đã gộp `aa253d5` và có đủ phần chờ khóa. Mỗi lượt là một tiến trình riêng, in trung vị của 15 vòng; hai bản chạy
+xen kẽ và đổi thứ tự sau mỗi lượt. Số trong bảng là trung vị (tứ phân vị 1 đến 3) của các lượt, đơn vị ns, có mlt, khối
+16 B. Chương trình bị ghim vào 4 nhân tiết kiệm điện (CPU 8 đến 11), ưu tiên thấp, nên **chỉ so hai cột với nhau, đừng
+so với các bảng trên**.
+
+| Ca | Thread | Lượt mỗi bản | Trước (ns) | Sau (ns) | Sau / trước |
+|---|---:|---:|---:|---:|---:|
+| Một stack | 1 | 20 | 205,7 (205,0 đến 206,2) | 205,3 (204,5 đến 206,4) | 100,0% |
+| Một stack | 4 | 20 | 346,2 (344,5 đến 347,7) | 342,2 (341,2 đến 343,1) | 99,1% |
+| Một stack | 16 | 9 | 1440,1 (1439,6 đến 1448,1) | 1437,9 (1437,1 đến 1439,0) | 99,7% |
+| 256 stack | 1 | 60 | 282,1 (280,6 đến 283,6) | 283,9 (282,4 đến 285,0) | 100,6% |
+| 256 stack | 4 | 20 | 526,3 (523,4 đến 532,0) | 528,8 (527,4 đến 532,0) | 100,6% |
+| 256 stack | 16 | 9 | 1928,9 (1923,3 đến 1934,2) | 1930,7 (1921,0 đến 1938,7) | 100,0% |
+
+Mọi ca chênh không quá 1%. Các số đếm của shard thành biến atomic nhưng vẫn chỉ đọc và ghi thường, không có lệnh khóa bus.
+Phần thêm vào còn lại chỉ chạy khi một khóa đang bị giữ hoặc lúc thoát.
 
 ## So với mốc
 
@@ -110,3 +140,44 @@ bằng bản đầu của `bench_alloc`, một lượt, lấy vòng nhanh nhất
 - Stack có alloca, frame pointer hoặc đi qua exception phải dùng `CaptureStackBackTrace` nên chậm hơn cả hai bảng.
 - `stack_depth` nhỏ hơn thì nhanh hơn, nhưng báo cáo có ít frame hơn.
 - Bench luôn đo bên không có mlt trước trong mỗi vòng, nên có thể lệch nhẹ về một phía.
+
+## Quét registry có hạn
+
+`scan_blocks` duyệt mọi khối đang theo dõi, từng shard một (256 shard). Trong lúc duyệt một shard, mọi thread khác
+`malloc` hoặc `free` vào shard đó phải chờ. Đo bằng `bench/bench_scan.cpp`.
+
+- Đo ngày 24/12/2026, cùng máy với các bảng trên, 1 thread quét, hàm nhận khối chỉ cộng kích thước. Không có thread nào
+  cấp phát cùng lúc.
+- Địa chỉ khối là số giả, không cấp bộ nhớ thật; bảng, khóa và code quét là code thật của registry.
+- Ba lượt mỗi cấu hình, mỗi lượt quét 101 lần. Cột "Lần quét", "Mỗi shard, trung bình" và "Shard lâu nhất, thường gặp"
+  là trung vị của ba lượt; hai cột "lớn nhất" là số lớn nhất trong cả 303 lần quét.
+- "Shard lâu nhất, thường gặp" là trung vị của thời gian giữ shard lâu nhất trong từng lần quét.
+- **Máy không rảnh:** việc khác chiếm phần lớn trong 50% đến 75% CPU, và bench chạy ở mức ưu tiên thấp hơn bình thường
+  trên 4 luồng CPU. Hai cột "lớn nhất" vì vậy có thể gồm cả lúc Windows tạm dừng thread quét.
+
+| Bản | Khối | Lần quét (ms) | Ba lượt (ms) | Lần quét lớn nhất (ms) | Mỗi shard, trung bình (µs) | Shard lâu nhất, thường gặp (µs) | Shard lớn nhất (µs) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Debug | 100.000 | 2,74 | 2,70 đến 2,98 | 5,87 | 11,1 | 51,6 | 2573,7 |
+| Debug | 1.000.000 | 24,89 | 23,17 đến 25,42 | 81,20 | 101,8 | 427,4 | 17327,2 |
+| Release | 100.000 | 1,70 | 1,56 đến 1,88 | 3,33 | 6,9 | 27,3 | 547,9 |
+| Release | 1.000.000 | 15,95 | 15,21 đến 17,74 | 42,38 | 64,3 | 342,3 | 7493,9 |
+
+- Thời gian giữ shard tính từ khối đầu của shard này đến khối đầu của shard kế tiếp, nên gồm cả lúc nhả và lấy khóa.
+- Bảng của shard chỉ nở, không co. Chương trình từng có 1.000.000 khối thì lần quét sau vẫn đi qua từng đó ô, kể cả khi
+  phần lớn khối đã được free.
+- Shard có khóa bị giữ thì chờ tối đa 50 ms (mặc định, sai số một nhịp đồng hồ của Windows, khoảng 16 ms) rồi bỏ qua.
+  Lúc chờ, thread quét không giữ khóa nào.
+
+```bash
+./build-bench/bin/Release/bench_scan.exe
+```
+
+## Khi chạy qua mlt_watch
+
+`bench_alloc` Release chạy thẳng và chạy qua `mlt_watch --interval 1`, xen kẽ 7 cặp, mỗi lượt khoảng 40 giây và 36 đến 52
+lần quét. Đo ngày 25/12/2026, trên máy có việc khác chạy cùng nên chỉ dùng để so hai cột. So trung vị của phần có mlt:
+
+- Trung vị của 7 cặp: **-0,9%** (từng cặp từ -2,7% đến +0,2%), tức là không thấy chậm đi.
+- Từng ca của bảng: chậm nhất là +2,0% (4096 B, 4 thread).
+- `bench_alloc` chỉ giữ vài trăm tới một nghìn khối sống nên mỗi lần quét rất ngắn. Khi có nhiều khối, thời gian giữ khóa
+  của từng shard ở mục trên mới là phần đáng kể.

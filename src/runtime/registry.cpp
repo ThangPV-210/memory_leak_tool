@@ -7,6 +7,7 @@
 #include <new>
 
 #include "core/hash.h"
+#include "runtime/exit_gate.h"
 #include "runtime/record_drop.h"
 #include "runtime/shutdown_lock.h"
 
@@ -16,9 +17,6 @@
 namespace mlt::runtime {
 
 namespace {
-
-constexpr unsigned shard_bits = 8;
-constexpr std::size_t shard_count = std::size_t{1} << shard_bits;
 
 // One cache line apart, so threads on different shards never share a line.
 struct alignas(64) Shard {
@@ -31,11 +29,22 @@ using ShutdownInProgressFn = BOOLEAN(NTAPI*)();
 
 HANDLE private_heap = nullptr;
 ShutdownInProgressFn shutdown_in_progress = nullptr;
-// Set at shutdown once a killed thread is found to hold an mlt lock.
+// Set once a killed or suspended thread is found to keep an mlt lock at exit. Never cleared, since
+// blocks go unrecorded from then on.
 std::atomic<bool> lock_orphaned{false};
 Shard* shards = nullptr;
 core::LiveBytes live_bytes;
-thread_local bool inside_mlt = false;
+enum class ThreadState : unsigned char { fresh, outside_mlt, inside_mlt };
+thread_local ThreadState thread_state = ThreadState::fresh;
+std::atomic<DWORD> untracked_thread_id{0};
+
+// Kept out of the hooks, which nearly always find outside_mlt.
+__declspec(noinline) bool enter_first_or_nested_guard() {
+    const bool entered =
+        thread_state == ThreadState::fresh && GetCurrentThreadId() != untracked_thread_id;
+    thread_state = ThreadState::inside_mlt;
+    return entered;
+}
 
 void* heap_allocate(std::size_t bytes, void*) { return HeapAlloc(private_heap, 0, bytes); }
 
@@ -45,6 +54,41 @@ void heap_deallocate(void* ptr, void*) { HeapFree(private_heap, 0, ptr); }
 Shard& shard_of(const void* ptr) {
     const std::uint64_t hash = core::mix64(reinterpret_cast<std::uintptr_t>(ptr));
     return shards[hash >> (64 - shard_bits)];
+}
+
+template <class Visitor>
+ScanResult scan_shards(const std::atomic<bool>& stop_requested, ULONGLONG shard_wait_ms,
+                       ULONGLONG scan_wait_ms, Visitor visit) {
+    ScanResult result;
+    ULONGLONG wait_left = scan_wait_ms;
+    for (std::size_t index = 0; index < shard_count; ++index) {
+        if (stop_requested) {
+            result.stopped_early = true;
+            break;
+        }
+        Shard& shard = shards[index];
+        const ULONGLONG wait_start = GetTickCount64();
+        const ULONGLONG longest_wait = shard_wait_ms < wait_left ? shard_wait_ms : wait_left;
+        const bool is_locked =
+            try_lock_shared_until(shard.lock, wait_start + longest_wait, stop_requested);
+        const ULONGLONG waited = GetTickCount64() - wait_start;
+        wait_left -= waited < wait_left ? waited : wait_left;
+        if (!is_locked) {
+            result.skipped_shards[index] = true;
+            continue;
+        }
+        visit(shard);
+        ReleaseSRWLockShared(&shard.lock);
+    }
+    result.lost_records = lock_orphaned;
+    return result;
+}
+
+LockProgress progress_of(const Shard& shard) {
+    return {[](const void* counters) {
+                return static_cast<const core::BlockCounters*>(counters)->change_count();
+            },
+            &shard.counters};
 }
 
 }  // namespace
@@ -72,7 +116,7 @@ bool init_registry() {
 
 bool process_is_exiting() { return shutdown_in_progress != nullptr && shutdown_in_progress(); }
 
-bool acquire_lock(SRWLOCK& lock) {
+bool acquire_lock(SRWLOCK& lock, LockProgress progress) {
     if (lock_orphaned) {
         return false;
     }
@@ -84,31 +128,55 @@ bool acquire_lock(SRWLOCK& lock) {
         lock_orphaned = true;
         return false;
     }
+    if (is_holding_up_exit()) {
+        const LockLimits limits{longest_lock_wait_ms, longest_busy_lock_wait_ms};
+        if (wait_for_lock(lock, progress, &tracking_activity, limits) == LockWait::taken) {
+            return true;
+        }
+        lock_orphaned = true;
+        return false;
+    }
     AcquireSRWLockExclusive(&lock);
     return true;
 }
+
+std::uint64_t tracking_activity() {
+    std::uint64_t count = 0;
+    for (std::size_t index = 0; index < shard_count; ++index) {
+        count += shards[index].counters.change_count();
+    }
+    return count;
+}
+
+bool has_lost_records() { return lock_orphaned; }
+
+void give_up_records() { lock_orphaned = true; }
 
 core::RawAllocator heap_allocator() { return {&heap_allocate, &heap_deallocate, nullptr}; }
 
 bool is_private_heap(HANDLE heap) { return heap == private_heap; }
 
 bool enter_reentry_guard() {
-    const bool entered = !inside_mlt;
-    inside_mlt = true;
-    return entered;
+    if (thread_state == ThreadState::outside_mlt) {
+        thread_state = ThreadState::inside_mlt;
+        return true;
+    }
+    return enter_first_or_nested_guard();
 }
+
+void leave_thread_untracked(DWORD thread_id) { untracked_thread_id = thread_id; }
 
 ReentryGuard::ReentryGuard() : entered_(enter_reentry_guard()) {}
 
 ReentryGuard::~ReentryGuard() {
     if (entered_) {
-        inside_mlt = false;
+        thread_state = ThreadState::outside_mlt;
     }
 }
 
 bool release_reentry_guard() {
-    const bool was_inside = inside_mlt;
-    inside_mlt = false;
+    const bool was_inside = thread_state == ThreadState::inside_mlt;
+    thread_state = ThreadState::outside_mlt;
     return was_inside;
 }
 
@@ -128,7 +196,7 @@ bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, co
     // The CPU clock orders blocks across threads without a counter they would fight over.
     const core::AllocRecord record{size, __rdtsc(), stack_id, kind, 0, heap_id};
     Shard& shard = shard_of(ptr);
-    if (!acquire_lock(shard.lock)) {
+    if (!acquire_lock(shard.lock, progress_of(shard))) {
         return false;
     }
     // A stale entry means the old block was freed behind our back.
@@ -154,7 +222,7 @@ bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, co
 bool erase_record(const void* ptr, core::AllocRecord* removed) {
     core::AllocRecord record{};
     Shard& shard = shard_of(ptr);
-    if (!acquire_lock(shard.lock)) {
+    if (!acquire_lock(shard.lock, progress_of(shard))) {
         return false;
     }
     const bool erased = shard.table.erase(ptr, &record);
@@ -176,7 +244,7 @@ bool erase_record(const void* ptr, core::AllocRecord* removed) {
 void untrack_blocks(BlockFilter matches, void* context) {
     for (std::size_t index = 0; index < shard_count; ++index) {
         Shard& shard = shards[index];
-        if (!acquire_lock(shard.lock)) {
+        if (!acquire_lock(shard.lock, progress_of(shard))) {
             return;
         }
         std::size_t removed_bytes = 0;
@@ -193,7 +261,7 @@ void untrack_blocks(BlockFilter matches, void* context) {
 
 bool find_block(const void* ptr, core::AllocRecord& found) {
     Shard& shard = shard_of(ptr);
-    if (!acquire_lock(shard.lock)) {
+    if (!acquire_lock(shard.lock, progress_of(shard))) {
         return false;
     }
     const core::AllocRecord* const record = shard.table.find(ptr);
@@ -214,7 +282,19 @@ void for_each_block(BlockVisitor visit, void* context) {
     }
 }
 
+ScanResult scan_blocks(BlockVisitor visit, void* context, const std::atomic<bool>& stop_requested,
+                       ULONGLONG shard_wait_ms, ULONGLONG scan_wait_ms) {
+    return scan_shards(stop_requested, shard_wait_ms, scan_wait_ms, [&](const Shard& shard) {
+        shard.table.for_each(
+            [&](const void* ptr, const core::AllocRecord& record) { visit(ptr, record, context); });
+    });
+}
+
 bool reclaim_registry_locks() {
+    // The lock may be free again, but the records are wrong.
+    if (lock_orphaned) {
+        return false;
+    }
     for (std::size_t index = 0; index < shard_count; ++index) {
         if (!reclaim_lock(shards[index].lock)) {
             return false;
@@ -223,9 +303,10 @@ bool reclaim_registry_locks() {
     return true;
 }
 
-bool wait_for_registry_locks(ULONGLONG deadline) {
+bool wait_for_registry_locks() {
     for (std::size_t index = 0; index < shard_count; ++index) {
-        if (!wait_until_free(shards[index].lock, deadline)) {
+        Shard& shard = shards[index];
+        if (!is_lock_alive(shard.lock, progress_of(shard), &tracking_activity)) {
             return false;
         }
     }
@@ -242,6 +323,15 @@ core::StatsSnapshot stats_snapshot() {
     }
     live_bytes.add_to(snapshot);
     return snapshot;
+}
+
+ScanResult scan_stats(core::StatsSnapshot& snapshot, const std::atomic<bool>& stop_requested) {
+    snapshot = {};
+    const ScanResult result =
+        scan_shards(stop_requested, default_shard_wait_ms, default_scan_wait_ms,
+                    [&](const Shard& shard) { shard.counters.add_to(snapshot); });
+    live_bytes.add_to(snapshot);
+    return result;
 }
 
 }  // namespace mlt::runtime

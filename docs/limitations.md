@@ -1,11 +1,12 @@
 # Hạn chế và hành vi chi tiết
 
-Trang này dành cho bản 0.0.1 Beta. Phần tóm tắt nằm ở [README](../README.md#hạn-chế).
+Trang này dành cho bản 0.0.2 Beta. Phần tóm tắt nằm ở [README](../README.md#hạn-chế).
 
 - [Báo cáo có thể sai hoặc thiếu](#báo-cáo-có-thể-sai-hoặc-thiếu)
 - [Chưa có](#chưa-có)
 - [Module build bằng `/MT` hoặc `/MTd`](#module-build-bằng-mt-hoặc-mtd)
 - [Kiểm lỗi free, new và delete](#kiểm-lỗi-free-new-và-delete)
+- [Theo dõi khi đang chạy](#theo-dõi-khi-đang-chạy)
 - [Theo dõi, báo cáo và lúc thoát](#theo-dõi-báo-cáo-và-lúc-thoát)
 
 ## Báo cáo có thể sai hoặc thiếu
@@ -83,12 +84,29 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
   cho việc này, vì khối của debug CRT có ghi sẵn chủ của nó.
 - Ở bản `/MTd`, leak cấp trong lúc chương trình tắt `_CRTDBG_ALLOC_MEM_DF` vẫn được liệt kê. Khối đã free mà debug CRT còn
   giữ lại vì `_CRTDBG_DELAY_FREE_MEM_DF` thì tính vào phần của CRT, không thành leak.
-- Ở bản `/MTd`, chương trình còn thread đang ghi file (`fprintf`, `fflush`) lúc `main` thoát có thể crash và mất báo cáo.
-  CRT đóng file trong lúc thread đó còn dùng. Hãy join thread trước khi thoát.
-- Exe `/MTd` không có object thoát của mlt, còn thread đang `malloc`, `free` lúc chương trình thoát, có thể crash
-  (`0xc0000005`) và mất báo cáo. Đo trên máy phát triển, bản Debug, test `static_crt_end_busy` chạy 20 lần: 16 trên 100
-  lượt thoát bị crash, 8 lượt mất báo cáo. Cách tránh: join mọi thread trước khi thoát, hoặc cho exe có object thoát bằng
-  cách link `mlt::mlt` và `#include <mlt/mlt.h>` trong ít nhất một file `.cpp` của exe.
+- Exe `/MT` hoặc `/MTd` còn thread đang ghi file (`fprintf`, `fflush`, `_write`) lúc `main` thoát hay crash (`0xc0000005`) và mất báo
+  cáo, cả khi không có mlt: CRT đóng và trả `FILE` trong lúc thread đó còn dùng. Đo bản Release khi process cha tắt hộp báo
+  lỗi: 47 trên 60 lượt thoát bị crash, tắt mlt thì 54 trên 60. Exe `/MTd` có thread gọi `_write` liên tục lúc thoát: lỗi
+  173 trên 180 lượt khi có mlt, 169 trên 180 khi không có. Hãy join thread trước khi thoát.
+- Lúc thoát, debug CRT của exe `/MTd` bỏ heap và xóa các khóa của nó khi thread khác có thể còn `malloc`, `free`, nên
+  chương trình crash (`0xc0000005`), cả khi không có mlt. Từ lúc CRT của exe bắt đầu đóng, mlt dùng heap của process thay
+  cho handle heap đã bị xóa, và không cho xóa các khóa còn lại (CRT đã xóa khóa của phần ghi file cấp thấp, tức lowio,
+  trước khi gọi `FlsFree`). Đo bản Debug của test `static_crt_end_busy`, số lượt thoát bị
+  crash:
+
+  | Hộp báo lỗi của Windows | Trước khi sửa | Bản này |
+  |---|---:|---:|
+  | Bật | 92/400 | 0/400 |
+  | Tắt (process cha đặt `SEM_NOGPFAULTERRORBOX`) | 587/700 | 0/700 |
+
+  Mới kiểm với ucrt của Windows SDK 10.0.26100.0. CRT cũ hơn có thể gọi `FlsFree` theo đường mlt không thấy, khi đó
+  chương trình vẫn crash như trước.
+- mlt nhận ra CRT đang đóng qua lời gọi `FlsFree` trong exe CRT tĩnh. Nếu code của exe, kể cả thư viện link tĩnh vào exe, tự
+  gọi `FlsFree` thì từ đó, trong exe và mọi DLL `/MT`, `/MTd`: hàm heap nhận heap `NULL` chạy được thay vì crash, và
+  `DeleteCriticalSection` không làm gì. Application Verifier có thể báo các khóa đó chưa được xóa. DLL gọi `FlsFree` thì
+  không sao.
+- `_heapmin`, `_heapwalk` và `_expand` của CRT tĩnh không được thay heap như trên, nên thread gọi chúng đúng lúc exe `/MTd`
+  thoát vẫn có thể crash.
 - Không có PDB thì global đặt trong `init_seg(compiler)` hoặc `init_seg(lib)` chạy trước mốc mà mlt dùng, nên leak của nó
   nằm trong dòng `come from before the global constructors ran`, không được liệt kê.
 - `FILE*` quên `fclose` nằm trong phần của CRT, không thành leak. Ở bản `/MTd`, `_locale_t` quên `_free_locale` cũng vậy.
@@ -114,6 +132,8 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
 | `MLT003` | error | Sai heap (`on a heap that does not own it`): `HeapFree`, `HeapReAlloc` nhận khối của heap khác, hoặc `free`, `realloc`, `_aligned_free`, `delete` nhận khối `HeapAlloc` mà CRT không trả được. Khối nhỏ thường không được báo, xem giới hạn bên dưới | Khi báo thì bỏ qua lời gọi và giữ nguyên khối: `HeapFree` trả về `FALSE` với `ERROR_INVALID_PARAMETER`, `HeapReAlloc` và `realloc` trả về null |
 | `MLT004` | error | Invalid free: địa chỉ không phải khối heap còn sống | Bỏ qua |
 | `MLT005` | warning | Module có vẻ link CRT tĩnh (`/MT`, `/MTd`) mà không hook được, hoặc không có symbol để tách khối của CRT | Không hook được: vẫn báo leak của các module khác, ghi báo cáo là `incomplete`. Không có symbol: vẫn liệt kê, kèm ghi chú |
+
+`MLT006` là của `mlt_watch`, xem [Theo dõi khi đang chạy](#theo-dõi-khi-đang-chạy).
 
 Dòng in ngay không có chữ `error`, để MSBuild chỉ đếm dòng có `file(line)` trong báo cáo.
 Lỗi cùng loại từ cùng call stack chỉ in dòng ngay một lần; báo cáo ghi số lần lặp. Tối đa 256 lỗi khác
@@ -153,6 +173,58 @@ Giới hạn:
 - `HeapReAlloc` bị bỏ qua vì sai heap luôn trả về null với `ERROR_INVALID_PARAMETER`, kể cả khi heap tạo với
   `HEAP_GENERATE_EXCEPTIONS`. Chương trình dùng cờ này thường không kiểm null.
 - `HeapFree` một địa chỉ mlt không theo dõi, kể cả `HeapFree` hai lần, không bị báo lỗi và đi thẳng tới Windows.
+
+## Theo dõi khi đang chạy
+
+Những điều cần biết khi đọc kết quả của `mlt_watch`:
+
+- **Leak rất chậm có thể không bị báo.** Trong 9 lần quét, mức thấp nhất của ba đoạn phải tăng dần, và tăng từ 10 khối hoặc
+  1 KB. Leak chậm hơn thế thì hãy tăng `--interval` hoặc `--samples`, hoặc giảm `--min-bytes`.
+- **Leak nhỏ hơn dao động của cùng call stack gần như không bị báo.** Leak chỉ bị báo khi trong n lần quét (n của
+  `--samples`, mặc định 3) nó tăng nhiều hơn mức dao động bình thường của stack đó. Ví dụ tải lên xuống từ 0 tới 40 KB thì
+  leak 1 KB mỗi lần quét hầu như không bị báo ở lần cuối, dù chạy bao lâu. Hãy tăng `--interval` để leak kịp tăng nhiều hơn
+  giữa hai lần quét: với ví dụ này là tăng khoảng 10 lần trở lên. Khối còn sót lúc thoát vẫn có trong báo cáo lúc thoát của mlt.
+- **Chương trình đang nóng lên có thể bị báo tạm.** Cache đầy dần hay tải tăng dần trông giống leak. Báo tự hết sau khi
+  ngừng tăng khoảng 5 lần quét. Tải lên xuống theo chu kỳ dài cũng có thể bị báo một lúc khi đang lên.
+- **Vector lớn theo cấp số nhân chỉ được báo giữa chừng.** Giữa hai lần nở, số byte đứng yên và càng về sau càng lâu, nên
+  lúc cuối có thể không còn báo và `--fail-on-growth` không bắt được.
+- **Một đỉnh bộ nhớ lớn lúc đầu che leak.** Nếu cùng call stack từng giữ nhiều hơn, leak chỉ bị báo khi đã vượt đỉnh đó.
+  Riêng lần quét đầu tiên không được tính.
+- **Trên CI, `--samples 4` hoặc `5` không thay cho `--interval` dài hơn.** Hai mức này bớt báo tạm khi tải lên xuống, nhưng
+  chỉ giúp với leak gần bằng mức dao động. Chạy lâu hơn mà giữ nguyên `--interval` cũng không giúp bắt leak nhỏ. Tăng
+  `--interval` thì phải chạy lâu hơn tương ứng: lần chạy ngắn hơn 3N + 1 lần quét chỉ in `not enough data` và không làm CI
+  hỏng.
+- **Leak đã ngừng tăng trước khi thoát không làm `--fail-on-growth` hỏng.** Cờ này chỉ xét lần quét định kỳ cuối cùng
+  trước khi chương trình bắt đầu thoát. Khối còn sót lại thì do báo cáo lúc thoát của mlt bắt.
+- **`--samples` lớn thì `mlt_watch` tốn bộ nhớ hơn.** Ở mức tối đa 100, mỗi call stack tốn khoảng 14 KB khi cả hai dãy số
+  đo (lần quét đủ và lần quét thiếu khối) đều đầy.
+- **Mỗi call stack được xét riêng.** Leak rải đều qua rất nhiều stack thì từng stack có thể tăng quá chậm để bị báo.
+- **Lần quét không phải ảnh chụp tại một thời điểm.** Khối được realloc đúng lúc quét có thể được đếm hai lần hoặc không
+  được đếm.
+- **`incomplete` nghĩa là lần quét thiếu khối.** Danh sách khối chia làm 256 phần, mỗi phần một khóa. Phần nào bị khóa
+  quá 50 ms thì bị bỏ qua, thường vì có rất nhiều thread cấp phát cùng lúc, hoặc một thread bị tạm dừng trong mlt. Lần
+  quét chỉ được so với các lần cùng thiếu đúng những phần đó, nên không sinh ra lần tăng giả, nhưng có thể báo muộn hơn.
+  `mlt_watch` nhớ một dãy cho lần quét đủ và một dãy cho kiểu thiếu gần nhất; dãy thiếu bị bỏ khi đã có 3N lần quét đủ
+  sau nó (N của `--samples`). Lần quét có thể thiếu bất kỳ khối nào
+  (`this scan may lack any block`) thì không được so với lần nào.
+- **`no result from the last N scans` nghĩa là N lần quét cuối thiếu khối nên không kết luận được.** Tóm tắt ghi kết luận
+  cũ là của lần quét nào. Stack đang bị báo lúc đó vẫn là `still growing`, và `at scan` cho biết số sau `now` lấy từ lần
+  quét nào; lần đó có thể thiếu khối. Một hai lần thiếu ở cuối là bình thường. Với `--fail-on-growth`, từ 3N lần trở lên
+  (N của `--samples`) mà không còn stack nào bị báo thì `mlt_watch` in lỗi và trả 125. Chưa từng kết luận được thì vẫn là
+  `not enough data` và mã 0.
+- **Dòng `note: these numbers end before the program reported its exit`** nghĩa là chương trình kết thúc mà mlt không kịp
+  báo, ví dụ bị crash, bị `TerminateProcess` hay Ctrl+C. Tóm tắt chỉ tính tới lần quét cuối nhận được.
+- **Exe phải link mlt và nạp `mlt.dll` lúc khởi động.** Exe không có object thoát của mlt, nạp `mlt.dll` bằng
+  `LoadLibrary` hoặc delay-load thì không theo dõi được; mlt và `mlt_watch` đều in một dòng báo.
+- **Chỉ theo dõi đúng chương trình được chạy,** không theo dõi các chương trình con của nó.
+- **`mlt.dll` có thêm một thread trong lúc theo dõi.** Chương trình có `main` gọi `ExitThread` vẫn tự kết thúc, nhưng có thể
+  chậm hơn tối đa 5 giây. Không chạy qua `mlt_watch` thì mlt không tạo thread nào.
+- **Tắt `mlt_watch` giữa chừng thì chương trình vẫn chạy tiếp.** Ctrl+C được gửi cho cả hai; `mlt_watch` chờ chương trình
+  thoát rồi mới in tóm tắt.
+- **Lúc thoát, mlt dừng thread theo dõi trước.** Thường mất vài ms, tối đa 200 ms khi `mlt_watch` bị treo. Process kết thúc
+  bằng đường mlt không thấy (xem [phần sau](#theo-dõi-báo-cáo-và-lúc-thoát)) đúng lúc đang quét thì báo cáo lúc thoát có thể
+  mất, hoặc chỉ là ảnh chụp từ trước khi destructor của DLL chạy.
+- DLL nạp trong lúc chạy chưa được theo dõi, giống báo cáo lúc thoát.
 
 ## Theo dõi, báo cáo và lúc thoát
 
@@ -197,6 +269,65 @@ Giới hạn:
   trong CRT, thì báo cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng
   `printing a snapshot ...` ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác
   free sau đó, và bị cắt ở 1 MiB. Không có debug CRT thì hết 1 giây vẫn in báo cáo muộn như thường.
+- Một thread bị treo (`SuspendThread`) đang giữ lock của mlt không còn làm chương trình treo lúc thoát, trừ các ca ở mục
+  dưới. mlt thôi chờ khi lock đó bị giữ suốt 1 giây mà không có tiến triển nào, rồi thôi theo dõi; `malloc` và `free`
+  vẫn chạy. Nếu trong lúc đó thread khác vẫn cấp phát hoặc free thì mlt chờ lock đó tối đa 10 giây.
+  - Hạn chờ tính riêng cho từng loại lock (lock của bảng ghi, phần ký hiệu nói ở mục dưới, cửa chặn), nên có thể cộng dồn.
+    Ca xấu nhất đo được: hai thread bị treo, một thread giữ phần ký hiệu và một thread giữ lock của bảng ghi từ sau khi
+    `exit` bắt đầu, trong lúc thread khác vẫn cấp phát. Thoát mất 20 giây, có DLL người dùng thì 22 giây.
+  - Lock bận vì nhiều thread cùng cấp phát thì không bị coi là kẹt: còn có thread cấp phát, free hoặc thêm stack nghĩa là
+    thread giữ lock có thể chỉ đang chờ đến lượt chạy. Với 64 thread trên 4 nhân, thread giữ lock có lúc không được chạy
+    tới 2 giây. Nếu CPU bận vì việc khác, không phải vì cấp phát, và thread giữ lock không được chạy suốt 1 giây thì báo
+    cáo vẫn có thể bị bỏ.
+  - Thread bị treo sau khi mlt đã chụp ảnh ở điểm thoát: báo cáo lúc thoát là ảnh chụp nói trên.
+  - Thread bị treo từ trước đó, ví dụ trước khi `main` trả về, hoặc chương trình không có DLL người dùng nên không có
+    ảnh chụp: chỉ còn dòng `[mlt] exit report skipped: ...`.
+  - Đã thôi theo dõi thì không quay lại, kể cả khi thread đó chạy tiếp ngay sau 1 giây. `mlt_report()` gọi sau đó chỉ in
+    `[mlt] report skipped: ...`.
+  - Nếu thread đó còn giữ cả khóa của bảng 65.536 ô nói bên dưới thì chờ tối đa 2 giây.
+- Một thread không ra khỏi `mlt_report()` (bị treo, hoặc kẹt vì không ai đọc `stderr`) giữ phần ký hiệu của mlt. Lúc thoát,
+  mlt chờ phần đó tối đa 10 giây, vì đọc PDB lớn có thể lâu thật, rồi in báo cáo chỉ có địa chỉ thô, kèm dòng
+  `[mlt] another thread did not finish mlt_report in time ...`. Báo cáo này chỉ ra `stderr`, không gửi cho debugger, vì
+  thread đó có thể đang giữ lock của `OutputDebugString`.
+- Vẫn còn sáu ca hiếm mà thread bị treo làm chương trình treo lúc thoát:
+  - code thoát chờ một thread khác, mà thread đó đang chờ lock của mlt. Thread giữ loader lock cũng vậy nếu nó đã chờ từ
+    trước khi cửa chặn đóng;
+  - thread bị treo sau khi `exit` bắt đầu nhưng trước khi cửa chặn đóng (ví dụ do một handler `atexit` treo nó), rồi
+    một handler hay destructor chạy trước cửa chặn lại cấp phát hoặc free. Cửa chỉ đóng khi chương trình có DLL người dùng;
+  - `HeapCreate` và `HeapDestroy` dùng một lock riêng của mlt. Lock đó chưa có hạn chờ khi cửa chặn chưa đóng và mlt chưa
+    thôi theo dõi, ví dụ khi thread bị treo chỉ giữ đúng lock này;
+  - thread bị treo đúng trong khoảng rất ngắn giữa lúc mlt thử các lock và lúc mlt đọc bảng khối. Phần ký hiệu cũng có khe
+    như vậy: mlt thử lock, thấy thread khác vừa bắt đầu một báo cáo, rồi mới chờ lấy lock mà không có hạn. Thread đó bị
+    treo đúng trong khe này thì chương trình treo;
+  - thread bị treo trong `OutputDebugString` do chính chương trình gọi, không phải trong `mlt_report()`: báo cáo lúc thoát
+    chờ lock của hàm đó, cả khi không gắn debugger. Đặt `MLT_OPTIONS=debugger_output=0` để tránh;
+  - thread bị treo trong `mlt_report()` khi đang giữ cả lock của Windows (heap của process hoặc loader lock). Không có mlt
+    thì thread bị treo giữ lock đó cũng làm chương trình treo.
+- Chương trình chạy dưới `mlt_watch` (có biến `MLT_WATCH_PIPE`) có thêm một thread của mlt:
+  - Ctrl+C hoặc Ctrl+Break mà chương trình không tự xử lý, `ExitProcess` lấy qua `GetProcAddress`, và `RtlExitUserProcess`
+    không đi qua mlt. Nếu đúng lúc đó mlt đang quét thì báo cáo lúc thoát mất, chỉ còn dòng
+    `[mlt] exit report skipped: a thread did not release an mlt lock in time`. Đo với 200.000 khối và quét liên tục: mất 9 đến
+    44 trên 100 lượt. Với chu kỳ quét mặc định 30 giây thì hiếm hơn nhiều, vì một lần quét 1.000.000 khối chỉ khoảng 16
+    đến 25 ms.
+  - Nếu `main` gọi `ExitThread`, chương trình kết thúc chậm hơn tối đa 5 giây sau khi thread cuối cùng của nó xong. Mã thoát
+    là mã của thread kết thúc sau cùng, như khi không theo dõi, trừ khi thread đó bị `TerminateThread` hoặc hai thread kết
+    thúc gần như cùng lúc.
+  - Windows chạy constructor `thread_local` và `DLL_THREAD_ATTACH` của chương trình trên cả thread này. mlt bỏ qua mọi khối
+    cấp ở đó, nên leak cấp trên thread này không được báo. Khối của chương trình mà free ở đó vẫn được gỡ bản ghi, nhưng
+    lần free không được kiểm lỗi.
+  - Một lần quét gửi đi tối đa 256 MB. Chương trình có quá nhiều call stack khác nhau thì mọi lần quét đều vượt mức đó và
+    `mlt_watch` không bao giờ có danh sách khối, chỉ có tổng số liệu. Ước tính cần khoảng 2 triệu stack ở độ sâu 16, hoặc
+    0,5 triệu ở độ sâu 64.
+  - Chương trình thoát trong vài ms có thể in báo cáo tạm kèm leak giả, vì thread này chưa kịp khởi động xong. Đo với
+    chương trình có một DLL free khối của nó trong destructor: bản Debug 4 trên 5.000 lượt, bản Release 1 trên 5.000. Báo
+    cáo đó luôn có dòng `[mlt] provisional exit report ...`.
+- **Chương trình có `main` gọi `ExitThread` để các thread khác chạy tiếp có thể crash (`0xC0000005`) trong `mlt.dll` lúc
+  thoát.** Lỗi này có từ bản 0.0.1 và sẽ được sửa sau 0.0.2. Chương trình chạy dưới `mlt_watch` không gặp.
+  - Đo bản Release, `main` gọi `ExitThread` trong khi một thread khác còn chạy 300 ms: develop `97b5af2` crash 55 trên 320
+    lượt, `b54ee24` crash 38 trên 320, không có mlt thì 0 trên 320.
+  - `MLT_OPTIONS=enabled=0` không tránh được lỗi này. Hãy join các thread rồi cho `main` return.
+  - Nguyên nhân, suy từ code và địa chỉ lỗi là 8: `write_fallback_report` (`src/runtime/report.cpp`) tạo `ReentryGuard`, và
+    guard đọc biến `thread_local` trong `src/runtime/registry.cpp` sau khi vùng TLS của thread cuối cùng đã được giải phóng.
 - DLL nằm dưới `C:\Windows` chỉ được gỡ hoặc cập nhật bản ghi khi nó free hay realloc khối của chương trình. Khối do nó
   tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`. mlt thấy `free`, `realloc`,
   `_recalloc`, `_expand`, `_aligned_free`, `_aligned_realloc`, `_free_dbg`, `_realloc_dbg`, `HeapFree`, `HeapReAlloc` và
@@ -222,10 +353,10 @@ Giới hạn:
   process đúng lúc mlt đang in thì phần đã in được giữ, theo sau là dòng `... the report above is not
   complete`. Muốn luôn có báo cáo đầy đủ, hãy join mọi thread trước khi thoát.
 - Để in được bản tạm, mlt sửa vài byte mã của hàm `NtTerminateProcess` (ntdll) trong bộ nhớ của chính
-  chương trình. Việc này chỉ làm khi chương trình bắt đầu thoát, và không ghi gì ra file hệ thống. Phần mềm
-  diệt virus có thể cảnh báo hoặc chặn việc sửa đó. Bị chặn (kể cả khi process bật ACG), hoặc mã của hàm
-  khác mẫu đã biết, thì mlt không sửa, in một dòng `... the exit report can be lost`, và báo cáo có thể mất
-  trong trường hợp trên.
+  chương trình. Việc này chỉ làm khi chương trình bắt đầu thoát, và không ghi gì ra file hệ thống. Lúc khởi động
+  mlt chỉ đọc mã của hàm và xin sẵn một trang nhớ ở gần, chưa sửa gì. Phần mềm diệt virus có thể cảnh báo
+  hoặc chặn việc sửa đó. Bị chặn (kể cả khi process bật ACG), hoặc mã của hàm khác mẫu đã biết, thì mlt không sửa, in
+  một dòng `... the exit report can be lost`, và báo cáo có thể mất trong trường hợp trên.
 - Vẫn có thể mất báo cáo khi có lock không ai trả, nếu process kết thúc bằng đường mlt không thấy: `ExitProcess`
   gọi từ DLL nạp sau `mlt.dll` hoặc qua con trỏ lấy bằng `GetProcAddress`, và `RtlExitUserProcess` gọi thẳng.
   `exit`, `_exit` và `quick_exit` gọi theo hai kiểu đó vẫn có bản tạm, vì chính CRT gọi `ExitProcess` qua ô import mà
@@ -233,9 +364,11 @@ Giới hạn:
 - Thoát bằng `ExitProcess`, `_exit`, `_Exit`, `quick_exit` lâu gần gấp đôi khi có rất nhiều stack, vì mlt chụp
   bản tạm trước rồi mới tạo báo cáo thường. Đo trước và sau: 0 stack 0,7 và 1,6 ms (Release), 0,8 và 1,8 ms
   (Debug); 100.000 stack 13,3 và 25,6 ms (Release), 50,0 và 98,1 ms (Debug). `return` và `exit` không chậm thêm.
-- Exe link mlt khởi động chậm thêm vài ms tuỳ máy (đo được 1,3 đến 2,2 ms, và 3,5 đến 5,2 ms trên nhân tiết kiệm
-  điện): mlt nạp trước vài DLL hệ thống mà `dbghelp.dll` cần, vì nạp lúc thoát có thể treo khi một thread đang giữ
-  lock locale của CRT. Exe nạp trễ `mlt.dll` (`/DELAYLOAD`) không có bước này nên vẫn có thể treo trong ca đó.
+- Exe link mlt khởi động chậm thêm vài ms tuỳ máy. Riêng nạp `mlt.dll`, trung vị 41 lần: 2,1 ms (Release) và 2,7 ms
+  (Debug), trên nhân tiết kiệm điện là 4,4 và 6,2 ms. Khoảng 0,7 ms trong đó, hoặc 1,7 ms trên nhân tiết kiệm điện, là
+  chuẩn bị sẵn việc sửa `NtTerminateProcess` để lúc thoát nhanh hơn. Phần khác là nạp trước vài DLL hệ thống mà
+  `dbghelp.dll` cần, vì nạp lúc thoát có thể treo khi một thread đang giữ lock locale của CRT. Exe nạp trễ
+  `mlt.dll` (`/DELAYLOAD`) không có bước này nên vẫn có thể treo trong ca đó.
 - Báo cáo lúc thoát nạp ký hiệu ngay trước khi gọi `exit` thật, vì nạp muộn hơn có thể treo với thread đang nạp
   hoặc gỡ DLL. Báo cáo (cả ảnh chụp và bản tạm) chỉ có `module+0xOFFSET`, kèm một dòng nói vì sao, khi:
   - handler thoát chạy mà không có lời gọi `exit` nào qua hook của mlt: `exit` gọi từ DLL nạp sau `mlt.dll`,
@@ -259,6 +392,7 @@ Giới hạn:
   trong DLL của Windows tối đa 1 giây để xong, rồi ghi những lần sau vào bảng nói trên. Một thread bị treo
   (`SuspendThread`) đang giữ lock của mlt làm lần thoát đó chậm thêm tối đa khoảng 1 giây (exe không có object thoát:
   2 giây, nếu thread đó đang ở trong hook của DLL Windows), và chỉ còn dòng `[mlt] exit report skipped: ...`.
+  Với exe không có object thoát, handler `atexit` chạy sau lần chờ đó nên cấp phát và free không treo.
 - Ba trường hợp hiếm khi thoát theo các đường vừa nêu, suy ra từ đọc code, chưa dựng lại được:
   - chụp bản tạm lâu hơn 1 giây vì có rất nhiều stack thì vẫn có thể chỉ có ảnh chụp;
   - `quick_exit` với handler chạy lâu có thể làm đầy bảng 65.536 ô, và báo cáo có dòng báo điều đó;

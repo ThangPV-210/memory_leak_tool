@@ -1,3 +1,5 @@
+#include <process.h>
+
 #include <algorithm>
 #include <clocale>
 #include <cstdio>
@@ -13,6 +15,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -24,13 +27,17 @@ std::mutex output_mutex;
 
 void use_stdio() {
     std::printf("%f\n", 2.5);
+    // CTest runs the exes of this source at the same time, in one directory.
+    const std::string file_name = "static_crt_rich_" + std::to_string(_getpid()) + ".txt";
     std::FILE* file = nullptr;
-    if (fopen_s(&file, "static_crt_rich.txt", "w") == 0) {
+    if (fopen_s(&file, file_name.c_str(), "w") == 0) {
         std::fputs("text", file);
         std::fclose(file);
     }
-    std::ofstream("static_crt_rich.txt") << "more text";
-    std::filesystem::remove("static_crt_rich.txt");
+    std::ofstream(file_name) << "more text";
+    // The overload that throws would end in a dialog of the debug CRT.
+    std::error_code remove_error;
+    std::filesystem::remove(file_name, remove_error);
 }
 
 void use_locales() {

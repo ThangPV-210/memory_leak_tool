@@ -5,7 +5,8 @@
 #include <string>
 #include <thread>
 
-// Usage: ROUNDS LONGEST_MS EXPECTED PROGRAM [ARGUMENT]. Every run ends in time, with one report.
+// Usage: ROUNDS LONGEST_MS EXPECTED PROGRAM [ARGUMENT]. Every run ends in time, with one report and
+// exit code 0. Set REPEAT_EXIT_CRT_CRASHES for a program that its CRT crashes without mlt too.
 // Give "busy" for EXPECTED to check the report of static_crt_busy_exit in either of its forms.
 namespace {
 
@@ -62,7 +63,13 @@ int main(int argc, char** argv) {
     for (int index = 5; index < argc; ++index) {
         command += ' ' + std::string(argv[index]);
     }
+    const bool crt_crashes = GetEnvironmentVariableA("REPEAT_EXIT_CRT_CRASHES", nullptr, 0) != 0;
+    if (!crt_crashes) {
+        // Error reporting holds a crashed thread back, so the process could end before it shows.
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    }
     int slow_runs = 0;
+    int bad_exits = 0;
     int wrong_runs = 0;
     ULONGLONG slowest_ms = 0;
     for (int round = 0; round < rounds; ++round) {
@@ -92,6 +99,12 @@ int main(int argc, char** argv) {
         }
         const ULONGLONG elapsed_ms = GetTickCount64() - start;
         reader.join();
+        DWORD exit_code = 0;
+        GetExitCodeProcess(process.hProcess, &exit_code);
+        if (exit_code != 0) {
+            bad_exits += crt_crashes ? 0 : 1;
+            std::printf("exit code 0x%08lX\n", exit_code);
+        }
         CloseHandle(read_end);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
@@ -103,8 +116,8 @@ int main(int argc, char** argv) {
             std::printf("%s\n", output.c_str());
         }
     }
-    std::printf("%d runs, %d slow, %d without the right report, slowest %llu ms\n", rounds,
-                slow_runs, wrong_runs, slowest_ms);
-    std::puts(slow_runs == 0 && wrong_runs == 0 ? "REPEAT OK" : "SCENARIO FAIL");
+    std::printf("%d runs, %d slow, %d without the right report, %d bad exits, slowest %llu ms\n",
+                rounds, slow_runs, wrong_runs, bad_exits, slowest_ms);
+    std::puts(slow_runs == 0 && wrong_runs == 0 && bad_exits == 0 ? "REPEAT OK" : "SCENARIO FAIL");
     return 0;
 }

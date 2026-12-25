@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(mlt VERSION 0.0.1 LANGUAGES CXX ASM_MASM)
+project(mlt VERSION 0.0.2 LANGUAGES CXX ASM_MASM)
 
 if(NOT MSVC)
   message(FATAL_ERROR "mlt supports MSVC only")
@@ -30,6 +30,7 @@ endif()
 add_subdirectory(src/core)
 add_subdirectory(src/runtime)
 add_subdirectory(src/new)
+add_subdirectory(tools/mlt_watch)
 
 if(MLT_INSTALL)
   include(cmake/mlt_install.cmake)

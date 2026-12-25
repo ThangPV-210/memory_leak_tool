@@ -15,7 +15,7 @@ cmake --install build-package --config Debug --prefix C:/libs/mlt
 cmake --install build-package --config Release --prefix C:/libs/mlt
 ```
 
-DLL nằm ở `bin/Debug` và `bin/Release`, file `.lib` ở `lib/Debug` và `lib/Release`. Cài xong có thể xóa
+DLL và `mlt_watch.exe` nằm ở `bin/Debug` và `bin/Release`, file `.lib` ở `lib/Debug` và `lib/Release`. Cài xong có thể xóa
 hoặc dời thư mục build. Project có cấu hình khác, như `RelWithDebInfo` hay `Profile`, dùng bản Release.
 Cấu hình tự đặt mà build bằng `/MDd` thì nên dùng bản Debug, ví dụ với cấu hình `DebugFast` thêm
 `-DCMAKE_MAP_IMPORTED_CONFIG_DEBUGFAST=Debug` khi configure.
@@ -36,7 +36,7 @@ cmake --install build-package --config Release --prefix C:/libs/mlt-share --comp
 cmake_minimum_required(VERSION 3.25)
 project(app LANGUAGES CXX)
 
-find_package(mlt 0.0.1 REQUIRED)
+find_package(mlt 0.0.2 REQUIRED)
 
 add_executable(app main.cpp)
 target_link_libraries(app PRIVATE mlt::mlt)
@@ -81,7 +81,7 @@ C:\demo\main.cpp(4): warning MLT001: 32 bytes in 1 blocks (32 B each)
 Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 ```
 
-`find_package(mlt 0.0.1)` nhận các bản 0.0.x từ 0.0.1 và từ chối 0.1 trở lên, vì API còn có thể đổi giữa các bản 0.x.
+`find_package(mlt 0.0.2)` nhận các bản 0.0.x từ 0.0.2 và từ chối 0.1 trở lên, vì API còn có thể đổi giữa các bản 0.x.
 
 ## Cách 2: `FetchContent`
 
@@ -91,7 +91,7 @@ Không cần cài. Giữ nguyên `CMakeLists.txt` và `main.cpp` ở trên, ch�
 include(FetchContent)
 FetchContent_Declare(mlt
   GIT_REPOSITORY https://github.com/ThangPV-210/memory_leak_tool.git
-  GIT_TAG v0.0.1)
+  GIT_TAG v0.0.2)
 FetchContent_MakeAvailable(mlt)
 ```
 

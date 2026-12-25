@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <atomic>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 
@@ -12,6 +14,9 @@
 
 namespace mlt::runtime {
 
+constexpr unsigned shard_bits = 8;
+constexpr std::size_t shard_count = std::size_t{1} << shard_bits;
+
 // Creates the private heap and the shard tables; must run before any hook.
 bool init_registry();
 // Allocates from the private heap, never from the CRT.
@@ -21,11 +26,30 @@ bool is_private_heap(HANDLE heap);
 
 // True once ExitProcess has killed every other thread and started detaching DLLs.
 bool process_is_exiting();
-// Returns false at process shutdown when a killed thread still holds the lock.
-bool acquire_lock(SRWLOCK& lock);
+// A number that changes while threads take turns with a lock; without read it never does.
+struct LockProgress {
+    std::uint64_t (*read)(const void* source) = nullptr;
+    const void* source = nullptr;
+
+    std::uint64_t operator()() const { return read != nullptr ? read(source) : 0; }
+};
+
+// Returns false when a killed thread still holds the lock at process shutdown, or a suspended one
+// holds up the exit with it. From then on every call fails at once.
+bool acquire_lock(SRWLOCK& lock, LockProgress progress = {});
+
+// Changes while any thread allocates or frees tracked blocks.
+std::uint64_t tracking_activity();
+// True after acquire_lock has failed or give_up_records was called.
+bool has_lost_records();
+// Makes every later acquire_lock fail at once.
+void give_up_records();
 
 // Marks the thread as inside mlt; returns false when it already was.
 bool enter_reentry_guard();
+// The first guard of this thread counts as nested and stays, so not even code of the program that
+// Windows runs before the thread's own function is tracked. Set it while the thread is suspended.
+void leave_thread_untracked(DWORD thread_id);
 // Holds that mark; a nested guard reports entered() == false.
 class ReentryGuard {
 public:
@@ -63,12 +87,38 @@ void untrack_blocks(BlockFilter matches, void* context);
 using BlockVisitor = void (*)(const void* ptr, const core::AllocRecord& record, void* context);
 // Holds each shard lock in shared mode while visiting that shard.
 void for_each_block(BlockVisitor visit, void* context);
-// See reclaim_lock; false when any shard lock is held.
+
+struct ScanResult {
+    bool stopped_early = false;
+    // Blocks went unrecorded after an exiting thread gave up an mlt lock.
+    bool lost_records = false;
+    std::bitset<shard_count> skipped_shards;
+
+    bool is_complete() const { return !stopped_early && !lost_records && skipped_shards.none(); }
+};
+
+// Long enough for a preempted lock holder to run again.
+constexpr ULONGLONG default_shard_wait_ms = 50;
+// Once a scan has waited this long in all, it tries every later lock only once.
+constexpr ULONGLONG default_scan_wait_ms = 1000;
+// Like for_each_block, but ends soon after stop_requested is set, also while it waits for a lock,
+// and skips a shard whose lock stays taken for shard_wait_ms. visit runs under that lock, so it
+// must not call Windows, malloc or free, nor anything here that takes a shard lock. Even a complete
+// scan is no snapshot: a block that is reallocated meanwhile may be seen twice or not at all. A
+// thread killed inside the scan leaves the lock held, and the exit report is lost, so stop the scan
+// and wait for its end before the process exits.
+ScanResult scan_blocks(BlockVisitor visit, void* context, const std::atomic<bool>& stop_requested,
+                       ULONGLONG shard_wait_ms = default_shard_wait_ms,
+                       ULONGLONG scan_wait_ms = default_scan_wait_ms);
+
+// See reclaim_lock; false when any shard lock is held or records are lost.
 bool reclaim_registry_locks();
 
-// See wait_until_free.
-bool wait_for_registry_locks(ULONGLONG deadline);
+// False when a thread keeps a shard lock and shows no sign of releasing it, see wait_for_lock.
+bool wait_for_registry_locks();
 
 core::StatsSnapshot stats_snapshot();
+// The same with the limits of scan_blocks; allocations and frees of a skipped shard are missing.
+ScanResult scan_stats(core::StatsSnapshot& snapshot, const std::atomic<bool>& stop_requested);
 
 }  // namespace mlt::runtime

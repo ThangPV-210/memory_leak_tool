@@ -3,6 +3,7 @@
 #include "core/formatter.h"
 #include "core/option_parser.h"
 #include "runtime/capture.h"
+#include "runtime/exit_trap.h"
 #include "runtime/heap_ids.h"
 #include "runtime/hooks_iat.h"
 #include "runtime/record_drop.h"
@@ -10,6 +11,7 @@
 #include "runtime/release_check.h"
 #include "runtime/report.h"
 #include "runtime/runtime.h"
+#include "runtime/watch_collector.h"
 
 namespace mlt::runtime {
 
@@ -69,6 +71,7 @@ void initialize(HMODULE self_module) {
     init_release_check(self_module);
     init_heap_ids();
     init_late_drops();
+    prepare_exit_trap();
     state.hooked_module_count = install_iat_hooks(self_module, state.options.hook_system_modules);
     state.is_active = true;
 }
@@ -81,7 +84,9 @@ const RuntimeState& runtime_state() { return state; }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
-        DisableThreadLibraryCalls(instance);
+        if (!mlt::runtime::is_watch_requested()) {
+            DisableThreadLibraryCalls(instance);
+        }
         // Pinned: unhooking could touch unloaded modules' IATs or race threads inside hooks.
         // ntdll jumps into mlt.dll once the exit trap is set, so without the pin nothing is
         // patched.
@@ -90,7 +95,12 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&DllMain), &pinned)) {
             mlt::runtime::initialize(instance);
+            if (mlt::runtime::runtime_state().is_active) {
+                mlt::runtime::warn_if_unwatchable(reserved == nullptr);
+            }
         }
+    } else if (reason == DLL_THREAD_DETACH) {
+        mlt::runtime::note_thread_end();
     } else if (reason == DLL_PROCESS_DETACH && reserved != nullptr) {
         // Pinned, so detach means process exit; prints when the exit report never ran.
         mlt::runtime::write_fallback_report();

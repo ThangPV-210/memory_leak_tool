@@ -7,7 +7,7 @@ get_target_property(mlt_configs mlt::mlt IMPORTED_CONFIGURATIONS)
 if("RELEASE" IN_LIST mlt_configs)
   list(REMOVE_ITEM mlt_configs RELEASE)
   list(PREPEND mlt_configs RELEASE)
-  set_target_properties(mlt::mlt mlt::mlt_lifetime PROPERTIES
+  set_target_properties(mlt::mlt mlt::mlt_lifetime mlt::mlt_watch PROPERTIES
     IMPORTED_CONFIGURATIONS "${mlt_configs}")
 endif()
 unset(mlt_configs)

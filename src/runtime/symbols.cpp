@@ -4,6 +4,7 @@
 
 #include <dbghelp.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <cwchar>
@@ -12,6 +13,7 @@
 #include <string_view>
 
 #include "core/hash.h"
+#include "core/library_code.h"
 #include "core/raw_allocator.h"
 #include "runtime/exit_gate.h"
 #include "runtime/iat_patch.h"
@@ -30,14 +32,6 @@ constexpr std::size_t initial_cache_capacity = 1024;
 constexpr std::size_t max_seen_modules = 1024;
 constexpr int max_refresh_tries = 20;
 constexpr DWORD max_inlined_functions = 31;
-
-// Statically linked CRT and STL code, matched in lower case against PDB source paths.
-// Some of these paths are relative, so they start without a backslash.
-constexpr std::string_view library_source_markers[] = {"\\vctools\\crt\\", "minkernel\\crts\\",
-                                                       "vccrt\\vcruntime\\", "\\vc\\tools\\msvc\\",
-                                                       "\\windows kits\\"};
-constexpr std::wstring_view crt_module_prefixes[] = {L"ucrtbase", L"vcruntime", L"msvcp",
-                                                     L"concrt"};
 
 struct DbgHelp {
     decltype(&SymGetOptions) get_options;
@@ -81,6 +75,9 @@ struct SymbolBuffer {
 };
 
 SRWLOCK symbol_lock = SRWLOCK_INIT;
+std::atomic<std::uint64_t> session_count{0};
+// Loading a large PDB may take seconds.
+constexpr ULONGLONG longest_session_ms = 10000;
 bool init_attempted = false;
 // Set at exit, where a DLL load could wait forever for the loader lock.
 bool loading_stopped = false;
@@ -211,45 +208,6 @@ bool is_windows_path(const wchar_t* path, DWORD length) {
                                 static_cast<int>(windows_dir_length), TRUE) == CSTR_EQUAL;
 }
 
-bool is_crt_module(std::wstring_view name) {
-    for (const std::wstring_view prefix : crt_module_prefixes) {
-        if (name.size() >= prefix.size() &&
-            CompareStringOrdinal(name.data(), static_cast<int>(prefix.size()), prefix.data(),
-                                 static_cast<int>(prefix.size()), TRUE) == CSTR_EQUAL) {
-            return true;
-        }
-    }
-    return false;
-}
-
-char to_lower_ascii(char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + 32) : ch; }
-
-bool contains_lower(std::string_view text, std::string_view lower_marker) {
-    if (text.size() < lower_marker.size()) {
-        return false;
-    }
-    for (std::size_t start = 0; start + lower_marker.size() <= text.size(); ++start) {
-        std::size_t matched = 0;
-        while (matched < lower_marker.size() &&
-               to_lower_ascii(text[start + matched]) == lower_marker[matched]) {
-            ++matched;
-        }
-        if (matched == lower_marker.size()) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool is_library_source(std::string_view file) {
-    for (const std::string_view marker : library_source_markers) {
-        if (contains_lower(file, marker)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 const char* store_name(const SYMBOL_INFOW& symbol) {
     const ULONG length = symbol.NameLen < max_symbol_name ? symbol.NameLen : max_symbol_name - 1;
     return store_wide(symbol.Name, length);
@@ -271,7 +229,7 @@ void resolve_symbol(std::uintptr_t address, ResolvedFrame& frame) {
         line.FileName != nullptr) {
         frame.file = store_wide(line.FileName, std::wcslen(line.FileName));
         frame.line = line.LineNumber;
-        frame.is_library = is_library_source(frame.file);
+        frame.is_library = core::is_library_source(frame.file);
     }
 }
 
@@ -368,8 +326,8 @@ ResolvedFrame resolve_uncached(std::uintptr_t address, bool use_dbghelp) {
     frame.module_name = store_wide(module_name.data(), module_name.size());
     frame.offset = address - reinterpret_cast<std::uintptr_t>(module);
     // Library modules skip DbgHelp, so system PDBs are never loaded or downloaded.
-    frame.is_library =
-        module == self_module || is_windows_path(path, path_length) || is_crt_module(module_name);
+    frame.is_library = module == self_module || is_windows_path(path, path_length) ||
+                       core::is_crt_module_name(module_name);
     if (use_dbghelp && !frame.is_library && symbol_process != nullptr &&
         (!loading_stopped || has_loaded_pdb(module, path))) {
         resolve_symbol(address, frame);
@@ -423,6 +381,9 @@ SymbolSession::SymbolSession(bool cache_only, SymbolWait wait)
     if (!is_open_ && wait == SymbolWait::until_free) {
         AcquireSRWLockExclusive(&symbol_lock);
         is_open_ = true;
+    }
+    if (is_open_) {
+        ++session_count;
     }
     if (!is_open_ || cache_only_) {
         return;
@@ -545,6 +506,16 @@ void preload_dbghelp_imports() {
     }
     // Kept loaded, it would answer the program's own LoadLibrary("dbghelp.dll").
     FreeLibrary(module);
+}
+
+bool wait_for_symbol_lock() {
+    static std::atomic<bool> is_stuck{false};
+    if (!is_stuck && !is_lock_alive(
+                         symbol_lock, [] { return session_count.load(); },
+                         [] { return std::uint64_t{0}; }, longest_session_ms)) {
+        is_stuck = true;
+    }
+    return !is_stuck;
 }
 
 bool reclaim_symbol_lock() { return reclaim_lock(symbol_lock); }

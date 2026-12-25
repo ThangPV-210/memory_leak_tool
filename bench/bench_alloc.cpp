@@ -181,9 +181,16 @@ int main(int argc, char** argv) {
     }
     // Taking the address reads the import table, which mlt patches when it loads.
     const AllocFunctions plain{&std::malloc, &std::free};
-    if (LoadLibraryW(L"mlt.dll") == nullptr) {
+    const HMODULE mlt = LoadLibraryW(L"mlt.dll");
+    if (mlt == nullptr) {
         std::fprintf(stderr, "cannot load mlt.dll\n");
         return 1;
+    }
+    // What the mlt object of a linked exe calls; it lets mlt_watch follow the bench.
+    using PrepareFn = void (*)();
+    if (const auto prepare = reinterpret_cast<PrepareFn>(
+            reinterpret_cast<void*>(GetProcAddress(mlt, "mlt_prepare_at_start")))) {
+        prepare();
     }
     const AllocFunctions tracked{&std::malloc, &std::free};
     if (plain.allocate == tracked.allocate || plain.release == tracked.release) {
