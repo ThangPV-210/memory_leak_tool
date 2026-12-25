@@ -2,7 +2,7 @@ include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
 
 # Later package targets join this list.
-set(package_targets mlt mlt_lifetime)
+set(package_targets mlt mlt_lifetime mlt_watch)
 set(package_dir ${CMAKE_INSTALL_LIBDIR}/cmake/mlt)
 
 # Installed targets must not point back into the source tree.

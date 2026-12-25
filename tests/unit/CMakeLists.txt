@@ -10,9 +10,11 @@ add_executable(mlt_unit_tests
   fill_tracker_test.cpp
   formatter_test.cpp
   freed_table_test.cpp
+  growth_rule_test.cpp
   heap_table_test.cpp
   iat_patch_test.cpp
   late_drops_test.cpp
+  library_code_test.cpp
   option_parser_test.cpp
   pipe_write_test.cpp
   ptr_table_test.cpp
@@ -26,14 +28,16 @@ add_executable(mlt_unit_tests
   stats_test.cpp
   stub_patch_test.cpp
   version_test.cpp
+  watch_command_line_test.cpp
   watch_frames_test.cpp
+  watch_report_test.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/heap_ids.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/record_drop.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/registry.cpp)
 target_compile_definitions(mlt_unit_tests PRIVATE MLT_EXPECTED_VERSION="${PROJECT_VERSION}")
 target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_exit_gate mlt_iat_patch
-  mlt_pipe_write mlt_report_snapshot mlt_stack_walk mlt_stub_patch mlt_compile_options
-  GTest::gtest_main ws2_32)
+  mlt_pipe_write mlt_report_snapshot mlt_stack_walk mlt_stub_patch mlt_watch_core
+  mlt_compile_options GTest::gtest_main shell32 ws2_32)
 
 # Two DLLs that differ in one frame size and always load at the same address.
 foreach(plugin small_frame_plugin large_frame_plugin)

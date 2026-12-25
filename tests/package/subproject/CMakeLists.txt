@@ -47,6 +47,10 @@ if("/W4" IN_LIST mlt_options)
   message(FATAL_ERROR "mlt sets its own warning level inside a parent project")
 endif()
 
+if(NOT TARGET mlt::mlt_watch)
+  message(FATAL_ERROR "the parent does not get mlt_watch")
+endif()
+
 get_target_property(dll_dir mlt RUNTIME_OUTPUT_DIRECTORY)
 if(NOT dll_dir STREQUAL CMAKE_RUNTIME_OUTPUT_DIRECTORY)
   message(FATAL_ERROR "mlt.dll ignores the parent's output directory: ${dll_dir}")
