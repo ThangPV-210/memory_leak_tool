@@ -180,7 +180,9 @@ void check_missing_memory(const Recording& recording) {
 
 void check_early_close(WatchedProgram& program) {
     Frame frame;
-    check(program.read_frame(frame, longest_wait_ms) == ReadStatus::closed, "the pipe closes");
+    // Much sooner than the program ends, which would close it too.
+    constexpr DWORD longest_close_ms = 1000;
+    check(program.read_frame(frame, longest_close_ms) == ReadStatus::closed, "the pipe closes");
     check(program.is_connected(), "the program had opened it");
     check(WaitForSingleObject(program.process(), 0) == WAIT_TIMEOUT, "the program still runs");
 }

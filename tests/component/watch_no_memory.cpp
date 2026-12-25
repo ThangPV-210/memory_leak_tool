@@ -14,7 +14,7 @@
 // Usage: hello|scan. The thread for mlt_watch gets no memory for its first frame or its first scan.
 namespace {
 
-constexpr DWORD run_ms = 2000;
+constexpr DWORD run_ms = 3000;
 
 const DWORD main_thread_id = GetCurrentThreadId();
 std::atomic<int> allocations_left{std::strstr(GetCommandLineA(), "scan") != nullptr ? 1 : 0};

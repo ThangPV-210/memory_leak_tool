@@ -188,7 +188,7 @@ function(add_watch_test name app_mode app_ms pass_regex)
   add_test(NAME component.watch_${name}
     COMMAND watch_host ${name} $<TARGET_FILE:scenario_watch_app> ${app_mode} ${app_ms})
   # A pass regex makes CTest ignore the exit code, but HOST OK comes last and only without a failure.
-  set_tests_properties(component.watch_${name} PROPERTIES
+  set_tests_properties(component.watch_${name} PROPERTIES TIMEOUT 120
     PASS_REGULAR_EXPRESSION "${pass_regex}" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;HOST FAIL")
 endfunction()
 set(watch_app_report "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, [^\n]*\n[^\n]*[\\/]watch_app.cpp[(][0-9]+[)]: warning MLT001: .*\nSummary: [^\n]*\n")
