@@ -90,6 +90,26 @@ Khối 16 B. Hai cột ns là thời gian có mlt, cột overhead là trung vị
 - **Giá phải trả:** cache tốn thêm 448 KB. Khi có DLL nạp hoặc gỡ, mlt chỉ tăng số thế hệ và xóa hai ô,
   không xóa cả cache.
 
+## Trước và sau khi chờ khóa có hạn lúc thoát
+
+Đo ngày 25/12/2026, để xem bản sửa treo lúc thoát có làm `malloc`/`free` chậm đi không. "Trước" là develop `aa253d5`,
+"sau" là bản đã gộp `aa253d5` và có đủ phần chờ khóa. Mỗi lượt là một tiến trình riêng, in trung vị của 15 vòng; hai bản chạy
+xen kẽ và đổi thứ tự sau mỗi lượt. Số trong bảng là trung vị (tứ phân vị 1 đến 3) của các lượt, đơn vị ns, có mlt, khối
+16 B. Chương trình bị ghim vào 4 nhân tiết kiệm điện (CPU 8 đến 11), ưu tiên thấp, nên **chỉ so hai cột với nhau, đừng
+so với các bảng trên**.
+
+| Ca | Thread | Lượt mỗi bản | Trước (ns) | Sau (ns) | Sau / trước |
+|---|---:|---:|---:|---:|---:|
+| Một stack | 1 | 20 | 205,7 (205,0 đến 206,2) | 205,3 (204,5 đến 206,4) | 100,0% |
+| Một stack | 4 | 20 | 346,2 (344,5 đến 347,7) | 342,2 (341,2 đến 343,1) | 99,1% |
+| Một stack | 16 | 9 | 1440,1 (1439,6 đến 1448,1) | 1437,9 (1437,1 đến 1439,0) | 99,7% |
+| 256 stack | 1 | 60 | 282,1 (280,6 đến 283,6) | 283,9 (282,4 đến 285,0) | 100,6% |
+| 256 stack | 4 | 20 | 526,3 (523,4 đến 532,0) | 528,8 (527,4 đến 532,0) | 100,6% |
+| 256 stack | 16 | 9 | 1928,9 (1923,3 đến 1934,2) | 1930,7 (1921,0 đến 1938,7) | 100,0% |
+
+Mọi ca chênh không quá 1%. Các số đếm của shard thành biến atomic nhưng vẫn chỉ đọc và ghi thường, không có lệnh khóa bus.
+Phần thêm vào còn lại chỉ chạy khi một khóa đang bị giữ hoặc lúc thoát.
+
 ## So với mốc
 
 Mốc là overhead tối đa 6 lần cho malloc/free thuần với `stack_depth=16`. **Bản 0.0.1 chưa đạt mốc này.**

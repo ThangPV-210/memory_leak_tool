@@ -110,6 +110,54 @@ TEST(Registry, ReplacedRecordAndFreeLeaveTheTotals) {
     EXPECT_EQ(released.live_bytes, 0u);
 }
 
+// One thread keeps a shard for longer than the limit, but its records change all the time.
+TEST(Registry, ShardLockWhoseRecordsChangeIsNotStuck) {
+    struct SlowSweep {
+        std::promise<void> started;
+        std::size_t erased = 0;
+    };
+    constexpr std::size_t crowded_count = 16384;
+    // About 64 blocks lie in the first shard, so the sweep stays there for more than two seconds.
+    constexpr std::size_t slow_count = 40;
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    for (std::size_t index = 0; index < crowded_count; ++index) {
+        ASSERT_TRUE(track_block(block_at(index), 1, 0));
+    }
+    SlowSweep sweep;
+    std::thread sweeper([&sweep] {
+        mlt::runtime::untrack_blocks(
+            [](const AllocRecord&, void* context) {
+                auto& current = *static_cast<SlowSweep*>(context);
+                if (current.erased++ == 0) {
+                    current.started.set_value();
+                }
+                if (current.erased <= slow_count) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+                }
+                return true;
+            },
+            &sweep);
+    });
+    sweep.started.get_future().wait();
+    EXPECT_TRUE(mlt::runtime::wait_for_registry_locks());
+    sweeper.join();
+}
+
+TEST(Registry, ShardLockThatNobodyReleasesIsStuck) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    track_all_blocks();
+    {
+        ShardHolder holder;
+        auto wait = std::async(std::launch::async, &mlt::runtime::wait_for_registry_locks);
+        EXPECT_EQ(wait.wait_for(test_time_limit), std::future_status::ready);
+        // Lets a wait without a limit end, so the test fails instead of hanging.
+        holder.release();
+        EXPECT_FALSE(wait.get());
+    }
+    EXPECT_TRUE(mlt::runtime::wait_for_registry_locks());
+    untrack_all_blocks();
+}
+
 TEST(RegistryScan, VisitsEveryBlockOnce) {
     ASSERT_TRUE(mlt::runtime::init_registry());
     track_all_blocks();
@@ -174,6 +222,21 @@ TEST(RegistryScan, SkipsAShardThatStaysLocked) {
     EXPECT_TRUE(scan_blocks(&remember_block, &seen, stop_requested).is_complete());
     EXPECT_EQ(seen.size(), block_count);
     untrack_all_blocks();
+}
+
+TEST(RegistryScanDeathTest, SaysThatRecordsAreLost) {
+    const auto scan_after_loss = [] {
+        const std::atomic<bool> stop_requested{false};
+        SeenBlocks seen;
+        const bool has_registry = mlt::runtime::init_registry();
+        const bool was_complete =
+            has_registry && scan_blocks(&remember_block, &seen, stop_requested).is_complete();
+        // Never taken back, so it must not reach the other tests.
+        mlt::runtime::give_up_records();
+        const ScanResult result = scan_blocks(&remember_block, &seen, stop_requested);
+        std::exit(was_complete && result.lost_records && !result.is_complete() ? 0 : 1);
+    };
+    EXPECT_EXIT(scan_after_loss(), testing::ExitedWithCode(0), "");
 }
 
 TEST(RegistryScan, WaitsForAShardThatIsReleasedInTime) {

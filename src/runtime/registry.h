@@ -26,11 +26,30 @@ bool is_private_heap(HANDLE heap);
 
 // True once ExitProcess has killed every other thread and started detaching DLLs.
 bool process_is_exiting();
-// Returns false at process shutdown when a killed thread still holds the lock.
-bool acquire_lock(SRWLOCK& lock);
+// A number that changes while threads take turns with a lock; without read it never does.
+struct LockProgress {
+    std::uint64_t (*read)(const void* source) = nullptr;
+    const void* source = nullptr;
+
+    std::uint64_t operator()() const { return read != nullptr ? read(source) : 0; }
+};
+
+// Returns false when a killed thread still holds the lock at process shutdown, or a suspended one
+// holds up the exit with it. From then on every call fails at once.
+bool acquire_lock(SRWLOCK& lock, LockProgress progress = {});
+
+// Changes while any thread allocates or frees tracked blocks.
+std::uint64_t tracking_activity();
+// True after acquire_lock has failed or give_up_records was called.
+bool has_lost_records();
+// Makes every later acquire_lock fail at once.
+void give_up_records();
 
 // Marks the thread as inside mlt; returns false when it already was.
 bool enter_reentry_guard();
+// The first guard of this thread counts as nested and stays, so not even code of the program that
+// Windows runs before the thread's own function is tracked. Set it while the thread is suspended.
+void leave_thread_untracked(DWORD thread_id);
 // Holds that mark; a nested guard reports entered() == false.
 class ReentryGuard {
 public:
@@ -92,11 +111,11 @@ ScanResult scan_blocks(BlockVisitor visit, void* context, const std::atomic<bool
                        ULONGLONG shard_wait_ms = default_shard_wait_ms,
                        ULONGLONG scan_wait_ms = default_scan_wait_ms);
 
-// See reclaim_lock; false when any shard lock is held.
+// See reclaim_lock; false when any shard lock is held or records are lost.
 bool reclaim_registry_locks();
 
-// See wait_until_free.
-bool wait_for_registry_locks(ULONGLONG deadline);
+// False when a thread keeps a shard lock and shows no sign of releasing it, see wait_for_lock.
+bool wait_for_registry_locks();
 
 core::StatsSnapshot stats_snapshot();
 // The same with the limits of scan_blocks; allocations and frees of a skipped shard are missing.

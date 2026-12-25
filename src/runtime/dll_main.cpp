@@ -11,6 +11,7 @@
 #include "runtime/release_check.h"
 #include "runtime/report.h"
 #include "runtime/runtime.h"
+#include "runtime/watch_collector.h"
 
 namespace mlt::runtime {
 
@@ -83,7 +84,9 @@ const RuntimeState& runtime_state() { return state; }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
-        DisableThreadLibraryCalls(instance);
+        if (!mlt::runtime::is_watch_requested()) {
+            DisableThreadLibraryCalls(instance);
+        }
         // Pinned: unhooking could touch unloaded modules' IATs or race threads inside hooks.
         // ntdll jumps into mlt.dll once the exit trap is set, so without the pin nothing is
         // patched.
@@ -96,6 +99,8 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
                 mlt::runtime::warn_if_unwatchable(reserved == nullptr);
             }
         }
+    } else if (reason == DLL_THREAD_DETACH) {
+        mlt::runtime::note_thread_end();
     } else if (reason == DLL_PROCESS_DETACH && reserved != nullptr) {
         // Pinned, so detach means process exit; prints when the exit report never ran.
         mlt::runtime::write_fallback_report();

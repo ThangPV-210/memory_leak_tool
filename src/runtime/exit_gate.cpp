@@ -52,6 +52,12 @@ bool holds_loader_lock() {
     return HandleToULong(lock_state.OwningThread) == GetCurrentThreadId();
 }
 
+bool is_holding_up_exit() {
+    const DWORD exiting_thread = record_gate_thread_id;
+    // ExitProcess needs the loader lock.
+    return exiting_thread != 0 && (exiting_thread == GetCurrentThreadId() || holds_loader_lock());
+}
+
 void hold_at_gate(HookSlot& slot) {
     if (exiting_thread_id == GetCurrentThreadId()) {
         return;

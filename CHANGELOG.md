@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Known limitations
+
+- The program can still hang at exit because of a suspended thread in six rare cases: the exit code waits
+  for another thread that waits for an mlt lock; the thread was suspended after `exit` began and an exit
+  handler allocates or frees before the exit gate closes; it holds only the lock of `HeapCreate` and
+  `HeapDestroy`; it was suspended in the moment between mlt's check of the locks and its read of the
+  records, or between its check and its use of the symbols; it was suspended in the program's own
+  `OutputDebugString`; or in `mlt_report` while it owned the process heap or the loader lock. See
+  `docs/limitations.md`
+- A program followed by `mlt_watch` loses its exit report when Ctrl+C or Ctrl+Break ends it in the middle of a
+  scan; a line says so
+
 ### Added
 
 - `mlt_watch` runs a program and reports the allocations that keep growing while it runs, as `MLT006` with
@@ -15,10 +27,15 @@
 
 ### Fixed
 
+- A suspended thread that holds an mlt lock no longer hangs the exit, also when it was suspended before
+  `main` returned: mlt stops tracking once it sees no thread allocate or free for one second, or after ten
+  seconds of waiting. Each kind of lock has its own limit, so the exit can take about 22 seconds in the worst case. A lock that is only busy is not taken for stuck. The exit report falls back to the snapshot, or to an `exit report skipped` line when the lock was held before the snapshot was taken
+- A thread that never leaves `mlt_report` no longer hangs the exit: after 10 seconds the exit report is
+  printed with raw addresses and without a copy for the debugger, and a line says why
 - A `/MTd` exe without mlt's exit object crashed (`0xc0000005`) at exit while another thread still used
   `malloc` and `free`: in 92 of 400 exits, and in 587 of 700 when the parent process turns Windows' error
   dialogs off. Once the debug CRT starts to close, mlt uses the process heap in place of the handle that the CRT
-  cleared, and keeps the CRT's locks from being deleted. Now 0 of 400 and 0 of 700. An exe with a static CRT
+  cleared, and keeps the CRT's remaining locks from being deleted. Now 0 of 400 and 0 of 700. An exe with a static CRT
   that calls `FlsFree` itself sets this off too; see `docs/limitations.md`
 
 ### Changed

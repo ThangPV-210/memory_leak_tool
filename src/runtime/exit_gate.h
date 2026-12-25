@@ -69,6 +69,9 @@ inline void leave_record_hook(HookSlot& slot) { --slot.active_record_calls; }
 
 bool holds_loader_lock();
 
+// True for a caller that the exit waits for, once a gate is closed: it must never wait for good.
+bool is_holding_up_exit();
+
 // False when threads other than the caller are still inside a hook after one second.
 bool close_exit_gate(bool caller_in_hook);
 
