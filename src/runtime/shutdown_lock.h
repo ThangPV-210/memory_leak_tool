@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdint>
 
 namespace mlt::runtime {
@@ -126,10 +127,11 @@ bool is_lock_alive(SRWLOCK& lock, ReadProgress read_progress, ReadActivity read_
     return result != LockWait::stuck;
 }
 
-// The same in shared mode.
-inline bool try_lock_shared_until(SRWLOCK& lock, ULONGLONG deadline) {
+// Like try_lock_until in shared mode; also gives up once stop_requested is set.
+inline bool try_lock_shared_until(SRWLOCK& lock, ULONGLONG deadline,
+                                  const std::atomic<bool>& stop_requested) {
     while (!TryAcquireSRWLockShared(&lock)) {
-        if (GetTickCount64() >= deadline) {
+        if (stop_requested || GetTickCount64() >= deadline) {
             return false;
         }
         Sleep(1);

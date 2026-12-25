@@ -14,6 +14,8 @@ void write_error_notice(const core::MemoryError& error);
 void write_report();
 // Runs before main, on the exe's first thread.
 void prepare_at_start();
+// Runs when mlt.dll loads. Only the exe's own mlt object starts the thread that mlt_watch needs.
+void warn_if_unwatchable(bool is_loaded_late);
 // Runs before exit takes the CRT's exit lock.
 void on_exit_called();
 // Keeps a report to print in case Windows ends the process for a lock that a killed thread held.

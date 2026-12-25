@@ -14,8 +14,6 @@ using Clock = std::chrono::steady_clock;
 
 constexpr std::size_t block_counts[] = {100'000, 1'000'000};
 constexpr std::size_t round_count = 101;
-// Matches registry.cpp.
-constexpr unsigned shard_bits = 8;
 
 double microseconds_between(Clock::time_point begin, Clock::time_point end) {
     return std::chrono::duration<double, std::micro>(end - begin).count();
@@ -44,7 +42,7 @@ struct ShardTimes {
 void visit_block(const void* ptr, const mlt::core::AllocRecord& record, void* context) {
     auto& times = *static_cast<ShardTimes*>(context);
     const std::uint64_t shard =
-        mlt::core::mix64(reinterpret_cast<std::uintptr_t>(ptr)) >> (64 - shard_bits);
+        mlt::core::mix64(reinterpret_cast<std::uintptr_t>(ptr)) >> (64 - mlt::runtime::shard_bits);
     if (shard != times.shard) {
         times.finish_shard(Clock::now());
         times.shard = shard;
@@ -79,7 +77,7 @@ bool print_case(std::size_t block_count) {
     std::size_t hold_count = 0;
     for (std::size_t round = 0; round < round_count; ++round) {
         ShardTimes times;
-        times.hold_times.reserve(std::size_t{1} << shard_bits);
+        times.hold_times.reserve(mlt::runtime::shard_count);
         const Clock::time_point begin = Clock::now();
         const mlt::runtime::ScanResult result =
             mlt::runtime::scan_blocks(&visit_block, &times, stop_requested);

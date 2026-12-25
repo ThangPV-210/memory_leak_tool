@@ -20,11 +20,13 @@ add_executable(mlt_unit_tests
   report_snapshot_test.cpp
   shutdown_lock_test.cpp
   stack_depot_test.cpp
+  stack_totals_test.cpp
   stack_walk_test.cpp
   static_crt_test.cpp
   stats_test.cpp
   stub_patch_test.cpp
   version_test.cpp
+  watch_frames_test.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/heap_ids.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/record_drop.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/registry.cpp)

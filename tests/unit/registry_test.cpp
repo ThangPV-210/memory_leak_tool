@@ -6,12 +6,14 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
+#include <map>
 #include <set>
 #include <thread>
 
 using mlt::core::AllocRecord;
 using mlt::core::StatsSnapshot;
 using mlt::runtime::scan_blocks;
+using mlt::runtime::scan_stats;
 using mlt::runtime::ScanResult;
 using mlt::runtime::stats_snapshot;
 using mlt::runtime::track_block;
@@ -43,6 +45,11 @@ using SeenBlocks = std::multiset<const void*>;
 
 void remember_block(const void* ptr, const AllocRecord&, void* context) {
     static_cast<SeenBlocks*>(context)->insert(ptr);
+}
+
+double milliseconds_since(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+        .count();
 }
 
 // Holds one shard lock exclusively, as a suspended malloc would.
@@ -159,7 +166,7 @@ TEST(RegistryScan, VisitsEveryBlockOnce) {
     const ScanResult result = scan_blocks(&remember_block, &seen, stop_requested);
     EXPECT_TRUE(result.is_complete());
     EXPECT_FALSE(result.stopped_early);
-    EXPECT_EQ(result.skipped_shards, 0u);
+    EXPECT_EQ(result.skipped_shards.count(), 0u);
     EXPECT_EQ(seen.size(), block_count);
     for (std::size_t index = 0; index < block_count; ++index) {
         EXPECT_EQ(seen.count(block_at(index)), 1u);
@@ -184,7 +191,7 @@ TEST(RegistryScan, StopsBeforeTheNextShard) {
         &scan, scan.stop_requested);
     EXPECT_TRUE(result.stopped_early);
     EXPECT_FALSE(result.is_complete());
-    EXPECT_EQ(result.skipped_shards, 0u);
+    EXPECT_EQ(result.skipped_shards.count(), 0u);
     EXPECT_GE(scan.visited, 1u);
     // One shard holds about two of the blocks.
     EXPECT_LT(scan.visited, block_count / 8);
@@ -204,7 +211,7 @@ TEST(RegistryScan, SkipsAShardThatStaysLocked) {
         // Lets a scan that waits for good end, so the test fails instead of hanging.
         holder.release();
         const ScanResult result = scan.get();
-        EXPECT_EQ(result.skipped_shards, 1u);
+        EXPECT_EQ(result.skipped_shards.count(), 1u);
         EXPECT_FALSE(result.is_complete());
         EXPECT_FALSE(result.stopped_early);
     }
@@ -215,6 +222,21 @@ TEST(RegistryScan, SkipsAShardThatStaysLocked) {
     EXPECT_TRUE(scan_blocks(&remember_block, &seen, stop_requested).is_complete());
     EXPECT_EQ(seen.size(), block_count);
     untrack_all_blocks();
+}
+
+TEST(RegistryScanDeathTest, SaysThatRecordsAreLost) {
+    const auto scan_after_loss = [] {
+        const std::atomic<bool> stop_requested{false};
+        SeenBlocks seen;
+        const bool has_registry = mlt::runtime::init_registry();
+        const bool was_complete =
+            has_registry && scan_blocks(&remember_block, &seen, stop_requested).is_complete();
+        // Never taken back, so it must not reach the other tests.
+        mlt::runtime::give_up_records();
+        const ScanResult result = scan_blocks(&remember_block, &seen, stop_requested);
+        std::exit(was_complete && result.lost_records && !result.is_complete() ? 0 : 1);
+    };
+    EXPECT_EXIT(scan_after_loss(), testing::ExitedWithCode(0), "");
 }
 
 TEST(RegistryScan, WaitsForAShardThatIsReleasedInTime) {
@@ -231,4 +253,87 @@ TEST(RegistryScan, WaitsForAShardThatIsReleasedInTime) {
     EXPECT_TRUE(scan.get().is_complete());
     EXPECT_EQ(seen.size(), block_count);
     untrack_all_blocks();
+}
+
+TEST(RegistryScan, GivesEachBlockItsSizeAndStack) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    for (std::size_t index = 0; index < block_count; ++index) {
+        ASSERT_TRUE(track_block(block_at(index), index + 100, static_cast<std::uint32_t>(index)));
+    }
+    std::map<const void*, AllocRecord> seen;
+    const std::atomic<bool> stop_requested{false};
+    scan_blocks(
+        [](const void* ptr, const AllocRecord& record, void* context) {
+            static_cast<std::map<const void*, AllocRecord>*>(context)->emplace(ptr, record);
+        },
+        &seen, stop_requested);
+    ASSERT_EQ(seen.size(), block_count);
+    for (std::size_t index = 0; index < block_count; ++index) {
+        EXPECT_EQ(seen[block_at(index)].size, index + 100);
+        EXPECT_EQ(seen[block_at(index)].stack_id, index);
+    }
+    untrack_all_blocks();
+}
+
+TEST(RegistryScan, WaitsAboutFiftyMillisecondsForAShardByDefault) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    track_all_blocks();
+    const std::atomic<bool> stop_requested{false};
+    SeenBlocks seen;
+    ShardHolder holder;
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(scan_blocks(&remember_block, &seen, stop_requested).skipped_shards.count(), 1u);
+    const double elapsed_ms = milliseconds_since(start);
+    // GetTickCount64 moves in steps of about 16 ms.
+    EXPECT_GE(elapsed_ms, 30);
+    EXPECT_LT(elapsed_ms, 500);
+    holder.release();
+}
+
+TEST(RegistryScan, StopsWaitingOnceTheWholeScanHasWaitedLongEnough) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    track_all_blocks();
+    const std::atomic<bool> stop_requested{false};
+    SeenBlocks seen;
+    ShardHolder holder;
+    auto scan = std::async(std::launch::async, [&] {
+        return scan_blocks(&remember_block, &seen, stop_requested, 60'000, 100);
+    });
+    EXPECT_EQ(scan.wait_for(test_time_limit), std::future_status::ready);
+    holder.release();
+    // The other shards are still read, without waiting.
+    EXPECT_EQ(scan.get().skipped_shards.count(), 1u);
+    EXPECT_GT(seen.size(), block_count - block_count / 8);
+}
+
+TEST(RegistryScan, StopsWhileItWaitsForALock) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    track_all_blocks();
+    std::atomic<bool> stop_requested{false};
+    SeenBlocks seen;
+    ShardHolder holder;
+    auto scan = std::async(std::launch::async, [&] {
+        return scan_blocks(&remember_block, &seen, stop_requested, 60'000, 60'000);
+    });
+    EXPECT_EQ(scan.wait_for(std::chrono::milliseconds(200)), std::future_status::timeout);
+    stop_requested = true;
+    EXPECT_EQ(scan.wait_for(test_time_limit), std::future_status::ready);
+    holder.release();
+    EXPECT_TRUE(scan.get().stopped_early);
+}
+
+TEST(RegistryScan, StatsMatchTheSnapshotAndSkipALockedShard) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    const std::uint64_t allocs_before = stats_snapshot().total_allocs;
+    track_all_blocks();
+    const std::atomic<bool> stop_requested{false};
+    StatsSnapshot scanned{};
+    EXPECT_TRUE(scan_stats(scanned, stop_requested).is_complete());
+    EXPECT_EQ(scanned.total_allocs, allocs_before + block_count);
+    EXPECT_EQ(scanned.live_blocks, block_count);
+    ShardHolder holder;
+    const ScanResult result = scan_stats(scanned, stop_requested);
+    EXPECT_EQ(result.skipped_shards.count(), 1u);
+    EXPECT_LT(scanned.live_blocks, block_count);
+    holder.release();
 }
