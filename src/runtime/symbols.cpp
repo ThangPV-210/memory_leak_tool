@@ -4,6 +4,7 @@
 
 #include <dbghelp.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <cwchar>
@@ -81,6 +82,9 @@ struct SymbolBuffer {
 };
 
 SRWLOCK symbol_lock = SRWLOCK_INIT;
+std::atomic<std::uint64_t> session_count{0};
+// Loading a large PDB may take seconds.
+constexpr ULONGLONG longest_session_ms = 10000;
 bool init_attempted = false;
 // Set at exit, where a DLL load could wait forever for the loader lock.
 bool loading_stopped = false;
@@ -424,6 +428,9 @@ SymbolSession::SymbolSession(bool cache_only, SymbolWait wait)
         AcquireSRWLockExclusive(&symbol_lock);
         is_open_ = true;
     }
+    if (is_open_) {
+        ++session_count;
+    }
     if (!is_open_ || cache_only_) {
         return;
     }
@@ -545,6 +552,16 @@ void preload_dbghelp_imports() {
     }
     // Kept loaded, it would answer the program's own LoadLibrary("dbghelp.dll").
     FreeLibrary(module);
+}
+
+bool wait_for_symbol_lock() {
+    static std::atomic<bool> is_stuck{false};
+    if (!is_stuck && !is_lock_alive(
+                         symbol_lock, [] { return session_count.load(); },
+                         [] { return std::uint64_t{0}; }, longest_session_ms)) {
+        is_stuck = true;
+    }
+    return !is_stuck;
 }
 
 bool reclaim_symbol_lock() { return reclaim_lock(symbol_lock); }

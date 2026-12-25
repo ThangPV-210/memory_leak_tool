@@ -18,6 +18,13 @@ core::StackDepot* depot = nullptr;
 std::uint32_t capture_depth = 0;
 CodeRange self_code{};
 
+LockProgress depot_progress() {
+    return {[](const void* stacks) -> std::uint64_t {
+                return static_cast<const core::StackDepot*>(stacks)->size();
+            },
+            depot};
+}
+
 }  // namespace
 
 bool init_capture(HMODULE self_module, std::uint32_t stack_depth) {
@@ -66,7 +73,7 @@ std::uint32_t capture_stack(const void* caller) {
     if (known_id != core::invalid_stack_id) {
         return known_id;
     }
-    if (!acquire_lock(depot_lock)) {
+    if (!acquire_lock(depot_lock, depot_progress())) {
         return core::invalid_stack_id;
     }
     const std::uint32_t stack_id = depot->intern(frames + first, depth);
@@ -99,6 +106,11 @@ std::uint32_t copy_stack(std::uint32_t stack_id, const void** frames, std::uint3
 
 bool reclaim_depot_lock() { return reclaim_lock(depot_lock); }
 
-bool wait_for_depot_lock(ULONGLONG deadline) { return wait_until_free(depot_lock, deadline); }
+bool wait_for_depot_lock() {
+    if (depot == nullptr) {
+        return true;
+    }
+    return is_lock_alive(depot_lock, depot_progress(), &tracking_activity);
+}
 
 }  // namespace mlt::runtime

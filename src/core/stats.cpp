@@ -21,17 +21,27 @@ std::size_t BlockCounters::size_bucket(std::size_t size) {
     return static_cast<std::size_t>(highest_bit) + 1;
 }
 
-void BlockCounters::on_alloc(std::size_t size) { ++size_histogram_[size_bucket(size)]; }
+void BlockCounters::on_alloc(std::size_t size) { add_one(size_histogram_[size_bucket(size)]); }
+
+std::uint64_t BlockCounters::change_count() const {
+    std::uint64_t count = total_frees_.load(relaxed);
+    for (const Counter& allocs : size_histogram_) {
+        count += allocs.load(relaxed);
+    }
+    return count;
+}
 
 void BlockCounters::add_to(StatsSnapshot& snapshot) const {
     std::uint64_t total_allocs = 0;
     for (std::size_t bucket = 0; bucket < size_bucket_count; ++bucket) {
-        total_allocs += size_histogram_[bucket];
-        snapshot.size_histogram[bucket] += size_histogram_[bucket];
+        const std::uint64_t allocs = size_histogram_[bucket].load(relaxed);
+        total_allocs += allocs;
+        snapshot.size_histogram[bucket] += allocs;
     }
     snapshot.total_allocs += total_allocs;
-    snapshot.total_frees += total_frees_;
-    snapshot.live_blocks += total_allocs - total_frees_;
+    const std::uint64_t total_frees = total_frees_.load(relaxed);
+    snapshot.total_frees += total_frees;
+    snapshot.live_blocks += total_allocs - total_frees;
 }
 
 std::size_t LiveBytes::thread_stripe() {
