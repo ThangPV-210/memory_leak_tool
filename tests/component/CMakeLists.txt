@@ -1660,3 +1660,81 @@ foreach(suffix "" _dll)
       FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;printing a snapshot;Summary: .*Summary: ")
   endforeach()
 endforeach()
+
+# main ends with ExitThread and the process then exits on a thread whose thread_locals are gone. The
+# exit code stays that of the last thread, and the report lists every leak and nothing else.
+add_library(dll_main_free_plugin SHARED dll_main_free_plugin.cpp)
+add_library(static_dll_main_free_plugin SHARED dll_main_free_plugin.cpp)
+use_static_crt(static_dll_main_free_plugin)
+foreach(plugin dll_main_free_plugin static_dll_main_free_plugin)
+  target_link_libraries(${plugin} PRIVATE mlt_compile_options)
+  keep_pdb(${plugin})
+endforeach()
+function(add_last_thread_tests name report)
+  cmake_parse_arguments(PARSE_ARGV 2 last "" "" "LIBRARIES;FAIL_REGEX")
+  set(target scenario_last_thread_${name})
+  add_executable(${target} last_thread_exit.cpp)
+  # The library that is linked first starts first.
+  target_link_libraries(${target} PRIVATE ${last_LIBRARIES} mlt_compile_options)
+  if(NOT name STREQUAL "exe")
+    target_compile_definitions(${target} PRIVATE USER_DLL)
+  endif()
+  keep_pdb(${target})
+  add_test(NAME component.last_thread_${name}
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:${target}> -Dexpected_exit_code=7
+            "-Dexit_message=process ended without running atexit"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+  set_tests_properties(component.last_thread_${name} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${report}"
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[^5];${last_FAIL_REGEX}")
+  add_test(NAME component.last_thread_${name}_disabled
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:${target}> -Dexpected_exit_code=7
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+  set_tests_properties(component.last_thread_${name}_disabled PROPERTIES
+    ENVIRONMENT "MLT_OPTIONS=enabled=0"
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n+$" FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
+endfunction()
+add_last_thread_tests(exe
+  "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [^\n]*\n    scenario_last_thread_exe.exe[+]0x[^\n]*\nSummary: "
+  LIBRARIES mlt::mlt)
+foreach(order before after)
+  foreach(plugin global_plugin dll_main_free_plugin)
+    set(name ${plugin}_${order})
+    set(libraries mlt::mlt ${plugin})
+    if(order STREQUAL "before")
+      set(libraries ${plugin} mlt::mlt)
+    endif()
+    add_last_thread_tests(${name}
+      "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====\n40 bytes in 1 blocks [^\n]*\n    ${plugin}.dll[+]0x[^\n]*\n24 bytes in 1 blocks [^\n]*\n    scenario_last_thread_${name}.exe[+]0x[^\n]*\nSummary: "
+      LIBRARIES ${libraries} FAIL_REGEX MLT005)
+  endforeach()
+  # Without symbols the release CRT's own blocks are listed too, each marked.
+  foreach(plugin static_crt_plugin static_dll_main_free_plugin)
+    set(name ${plugin}_${order})
+    set(plugin_block "in 1 blocks [^\n]*\n    ${plugin}.dll[+]0x[^\n]*\n")
+    set(exe_block "24 bytes in 1 blocks [^\n]*\n    scenario_last_thread_${name}.exe[+]0x[^\n]*\n")
+    set(libraries mlt::mlt ${plugin})
+    set(notice "")
+    set(freed_block FAIL_REGEX "\n48 bytes ${plugin_block}")
+    if(order STREQUAL "before")
+      set(libraries ${plugin} mlt::mlt)
+      # As in static_dll_starts_first, mlt only names a /MT DLL that detaches after it.
+      starts_first_notice(notice ${plugin}.dll)
+      set(freed_block "")
+    endif()
+    add_last_thread_tests(${name}
+      "${notice}.*====\n(${exe_block}(.*\n)?40 bytes ${plugin_block}|(.*\n)?40 bytes ${plugin_block}${exe_block}).*Summary: "
+      LIBRARIES ${libraries} ${freed_block})
+  endforeach()
+endforeach()
+add_test(NAME component.last_thread_in_hook
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_last_thread_exe>
+          -Dscenario_argument=in_hook -Dexpected_exit_code=7
+          "-Dexit_message=process ended without running atexit"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.last_thread_in_hook PROPERTIES
+  PASS_REGULAR_EXPRESSION "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00")
+# Such a thread can also run beside others. Its blocks are not tracked, its frees are.
+add_mlt_scenario(thread_without_locals SOURCES thread_without_locals.cpp
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}thread_without_locals.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks ")
