@@ -83,12 +83,14 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
   cho việc này, vì khối của debug CRT có ghi sẵn chủ của nó.
 - Ở bản `/MTd`, leak cấp trong lúc chương trình tắt `_CRTDBG_ALLOC_MEM_DF` vẫn được liệt kê. Khối đã free mà debug CRT còn
   giữ lại vì `_CRTDBG_DELAY_FREE_MEM_DF` thì tính vào phần của CRT, không thành leak.
-- Exe `/MT` hoặc `/MTd` còn thread đang ghi file (`fprintf`, `fflush`) lúc `main` thoát hay crash (`0xc0000005`) và mất báo
+- Exe `/MT` hoặc `/MTd` còn thread đang ghi file (`fprintf`, `fflush`, `_write`) lúc `main` thoát hay crash (`0xc0000005`) và mất báo
   cáo, cả khi không có mlt: CRT đóng và trả `FILE` trong lúc thread đó còn dùng. Đo bản Release khi process cha tắt hộp báo
-  lỗi: 47 trên 60 lượt thoát bị crash, tắt mlt thì 54 trên 60. Hãy join thread trước khi thoát.
+  lỗi: 47 trên 60 lượt thoát bị crash, tắt mlt thì 54 trên 60. Exe `/MTd` có thread gọi `_write` liên tục lúc thoát: lỗi
+  173 trên 180 lượt khi có mlt, 169 trên 180 khi không có. Hãy join thread trước khi thoát.
 - Lúc thoát, debug CRT của exe `/MTd` bỏ heap và xóa các khóa của nó khi thread khác có thể còn `malloc`, `free`, nên
   chương trình crash (`0xc0000005`), cả khi không có mlt. Từ lúc CRT của exe bắt đầu đóng, mlt dùng heap của process thay
-  cho handle heap đã bị xóa, và không cho xóa khóa nào. Đo bản Debug của test `static_crt_end_busy`, số lượt thoát bị
+  cho handle heap đã bị xóa, và không cho xóa các khóa còn lại (CRT đã xóa khóa của phần ghi file cấp thấp, tức lowio,
+  trước khi gọi `FlsFree`). Đo bản Debug của test `static_crt_end_busy`, số lượt thoát bị
   crash:
 
   | Hộp báo lỗi của Windows | Trước khi sửa | Bản này |
@@ -212,22 +214,32 @@ Giới hạn:
   trong CRT, thì báo cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng
   `printing a snapshot ...` ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác
   free sau đó, và bị cắt ở 1 MiB. Không có debug CRT thì hết 1 giây vẫn in báo cáo muộn như thường.
-- Một thread bị treo (`SuspendThread`) đang giữ lock của mlt không còn làm chương trình treo lúc thoát, trừ ba ca ở mục
-  dưới. mlt chờ lock đó tối đa 1 giây, một lần cho cả lần thoát, rồi thôi theo dõi; `malloc` và `free` vẫn chạy.
-  - Lock bận vì nhiều thread cùng cấp phát thì không bị coi là kẹt: đã thử 64 thread trên 4 nhân, 60 lượt đều đủ báo
-    cáo. Máy quá tải tới mức một thread đang giữ lock không được chạy suốt 1 giây thì báo cáo vẫn có thể bị bỏ.
+- Một thread bị treo (`SuspendThread`) đang giữ lock của mlt không còn làm chương trình treo lúc thoát, trừ các ca ở mục
+  dưới. mlt thôi chờ khi lock đó bị giữ suốt 1 giây mà không có tiến triển nào, rồi thôi theo dõi; `malloc` và `free`
+  vẫn chạy. Nếu trong lúc đó thread khác vẫn cấp phát hoặc free thì mlt chờ tối đa 10 giây.
+  - Lock bận vì nhiều thread cùng cấp phát thì không bị coi là kẹt: còn có thread cấp phát, free hoặc thêm stack nghĩa là
+    thread giữ lock có thể chỉ đang chờ đến lượt chạy. Với 64 thread trên 4 nhân, thread giữ lock có lúc không được chạy
+    tới 2 giây. Nếu CPU bận vì việc khác, không phải vì cấp phát, và thread giữ lock không được chạy suốt 1 giây thì báo
+    cáo vẫn có thể bị bỏ.
   - Thread bị treo sau khi mlt đã chụp ảnh ở điểm thoát: báo cáo lúc thoát là ảnh chụp nói trên.
   - Thread bị treo từ trước đó, ví dụ trước khi `main` trả về, hoặc chương trình không có DLL người dùng nên không có
     ảnh chụp: chỉ còn dòng `[mlt] exit report skipped: ...`.
   - Đã thôi theo dõi thì không quay lại, kể cả khi thread đó chạy tiếp ngay sau 1 giây. `mlt_report()` gọi sau đó chỉ in
     `[mlt] report skipped: ...`.
   - Nếu thread đó còn giữ cả khóa của bảng 65.536 ô nói bên dưới thì chờ tối đa 2 giây.
-- Vẫn còn ba ca hiếm mà thread bị treo giữ lock của mlt làm chương trình treo lúc thoát:
-  - code thoát chờ một thread khác, mà thread đó đang chờ lock này. Thread giữ loader lock cũng vậy nếu nó đã chờ từ
+- Một thread không ra khỏi `mlt_report()` (bị treo, hoặc kẹt vì không ai đọc `stderr`) giữ phần ký hiệu của mlt. Lúc thoát,
+  mlt chờ tối đa 10 giây, vì đọc PDB lớn có thể lâu thật, rồi in báo cáo chỉ có địa chỉ thô, kèm dòng
+  `[mlt] another thread did not finish mlt_report in time ...`.
+- Vẫn còn năm ca hiếm mà thread bị treo làm chương trình treo lúc thoát:
+  - code thoát chờ một thread khác, mà thread đó đang chờ lock của mlt. Thread giữ loader lock cũng vậy nếu nó đã chờ từ
     trước khi cửa chặn đóng;
   - thread bị treo sau khi `exit` bắt đầu nhưng trước khi cửa chặn đóng (ví dụ do một handler `atexit` treo nó), rồi
     một handler hay destructor chạy trước cửa chặn lại cấp phát hoặc free. Cửa chỉ đóng khi chương trình có DLL người dùng;
-  - `HeapCreate` và `HeapDestroy` dùng một lock riêng của mlt, và trước khi cửa chặn đóng thì lock đó chưa có hạn chờ.
+  - `HeapCreate` và `HeapDestroy` dùng một lock riêng của mlt. Lock đó chưa có hạn chờ khi cửa chặn chưa đóng và mlt chưa
+    thôi theo dõi, ví dụ khi thread bị treo chỉ giữ đúng lock này;
+  - thread bị treo đúng trong khoảng rất ngắn giữa lúc mlt thử các lock và lúc mlt đọc bảng khối;
+  - thread bị treo trong `mlt_report()` khi đang giữ cả lock của Windows (heap của process hoặc loader lock). Không có mlt
+    thì thread bị treo giữ lock đó cũng làm chương trình treo.
 - DLL nằm dưới `C:\Windows` chỉ được gỡ hoặc cập nhật bản ghi khi nó free hay realloc khối của chương trình. Khối do nó
   tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`. mlt thấy `free`, `realloc`,
   `_recalloc`, `_expand`, `_aligned_free`, `_aligned_realloc`, `_free_dbg`, `_realloc_dbg`, `HeapFree`, `HeapReAlloc` và

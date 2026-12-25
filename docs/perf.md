@@ -92,29 +92,23 @@ Khối 16 B. Hai cột ns là thời gian có mlt, cột overhead là trung vị
 
 ## Trước và sau khi chờ khóa có hạn lúc thoát
 
-Đo ngày 25/12/2026, để xem bản sửa treo lúc thoát có làm `malloc`/`free` chậm đi không. "Trước" là `ccd35de`
-(thư mục `src` giống hệt `ba34fce`), "sau" là `c10bf2d`; cả hai chưa có `scan_blocks`. Ba lượt, mỗi lượt chạy hai bản
-liền nhau và đổi thứ tự; số trong bảng là trung vị của ba lượt, đơn vị ns, có mlt. Chương trình bị ghim vào 4 nhân tiết
-kiệm điện (CPU 8 đến 11), ưu tiên thấp, trong lúc máy có việc khác, nên **chỉ so hai cột với nhau, đừng so với các bảng
-trên**.
+Đo ngày 25/12/2026, để xem bản sửa treo lúc thoát có làm `malloc`/`free` chậm đi không. "Trước" là develop `aa253d5`,
+"sau" là bản đã gộp `aa253d5` và có đủ phần chờ khóa. Mỗi lượt là một tiến trình riêng, in trung vị của 15 vòng; hai bản chạy
+xen kẽ và đổi thứ tự sau mỗi lượt. Số trong bảng là trung vị (tứ phân vị 1 đến 3) của các lượt, đơn vị ns, có mlt, khối
+16 B. Chương trình bị ghim vào 4 nhân tiết kiệm điện (CPU 8 đến 11), ưu tiên thấp, nên **chỉ so hai cột với nhau, đừng
+so với các bảng trên**.
 
-| Ca | Thread | Trước (ns) | Sau (ns) | Ba lượt trước | Ba lượt sau |
+| Ca | Thread | Lượt mỗi bản | Trước (ns) | Sau (ns) | Sau / trước |
 |---|---:|---:|---:|---:|---:|
-| 16 B, một stack | 1 | 358,4 | 342,4 | 304,5 đến 366,8 | 333,4 đến 365,4 |
-| 16 B, một stack | 4 | 666,3 | 589,8 | 643,3 đến 689,3 | 551,6 đến 628,9 |
-| 16 B, một stack | 16 | 2706,4 | 2573,9 | 2624,6 đến 2762,5 | 2457,7 đến 2786,2 |
-| 256 B, một stack | 1 | 412,1 | 407,2 | 391,8 đến 441,8 | 376,6 đến 435,2 |
-| 256 B, một stack | 4 | 804,2 | 692,0 | 696,6 đến 905,9 | 675,1 đến 698,8 |
-| 256 B, một stack | 16 | 2613,4 | 2857,3 | 2565,6 đến 2989,6 | 2611,5 đến 3411,4 |
-| 4096 B, một stack | 1 | 402,0 | 417,2 | 372,9 đến 449,2 | 401,1 đến 485,0 |
-| 4096 B, một stack | 4 | 695,9 | 712,1 | 643,9 đến 715,4 | 660,1 đến 775,5 |
-| 4096 B, một stack | 16 | 2737,3 | 2660,0 | 2611,0 đến 3008,6 | 2657,9 đến 2743,6 |
-| 16 B, 256 stack | 1 | 663,7 | 669,3 | 642,1 đến 696,0 | 638,1 đến 682,9 |
-| 16 B, 256 stack | 4 | 943,9 | 1006,2 | 938,9 đến 952,5 | 943,9 đến 1082,1 |
-| 16 B, 256 stack | 16 | 3799,1 | 3776,3 | 3602,0 đến 3995,8 | 3630,8 đến 3813,6 |
+| Một stack | 1 | 20 | 205,7 (205,0 đến 206,2) | 205,3 (204,5 đến 206,4) | 100,0% |
+| Một stack | 4 | 20 | 346,2 (344,5 đến 347,7) | 342,2 (341,2 đến 343,1) | 99,1% |
+| Một stack | 16 | 9 | 1440,1 (1439,6 đến 1448,1) | 1437,9 (1437,1 đến 1439,0) | 99,7% |
+| 256 stack | 1 | 60 | 282,1 (280,6 đến 283,6) | 283,9 (282,4 đến 285,0) | 100,6% |
+| 256 stack | 4 | 20 | 526,3 (523,4 đến 532,0) | 528,8 (527,4 đến 532,0) | 100,6% |
+| 256 stack | 16 | 9 | 1928,9 (1923,3 đến 1934,2) | 1930,7 (1921,0 đến 1938,7) | 100,0% |
 
-Chưa thấy chậm đi: có dòng nhanh hơn, có dòng chậm hơn, và ở hầu hết các dòng các lượt của hai bản chồng nhau. Đường đi
-thường ngày của `malloc`/`free` không đổi; phần thêm vào chỉ chạy khi một khóa đang bị giữ hoặc lúc thoát.
+Mọi ca chênh không quá 1%. Các số đếm của shard thành biến atomic nhưng vẫn chỉ đọc và ghi thường, không có lệnh khóa bus.
+Phần thêm vào còn lại chỉ chạy khi một khóa đang bị giữ hoặc lúc thoát.
 
 ## So với mốc
 
