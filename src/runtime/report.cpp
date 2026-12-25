@@ -52,7 +52,7 @@ std::atomic<bool> exit_point_passed{false};
 std::atomic<bool> exit_symbols_ready{false};
 std::atomic<bool> exit_symbols_missed{false};
 // Why no symbols were loaded; a hooked exit that cannot load them changes it.
-enum class MissedSymbols { no_hooked_exit, in_exit_handler, in_dll_main };
+enum class MissedSymbols { no_hooked_exit, in_exit_handler, in_dll_main, in_other_report };
 std::atomic<MissedSymbols> missed_symbols{MissedSymbols::no_hooked_exit};
 // mlt.dll detached while user DLL destructors were pending.
 std::atomic<bool> detach_passed{false};
@@ -972,7 +972,8 @@ void write_late_report(SymbolSession* symbols) {
     exit_report_state = ExitReportState::printed;
 }
 
-constexpr std::string_view stopped_thread_reason = "a stopped thread holds an mlt lock";
+// True for a thread that was suspended, terminated or never got to run.
+constexpr std::string_view held_lock_reason = "a thread did not release an mlt lock in time";
 
 // Takes no mlt lock and allocates nothing, so orphaned locks cannot stop it.
 void write_exit_snapshot(std::string_view reason) {
@@ -1018,6 +1019,9 @@ void write_fallback_reason() {
             case MissedSymbols::in_dll_main:
                 notice.put("exit was called from DllMain during mlt_report");
                 break;
+            case MissedSymbols::in_other_report:
+                notice.put("another thread did not finish mlt_report in time");
+                break;
         }
         notice.put("; loading symbols now could hang, so the report has no symbols\n");
         write_stderr({line, notice.length()});
@@ -1038,11 +1042,11 @@ void finish_exit_report() {
     const bool has_symbols = exit_point_passed;
     // FreeLibrary gets here too, with every thread alive to release its lock.
     if (process_is_exiting() && !reclaim_exit_locks(has_symbols)) {
-        write_exit_snapshot("a terminated thread holds an mlt lock");
+        write_exit_snapshot(held_lock_reason);
         return;
     }
     if (!process_is_exiting() && !can_read_records()) {
-        write_exit_snapshot(stopped_thread_reason);
+        write_exit_snapshot(held_lock_reason);
         return;
     }
     if (has_symbols) {
@@ -1171,7 +1175,11 @@ void write_report() {
     // Before the exit, a report waits for as long as the program would.
     const bool may_be_blocked = has_lost_records() || record_gate_thread_id != 0;
     if (may_be_blocked && !can_read_records()) {
-        write_stderr("[mlt] report skipped: a stopped thread holds an mlt lock\n");
+        write_stderr("[mlt] report skipped: a thread did not release an mlt lock in time\n");
+        return;
+    }
+    if (record_gate_thread_id != 0 && !wait_for_symbol_lock()) {
+        write_stderr("[mlt] report skipped: another thread did not finish mlt_report in time\n");
         return;
     }
     // Held for the whole report, so concurrent reports never interleave their lines.
@@ -1195,6 +1203,10 @@ void prepare_exit_symbols() {
     }
     // Checked before the symbol lock, whose owner may wait for the same suspended thread.
     if (!can_read_records()) {
+        return;
+    }
+    if (!owns_loader_lock && !wait_for_symbol_lock()) {
+        missed_symbols = MissedSymbols::in_other_report;
         return;
     }
     // In DllMain, the report that holds the symbols may be waiting for this thread.
@@ -1273,7 +1285,13 @@ void write_exit_report() {
         return;
     }
     // The loader lock's owner may be waiting for the exit lock this thread holds.
-    if (!exit_symbols_ready && uses_shared_exit(GetModuleHandleW(nullptr))) {
+    bool may_use_symbols = exit_symbols_ready || !uses_shared_exit(GetModuleHandleW(nullptr));
+    // Without records there is nothing to print with symbols.
+    if (may_use_symbols && can_read_records() && !wait_for_symbol_lock()) {
+        missed_symbols = MissedSymbols::in_other_report;
+        may_use_symbols = false;
+    }
+    if (!may_use_symbols) {
         exit_symbols_missed = true;
         // With DLL destructors pending, mlt.dll prints the report when the process detaches it.
         if (must_wait_for_dlls()) {
@@ -1286,7 +1304,7 @@ void write_exit_report() {
         }
         if (!exit_report_done.exchange(true)) {
             if (!can_read_records()) {
-                write_exit_snapshot(stopped_thread_reason);
+                write_exit_snapshot(held_lock_reason);
                 return;
             }
             write_fallback_reason();
@@ -1298,7 +1316,7 @@ void write_exit_report() {
     if (must_wait_for_dlls()) {
         if (!can_read_records()) {
             if (!exit_report_done.exchange(true)) {
-                write_exit_snapshot(stopped_thread_reason);
+                write_exit_snapshot(held_lock_reason);
             }
             return;
         }
@@ -1326,7 +1344,7 @@ void write_exit_report() {
         if (can_read_records()) {
             print_exit_report(&write_report);
         } else {
-            write_exit_snapshot(stopped_thread_reason);
+            write_exit_snapshot(held_lock_reason);
         }
     }
 }
