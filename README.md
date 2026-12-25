@@ -146,10 +146,22 @@ mlt_watch --interval 60 ./build/Debug/app.exe
 
 Cứ mỗi `--interval` giây, `mlt_watch` xem mỗi call stack đang giữ bao nhiêu khối. Stack nào tăng ở 3 lần quét liên tiếp
 và tăng tổng cộng từ 10 khối hoặc 1 KB thì bị báo. Ví dụ với `--interval 1`, chương trình thêm vào một danh sách 10 lần
-mỗi giây:
+mỗi giây (lược bớt các lần quét ở giữa):
 
 ```
-@@DEMO@@
+[mlt watch 10:09] not enough data yet: scan 1 of the 5 needed
+...
+[mlt watch 10:09] 1 growing leak
+C:\demo\main.cpp(11): warning MLT006: +28 blocks, +5,600 bytes in 3.0 s; grew in 3 of 3 scans
+    main.cpp(11) handle_request <- main.cpp(16) main
+...
+[mlt] active: stack_depth=16, hooked 1 modules
+==== mlt: 0 leak groups, 0 blocks, 0 bytes ====
+Summary: 0 bytes leaked; peak about 18.3 KB (usually within 1.0 MB); 103 allocations
+[mlt watch] summary: 1 growing leak in the last of 9 scans
+C:\demo\main.cpp(11): warning MLT006: still growing: +65 blocks, +13,000 bytes in 7.0 s; grew in 7 of 7 scans
+    main.cpp(11) handle_request <- main.cpp(16) main
+[mlt watch] last totals: 86 live blocks, 17.2 KB, peak 17.2 KB
 ```
 
 - Số liệu là từ lần quét ngay trước khi bắt đầu tăng tới lần quét này. Stack không tăng trong 3 lần quét liên tiếp, hoặc
