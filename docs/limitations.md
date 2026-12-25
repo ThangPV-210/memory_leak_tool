@@ -197,7 +197,7 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   thoát rồi mới in tóm tắt.
 - **Lúc thoát, mlt dừng thread theo dõi trước.** Thường mất vài ms, tối đa 200 ms khi `mlt_watch` bị treo. Process kết thúc
   bằng đường mlt không thấy (xem [phần sau](#theo-dõi-báo-cáo-và-lúc-thoát)) đúng lúc đang quét thì báo cáo lúc thoát có thể
-  mất, hoặc chỉ là ảnh chụp chụp trước khi destructor của DLL chạy.
+  mất, hoặc chỉ là ảnh chụp từ trước khi destructor của DLL chạy.
 - DLL nạp trong lúc chạy chưa được theo dõi, giống báo cáo lúc thoát.
 
 ## Theo dõi, báo cáo và lúc thoát
