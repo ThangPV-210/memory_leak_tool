@@ -48,13 +48,17 @@ std::string counted(std::size_t count, const char* singular) {
     return thousands(count) + ' ' + singular + (count == 1 ? "" : "s");
 }
 
-std::string format_growth(const GroupHistory& history) {
+std::string format_growth(const GrowthTracker& tracker, std::uint32_t stack_id) {
+    const GroupHistory& history = tracker.history(stack_id);
     const Growth& growth = history.growth();
     return signed_thousands(growth.blocks) + " blocks, " + signed_thousands(growth.bytes) +
            " bytes over " + counted(growth.scans, "scan") + " (" +
            duration(growth.end_ms - growth.start_ms) + "), now " +
            counted(history.latest().blocks, "block") + ", " +
-           counted(history.latest().bytes, "byte");
+           counted(history.latest().bytes, "byte") +
+           (tracker.scans_since_result() == 0
+                ? ""
+                : " at scan " + std::to_string(tracker.latest_scan()));
 }
 
 // A clickable line, then the call stack without library frames unless nothing else is left.
@@ -79,8 +83,8 @@ std::string format_group(const GrowthTracker& tracker, std::uint32_t stack_id,
             shown.push_back(frame.text);
         }
     }
-    std::string text = location + ": " + kind + format_growth(tracker.history(stack_id)) +
-                       "\n    " + (shown.empty() ? "(unknown stack)" : "");
+    std::string text = location + ": " + kind + format_growth(tracker, stack_id) + "\n    " +
+                       (shown.empty() ? "(unknown stack)" : "");
     for (std::size_t index = 0; index < shown.size() && index < max_shown_frames; ++index) {
         text += (index == 0 ? "" : " <- ") + shown[index];
     }
@@ -140,8 +144,15 @@ std::string format_summary(const GrowthTracker& tracker,
     } else {
         const std::size_t growing_count = tracker.stacks_in(GroupState::growing).size();
         const std::size_t ended_count = tracker.stacks_in(GroupState::stopped).size();
-        text += (growing_count == 0 ? "no growing leaks" : counted(growing_count, "growing leak")) +
+        if (tracker.scans_since_result() != 0) {
+            text += "no result from the last " + counted(tracker.scans_since_result(), "scan") +
+                    "; scan " + std::to_string(tracker.result_scan()) + " had " +
+                    counted(growing_count, "growing leak");
+        } else {
+            text +=
+                (growing_count == 0 ? "no growing leaks" : counted(growing_count, "growing leak")) +
                 " in the last of " + counted(tracker.scan_count(), "scan");
+        }
         if (ended_count != 0) {
             text += ", " + thousands(ended_count) + " reported earlier that stopped growing";
         }

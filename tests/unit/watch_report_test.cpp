@@ -76,6 +76,36 @@ TEST(WatchReport, SaysWhenIncompleteScansLeaveNothingToCompare) {
               "[mlt watch] summary: not enough data, too many of the 12 scans were incomplete\n");
 }
 
+TEST(WatchReport, SummarySaysThatTheLastScansGaveNoResult) {
+    GrowthTracker tracker({});
+    for (std::uint64_t scan = 1; scan <= 12; ++scan) {
+        tracker.add_scan({{1, 5, 80}}, {}, scan);
+    }
+    tracker.add_scan({{1, 4, 64}}, ShardMask().set(3), 13);
+    EXPECT_EQ(format_summary(tracker, {}, &resolve_two_frames),
+              "[mlt watch] summary: no result from the last 1 scan; scan 12 had 0 growing leaks\n");
+    tracker.add_scan({{1, 500, 8000}}, ShardMask().set(), 14);
+    EXPECT_EQ(
+        format_summary(tracker, {}, &resolve_two_frames),
+        "[mlt watch] summary: no result from the last 2 scans; scan 12 had 0 growing leaks\n");
+}
+
+TEST(WatchReport, NamesTheScanOfOldNumbers) {
+    GrowthTracker tracker = growing_tracker(10);
+    tracker.add_scan({{1, 5500, 88000}}, ShardMask().set(), 11 * minute_ms);
+    EXPECT_EQ(
+        format_summary(tracker, {}, &resolve_two_frames),
+        "[mlt watch] summary: no result from the last 1 scan; scan 10 had 1 growing leak\n"
+        "C:\\app\\x.cpp(10): warning MLT006: still growing: +3,000 blocks, +48,000 bytes over "
+        "9 scans (8 min), now 5,000 blocks, 80,000 bytes at scan 10\n"
+        "    x.cpp(9) make <- app.exe+0x10\n");
+    // This one is read, but there is nothing to compare it with.
+    tracker.add_scan({{1, 5900, 94400}}, ShardMask().set(3), 12 * minute_ms);
+    EXPECT_NE(format_summary(tracker, {}, &resolve_two_frames)
+                  .find("now 5,900 blocks, 94,400 bytes at scan 12\n"),
+              std::string::npos);
+}
+
 TEST(WatchReport, ShowsAtMostEightFrames) {
     const auto resolve_ten_frames = [](std::uint32_t) {
         return std::vector<SourceFrame>(10, {"f", "", 0, false});

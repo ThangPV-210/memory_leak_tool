@@ -43,7 +43,8 @@ constexpr const char* usage =
     "  --min-bytes N      or in bytes, 1024 by default; one of the two is enough\n"
     "  --out FILE         also writes the lines of mlt_watch to a file\n"
     "  --fail-on-growth   exits with 1 when the program exits with 0 while a leak still grows\n"
-    "Exits with the code of the program, or with 125 when mlt_watch itself fails.\n";
+    "Exits with the code of the program, or with 125 when mlt_watch itself fails or, with\n"
+    "--fail-on-growth, when its last scans were too incomplete to tell.\n";
 
 // stderr like the reports of mlt, so the output of the program stays clean.
 class Output {
@@ -232,8 +233,17 @@ int Watch::run() {
     if (has_failed_) {
         return own_error_exit_code;
     }
-    const bool is_growing = !tracker_.stacks_in(GroupState::growing).empty();
-    return settings_.fails_on_growth && is_growing ? growth_exit_code : 0;
+    if (!settings_.fails_on_growth) {
+        return 0;
+    }
+    if (!tracker_.stacks_in(GroupState::growing).empty()) {
+        return growth_exit_code;
+    }
+    if (tracker_.has_lost_track()) {
+        fail("too many of the last scans were incomplete for --fail-on-growth to tell");
+        return own_error_exit_code;
+    }
+    return 0;
 }
 
 }  // namespace

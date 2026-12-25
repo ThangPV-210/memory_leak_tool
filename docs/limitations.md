@@ -196,6 +196,11 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   quét chỉ được so với các lần cùng thiếu đúng những phần đó, nên không sinh ra lần tăng giả, nhưng có thể báo muộn hơn.
   `mlt_watch` nhớ một dãy cho lần quét đủ và một dãy cho kiểu thiếu gần nhất. Lần quét có thể thiếu bất kỳ khối nào
   (`this scan may lack any block`) thì không được so với lần nào.
+- **`no result from the last N scans` nghĩa là N lần quét cuối thiếu khối nên không kết luận được.** Tóm tắt ghi kết luận
+  cũ là của lần quét nào. Stack đang bị báo lúc đó vẫn là `still growing`, và `at scan` cho biết số sau `now` lấy từ lần
+  quét nào; lần đó có thể thiếu khối. Một hai lần thiếu ở cuối là bình thường. Với `--fail-on-growth`, từ 3N lần trở lên
+  (N của `--samples`) mà không còn stack nào bị báo thì `mlt_watch` in lỗi và trả 125. Chưa từng kết luận được thì vẫn là
+  `not enough data` và mã 0.
 - **Dòng `note: these numbers end before the program reported its exit`** nghĩa là chương trình kết thúc mà mlt không kịp
   báo, ví dụ bị crash, bị `TerminateProcess` hay Ctrl+C. Tóm tắt chỉ tính tới lần quét cuối nhận được.
 - **Exe phải link mlt và nạp `mlt.dll` lúc khởi động.** Exe không có object thoát của mlt, nạp `mlt.dll` bằng

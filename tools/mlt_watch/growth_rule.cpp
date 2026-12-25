@@ -66,6 +66,7 @@ void GrowthTracker::add_scan(const std::vector<GroupReading>& groups, const Shar
     if (++scan_count_ == 1 || missing.all()) {
         return;
     }
+    latest_scan_ = scan_count_;
     const ScanKind kind = missing.none() ? ScanKind::complete : ScanKind::incomplete;
     if (kind == ScanKind::incomplete && missing != incomplete_mask_) {
         incomplete_mask_ = missing;
@@ -77,7 +78,9 @@ void GrowthTracker::add_scan(const std::vector<GroupReading>& groups, const Shar
     }
     std::size_t& comparable_count =
         kind == ScanKind::complete ? complete_count_ : incomplete_count_;
-    has_result_ |= ++comparable_count >= limits_.window_size();
+    if (++comparable_count >= limits_.window_size()) {
+        result_scan_ = scan_count_;
+    }
 
     std::unordered_map<std::uint32_t, Reading> readings;
     for (const GroupReading& group : groups) {

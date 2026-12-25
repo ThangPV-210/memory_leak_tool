@@ -1,8 +1,10 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <string>
 
 #include "core/watch_protocol.h"
@@ -14,6 +16,7 @@ using mlt::core::WatchFrameHeader;
 using mlt::core::WatchFrameKind;
 
 constexpr int scan_count = 12;
+constexpr int short_scan_count = 28;
 constexpr std::uint64_t live_blocks = 5;
 // Longer than mlt_watch waits for a program whose pipe has ended.
 constexpr DWORD outlive_ms = 3000;
@@ -52,11 +55,30 @@ std::string stats_payload() {
     return bytes_of(stats);
 }
 
-std::string scan_payload(std::uint64_t uptime_ms) {
+std::string scan_payload(std::uint64_t uptime_ms, std::uint64_t blocks = live_blocks,
+                         const mlt::core::WatchShardMask& skipped_shards = {}) {
     mlt::core::WatchScanHead head{};
     head.uptime_ms = uptime_ms;
+    head.skipped_shards = skipped_shards;
     head.group_count = 1;
-    return bytes_of(head) + bytes_of(mlt::core::WatchGroup{live_blocks, 80, 0, 0});
+    return bytes_of(head) + bytes_of(mlt::core::WatchGroup{blocks, blocks * 16, 0, 0});
+}
+
+// The stack grows by 100 blocks in each of these scans.
+void send_short_scans(Sender& sender, int count, bool may_lack_any_block) {
+    for (int index = 0; index < count; ++index) {
+        mlt::core::WatchShardMask skipped_shards{};
+        if (may_lack_any_block) {
+            std::fill(std::begin(skipped_shards.words), std::end(skipped_shards.words), ~0ull);
+        } else {
+            skipped_shards.words[0] = 1ull << index;
+        }
+        const int scan = scan_count + 1 + index;
+        sender.send(WatchFrameKind::scan,
+                    scan_payload(static_cast<std::uint64_t>(scan),
+                                 static_cast<std::uint64_t>(scan) * 100, skipped_shards));
+    }
+    sender.send(WatchFrameKind::exiting, "");
 }
 
 // Prints the path of every file this process has open.
@@ -88,7 +110,10 @@ int main(int argc, char** argv) {
                 bytes_of(mlt::core::WatchHello{version, GetCurrentProcessId()}));
     for (int scan = 1; scan <= scan_count; ++scan) {
         sender.send(WatchFrameKind::stats, stats_payload());
-        sender.send(WatchFrameKind::scan, scan_payload(static_cast<std::uint64_t>(scan)));
+        const auto uptime_ms = static_cast<std::uint64_t>(scan);
+        sender.send(WatchFrameKind::scan,
+                    scan_payload(uptime_ms, mode == "growth_then_any_block_lost" ? uptime_ms * 100
+                                                                                 : live_blocks));
     }
     if (mode == "unknown_frame") {
         sender.send(static_cast<WatchFrameKind>(99), "");
@@ -101,6 +126,12 @@ int main(int argc, char** argv) {
     } else if (mode == "closed_pipe") {
         sender.close();
         Sleep(outlive_ms);
+    } else if (mode == "any_block_lost" || mode == "growth_then_any_block_lost") {
+        send_short_scans(sender, short_scan_count, true);
+    } else if (mode == "other_shards_lost") {
+        send_short_scans(sender, short_scan_count, false);
+    } else if (mode == "one_short_scan") {
+        send_short_scans(sender, 1, false);
     } else if (mode == "list_files") {
         list_files();
         sender.send(WatchFrameKind::exiting, "");

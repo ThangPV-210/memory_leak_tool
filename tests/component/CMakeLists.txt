@@ -290,6 +290,29 @@ add_mlt_watch_test(no_exit_frame EXIT_CODE 0
   COMMAND --fail-on-growth $<TARGET_FILE:watch_fake_app> no_exit_frame 0
   EXPECTED "summary: no growing leaks in the last of 12 scans\n[[]mlt watch[]] last totals: 5 live blocks, [^\n]*\n[[]mlt watch[]] note: these numbers end before the program reported its exit\n"
   REJECTED "error")
+# The 12 even scans give a result, the short scans after them do not.
+function(add_lost_data_test name exit_code app_mode app_exit_code)
+  cmake_parse_arguments(PARSE_ARGV 4 lost "" "EXPECTED;REJECTED" "OPTIONS")
+  add_mlt_watch_test(${name} EXIT_CODE ${exit_code}
+    COMMAND ${lost_OPTIONS} $<TARGET_FILE:watch_fake_app> ${app_mode} ${app_exit_code}
+    EXPECTED "[[]mlt watch[]] summary: no result from the last ${lost_EXPECTED}"
+    REJECTED "${lost_REJECTED}")
+endfunction()
+set(cannot_tell "[[]mlt watch[]] error: too many of the last scans were incomplete")
+foreach(mode any_block_lost other_shards_lost)
+  add_lost_data_test(${mode} 125 ${mode} 0 OPTIONS --fail-on-growth
+    EXPECTED "28 scans. scan 12 had 0 growing leaks\n.*${cannot_tell}")
+endforeach()
+add_lost_data_test(any_block_lost_program_code 7 any_block_lost 7 OPTIONS --fail-on-growth
+  EXPECTED "28 scans" REJECTED "error")
+add_lost_data_test(any_block_lost_allowed 0 any_block_lost 0
+  EXPECTED "28 scans" REJECTED "error")
+add_lost_data_test(one_short_scan 0 one_short_scan 0 OPTIONS --fail-on-growth
+  EXPECTED "1 scan. scan 12 had 0 growing leaks\n" REJECTED "error")
+add_lost_data_test(growth_then_any_block_lost 1 growth_then_any_block_lost 0
+  OPTIONS --fail-on-growth
+  EXPECTED "28 scans. scan 12 had 1 growing leak\n[^\n]*warning MLT006: still growing: [^\n]*, now 1,200 blocks, 19,200 bytes at scan 12\n"
+  REJECTED "error")
 add_mlt_watch_test(other_version EXIT_CODE 125
   COMMAND $<TARGET_FILE:watch_fake_app> other_version 0
   EXPECTED "[[]mlt watch[]] error: the mlt.dll of the program is of another version"

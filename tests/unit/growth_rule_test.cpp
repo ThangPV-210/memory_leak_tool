@@ -309,11 +309,38 @@ TEST(GrowthTracker, OtherMissingShardsStartTheirSeriesAgain) {
     EXPECT_GT(scans.tracker.scan_count(), scans.tracker.needed_scan_count());
 }
 
+TEST(GrowthTracker, CountsTheScansSinceTheLastResult) {
+    Scans scans;
+    for (std::uint64_t blocks = 0; blocks < 9; ++blocks) {
+        EXPECT_EQ(scans.tracker.result_scan(), 0u);
+        scans.add(5);
+    }
+    EXPECT_EQ(scans.tracker.result_scan(), 10u);
+    EXPECT_EQ(scans.tracker.scans_since_result(), 0u);
+    // One scan that may lack any block, then scans that each skip another shard.
+    scans.add(5, ShardMask().set());
+    EXPECT_EQ(scans.tracker.latest_scan(), 10u);
+    for (std::size_t shard = 0; shard < 7; ++shard) {
+        scans.add(5, mask_of({shard}));
+    }
+    EXPECT_EQ(scans.tracker.latest_scan(), 18u);
+    EXPECT_EQ(scans.tracker.scans_since_result(), 8u);
+    EXPECT_FALSE(scans.tracker.has_lost_track());
+    scans.add(5, mask_of({7}));
+    EXPECT_EQ(scans.tracker.scans_since_result(), 9u);
+    EXPECT_TRUE(scans.tracker.has_lost_track());
+    EXPECT_EQ(scans.tracker.result_scan(), 10u);
+    scans.add(5);
+    EXPECT_EQ(scans.tracker.scans_since_result(), 0u);
+    EXPECT_FALSE(scans.tracker.has_lost_track());
+}
+
 TEST(GrowthTracker, AScanThatMayLackAnyBlockIsComparedWithNone) {
     Scans scans;
     for (std::uint64_t blocks = 0; blocks < 12; ++blocks) {
         scans.add(blocks, ShardMask().set());
     }
     EXPECT_FALSE(scans.tracker.has_result());
+    EXPECT_FALSE(scans.tracker.has_lost_track());
     EXPECT_TRUE(scans.tracker.stacks_in(GroupState::growing).empty());
 }

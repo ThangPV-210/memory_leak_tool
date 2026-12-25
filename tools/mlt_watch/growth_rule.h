@@ -94,7 +94,16 @@ public:
     // The first scan is left out.
     std::size_t needed_scan_count() const { return limits_.window_size() + 1; }
     // Incomplete scans can make it take longer than needed_scan_count.
-    bool has_result() const { return has_result_; }
+    bool has_result() const { return result_scan_ != 0; }
+    // The last scan that settled the state of the stacks, 0 before the first.
+    std::uint32_t result_scan() const { return result_scan_; }
+    std::uint32_t scans_since_result() const { return scan_count_ - result_scan_; }
+    // The scans since the last result are as many as the rule needs for a new one.
+    bool has_lost_track() const {
+        return has_result() && scans_since_result() >= limits_.window_size();
+    }
+    // The scan that the latest readings come from.
+    std::uint32_t latest_scan() const { return latest_scan_; }
 
     // The stacks in this state, the one that grew by the most bytes first.
     std::vector<std::uint32_t> stacks_in(GroupState state) const;
@@ -107,7 +116,8 @@ private:
     std::size_t incomplete_count_ = 0;
     // Of the last incomplete scan.
     ShardMask incomplete_mask_;
-    bool has_result_ = false;
+    std::uint32_t result_scan_ = 0;
+    std::uint32_t latest_scan_ = 0;
     std::unordered_map<std::uint32_t, GroupHistory> groups_;
     // A stack no scan has found so far; a new one starts as a copy.
     GroupHistory unseen_;
