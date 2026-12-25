@@ -4,7 +4,7 @@ namespace {
 
 thread_local mlt::test::ThreadBlock plugin_block;
 
-// Freed by the thread that ends the process, so that thread must be tracked.
+// Freed by the thread that ends the process. That may be the one of mlt, whose frees still count.
 struct GlobalBlock {
     GlobalBlock() : block(std::malloc(48)) {}
     ~GlobalBlock() { std::free(block); }

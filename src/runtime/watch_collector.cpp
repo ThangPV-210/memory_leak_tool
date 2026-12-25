@@ -39,7 +39,6 @@ static_assert(shard_count == core::watch_shard_count);
 HANDLE pipe = INVALID_HANDLE_VALUE;
 HANDLE stop_event = nullptr;
 HANDLE finished_event = nullptr;
-HANDLE collector_thread = nullptr;
 ULONGLONG scan_interval_ms = default_scan_interval_ms;
 ULONGLONG start_time_ms = 0;
 std::atomic<bool> stop_requested{false};
@@ -314,14 +313,8 @@ ULONGLONG read_scan_interval() {
     return interval == 0 ? default_scan_interval_ms : interval;
 }
 
-// Ends the process in place of the untracked thread, so what DLL destructors free then counts.
-DWORD WINAPI end_as_last_thread(void* exit_code) {
-    WaitForSingleObject(collector_thread, INFINITE);
-    return static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(exit_code));
-}
-
 DWORD WINAPI run_collector(void*) {
-    // Never left, so nothing the thread does is tracked or held at the exit gate.
+    // Never left, so nothing the thread allocates is tracked and it never waits at the exit gate.
     enter_reentry_guard();
     // Another thread may get the same id later.
     leave_thread_untracked(0);
@@ -333,14 +326,10 @@ DWORD WINAPI run_collector(void*) {
     // Tells mlt_watch that no more numbers come, also when the program goes on.
     CloseHandle(pipe);
     SetEvent(finished_event);
+    // Then the process ends with this code.
     DWORD exit_code = 0;
     if (is_last_thread()) {
         GetExitCodeThread(last_ended_thread, &exit_code);
-        void* const argument = reinterpret_cast<void*>(std::uintptr_t{exit_code});
-        const HANDLE thread = CreateThread(nullptr, 0, &end_as_last_thread, argument, 0, nullptr);
-        if (thread != nullptr) {
-            CloseHandle(thread);
-        }
     }
     return exit_code;
 }
@@ -384,17 +373,18 @@ void start_watch_collector() {
     stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     finished_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     DWORD thread_id = 0;
-    if (stop_event != nullptr && finished_event != nullptr) {
-        collector_thread =
-            CreateThread(nullptr, 0, &run_collector, nullptr, CREATE_SUSPENDED, &thread_id);
-    }
-    if (collector_thread == nullptr) {
+    const HANDLE thread =
+        stop_event == nullptr || finished_event == nullptr
+            ? nullptr
+            : CreateThread(nullptr, 0, &run_collector, nullptr, CREATE_SUSPENDED, &thread_id);
+    if (thread == nullptr) {
         write_stderr("[mlt] cannot start the thread for mlt_watch\n");
         CloseHandle(pipe);
         return;
     }
     leave_thread_untracked(thread_id);
-    ResumeThread(collector_thread);
+    ResumeThread(thread);
+    CloseHandle(thread);
 }
 
 void stop_watch_collector() {

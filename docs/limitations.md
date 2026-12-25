@@ -258,8 +258,8 @@ Giới hạn:
     là mã của thread kết thúc sau cùng, như khi không theo dõi, trừ khi thread đó bị `TerminateThread` hoặc hai thread kết
     thúc gần như cùng lúc.
   - Windows chạy constructor `thread_local` và `DLL_THREAD_ATTACH` của chương trình trên cả thread này. mlt bỏ qua mọi khối
-    cấp hoặc free ở đó. Khối của chương trình bị free ngay trong các hàm đó (ví dụ một `vector` chung phải nới rộng) thì
-    vẫn có thể bị báo leak giả.
+    cấp ở đó, nên leak cấp trên thread này không được báo. Khối của chương trình mà free ở đó vẫn được gỡ bản ghi, nhưng
+    lần free không được kiểm lỗi.
   - Một lần quét gửi đi tối đa 256 MB. Chương trình có quá nhiều call stack khác nhau thì mọi lần quét đều vượt mức đó và
     `mlt_watch` không bao giờ có danh sách khối, chỉ có tổng số liệu. Ước tính cần khoảng 2 triệu stack ở độ sâu 16, hoặc
     0,5 triệu ở độ sâu 64.
