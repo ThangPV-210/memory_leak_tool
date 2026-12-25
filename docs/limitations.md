@@ -217,8 +217,8 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
 - **Exe phải link mlt và nạp `mlt.dll` lúc khởi động.** Exe không có object thoát của mlt, nạp `mlt.dll` bằng
   `LoadLibrary` hoặc delay-load thì không theo dõi được; mlt và `mlt_watch` đều in một dòng báo.
 - **Chỉ theo dõi đúng chương trình được chạy,** không theo dõi các chương trình con của nó.
-- **`mlt.dll` có thêm một thread trong lúc theo dõi.** Chương trình mà thread chính gọi `ExitThread` rồi chờ process tự
-  hết khi mọi thread khác xong thì không tự kết thúc nữa. Không chạy qua `mlt_watch` thì mlt không tạo thread nào.
+- **`mlt.dll` có thêm một thread trong lúc theo dõi.** Chương trình có `main` gọi `ExitThread` vẫn tự kết thúc, nhưng có thể
+  chậm hơn tối đa 5 giây. Không chạy qua `mlt_watch` thì mlt không tạo thread nào.
 - **Tắt `mlt_watch` giữa chừng thì chương trình vẫn chạy tiếp.** Ctrl+C được gửi cho cả hai; `mlt_watch` chờ chương trình
   thoát rồi mới in tóm tắt.
 - **Lúc thoát, mlt dừng thread theo dõi trước.** Thường mất vài ms, tối đa 200 ms khi `mlt_watch` bị treo. Process kết thúc
