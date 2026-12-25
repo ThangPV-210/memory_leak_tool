@@ -3,6 +3,7 @@
 #include <cstdlib>
 
 #include "leak_paths.h"
+#include "replace_import.h"
 #include "scenario.h"
 
 #ifdef USER_DLL
@@ -14,6 +15,12 @@ namespace {
 DWORD WINAPI report(void*) {
     mlt_report();
     return 0;
+}
+
+// Takes the place of OutputDebugString, whose lock a thread stopped inside it keeps for good.
+void WINAPI wait_for_stopped_thread(const char*) {
+    mlt::test::check(false, "nothing goes to the debugger");
+    Sleep(INFINITE);
 }
 
 // Leaves a thread inside mlt_report for good: nobody reads the pipe that it prints to, and the
@@ -33,6 +40,8 @@ void leave_thread_in_report() {
     mlt::test::check(WaitForSingleObject(thread, settle_ms) == WAIT_TIMEOUT,
                      "the thread stays inside mlt_report");
     SetStdHandle(STD_ERROR_HANDLE, real_stderr);
+    mlt::test::check(mlt::test::replace_mlt_import("OutputDebugStringA", &wait_for_stopped_thread),
+                     "mlt.dll writes to the debugger through the test");
 }
 
 void leave_thread_late() {

@@ -131,6 +131,12 @@ void put_style(core::Formatter& out, const ReportOutput& output, const char* sty
     }
 }
 
+// A thread stuck in mlt_report may own the lock of Windows that OutputDebugString waits for.
+bool wants_debugger_output() {
+    return runtime_state().options.debugger_output &&
+           missed_symbols != MissedSymbols::in_other_report;
+}
+
 // The debugger copy drops the escape sequences.
 void send_to_debugger(const ReportOutput& output, const char* line, std::size_t length) {
     if (!output.use_color) {
@@ -953,7 +959,7 @@ void write_late_report(SymbolSession* symbols) {
     const RuntimeState& state = runtime_state();
     const ConsoleColor color(symbols != nullptr ? state.options.color : core::ColorMode::never);
     ReportSnapshot text(heap_allocator(), SIZE_MAX);
-    ReportOutput output{color.enabled(), state.options.debugger_output, &text};
+    ReportOutput output{color.enabled(), wants_debugger_output(), &text};
     const auto format = [&output, symbols] {
         if (symbols != nullptr) {
             format_report(output, *symbols);
@@ -997,9 +1003,8 @@ void write_exit_snapshot(std::string_view reason) {
         exit_report_state = ExitReportState::printed;
         return;
     }
-    const RuntimeState& state = runtime_state();
-    const ConsoleColor color(state.options.color);
-    print_lines({color.enabled(), state.options.debugger_output}, text);
+    const ConsoleColor color(runtime_state().options.color);
+    print_lines({color.enabled(), wants_debugger_output()}, text);
     if (exit_snapshot.truncated()) {
         write_stderr(snapshot_cut_notice);
     }
@@ -1125,7 +1130,7 @@ void write_trapped_report() {
     for (const std::string_view part : parts) {
         write_trapped(part);
     }
-    if (runtime_state().options.debugger_output && IsDebuggerPresent()) {
+    if (wants_debugger_output() && IsDebuggerPresent()) {
         const ReportOutput output{has_color, true};
         for (const std::string_view part : parts) {
             visit_lines(part, [&output](const char* line, std::size_t length) {
@@ -1320,8 +1325,7 @@ void write_exit_report() {
                 return;
             }
             write_fallback_reason();
-            print_exit_report(
-                [] { format_raw_report({false, runtime_state().options.debugger_output}); });
+            print_exit_report([] { format_raw_report({false, wants_debugger_output()}); });
         }
         return;
     }
