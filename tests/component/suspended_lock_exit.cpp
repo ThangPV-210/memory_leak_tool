@@ -43,6 +43,13 @@ void use_mlt() {
         mlt_report();
         return;
     }
+    // The suspended thread holds the lock of the heap table as well.
+    if (is_same(use, "heap")) {
+        const HANDLE heap = HeapCreate(0, 0, 0);
+        mlt::test::check(HeapAlloc(heap, 0, 16) != nullptr, "HeapAlloc works");
+        mlt::test::check(HeapDestroy(heap) != FALSE, "HeapDestroy works");
+        return;
+    }
     for (void*& block : blocks) {
         if (is_same(use, "malloc")) {
             block = std::malloc(48);
@@ -123,6 +130,11 @@ struct LateUser {
         if (is_same(place, "destructor") || is_same(place, "loader_lock")) {
             use_mlt_late();
         }
+        // mlt has given up long before and closes no gate then.
+        if (is_same(place, "return") && is_same(use, "heap")) {
+            use_mlt();
+            std::fprintf(stderr, "heap destroyed\n");
+        }
     }
 };
 
@@ -147,7 +159,7 @@ void exit_unhooked() {
 }  // namespace
 
 // Usage: shard|depot destructor|atexit|loader_lock|return|early_atexit|unhooked_exit
-// malloc|free|windows_free|report [resume]
+// malloc|free|windows_free|report|heap [resume]
 int main(int argc, char** argv) {
     if (argc < 4) {
         return 1;
