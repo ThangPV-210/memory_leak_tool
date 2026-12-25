@@ -11,6 +11,8 @@ namespace {
 // About 24 days. Windows waits take 32-bit milliseconds.
 constexpr std::uint64_t max_interval_ms = 0x7fffffff;
 constexpr std::uint64_t max_limit = 1'000'000'000;
+// mlt_watch keeps three times as many readings of each stack.
+constexpr std::uint64_t max_samples = 100;
 
 bool parse_number(const std::wstring& text, std::uint64_t highest, std::uint64_t& number) {
     if (text.empty()) {
@@ -45,7 +47,7 @@ bool set_value(const std::wstring& name, const std::wstring& value, Settings& se
         return parse_number(value, max_interval_ms, settings.interval_ms);
     }
     if (name == L"--samples") {
-        const bool is_valid = parse_number(value, max_limit, number);
+        const bool is_valid = parse_number(value, max_samples, number);
         settings.limits.samples = static_cast<std::uint32_t>(number);
         return is_valid;
     }
@@ -128,10 +130,11 @@ std::wstring find_program(const std::wstring& name) {
     if (error) {
         return name;
     }
-    if (!std::filesystem::exists(path, error)) {
+    // A directory may have the name of the program without its extension.
+    if (!std::filesystem::is_regular_file(path, error)) {
         path += L".exe";
     }
-    return std::filesystem::exists(path, error) ? path.wstring() : name;
+    return std::filesystem::is_regular_file(path, error) ? path.wstring() : name;
 }
 
 std::wstring make_command_line(const std::vector<std::wstring>& arguments) {

@@ -9,7 +9,7 @@
 namespace mlt::watch {
 
 struct Settings {
-    std::uint64_t interval_ms = 60'000;
+    std::uint64_t interval_ms = 30'000;
     GrowthLimits limits;
     std::wstring out_path;
     bool fails_on_growth = false;

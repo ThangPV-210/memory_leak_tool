@@ -31,24 +31,24 @@ GrowthTracker growing_tracker(std::uint64_t scan_count) {
 }  // namespace
 
 TEST(WatchReport, NamesAGrowingLeakAndItsUserFrames) {
-    EXPECT_EQ(format_scan(growing_tracker(5), {}, clock_text, &resolve_two_frames),
+    EXPECT_EQ(format_scan(growing_tracker(10), {}, clock_text, &resolve_two_frames),
               "[mlt watch 14:05] 1 growing leak\n"
-              "C:\\app\\x.cpp(10): warning MLT006: +1,500 blocks, +24,000 bytes in 3 min; grew in "
-              "3 of 3 scans\n"
+              "C:\\app\\x.cpp(10): warning MLT006: +3,000 blocks, +48,000 bytes over 9 scans (8 "
+              "min), now 5,000 blocks, 80,000 bytes\n"
               "    x.cpp(9) make <- app.exe+0x10\n");
 }
 
 TEST(WatchReport, SaysWhenItKnowsTooLittle) {
-    EXPECT_EQ(format_scan(growing_tracker(4), {}, clock_text, &resolve_two_frames),
-              "[mlt watch 14:05] not enough data yet: scan 4 of the 5 needed\n");
+    EXPECT_EQ(format_scan(growing_tracker(9), {}, clock_text, &resolve_two_frames),
+              "[mlt watch 14:05] not enough data yet: scan 9 of the 10 needed\n");
     EXPECT_EQ(format_summary(growing_tracker(1), {}, &resolve_two_frames),
-              "[mlt watch] summary: not enough data, the program ended after 1 scan of the 5 "
+              "[mlt watch] summary: not enough data, the program ended after 1 scan of the 10 "
               "needed; use a shorter --interval or let it run longer\n");
 }
 
 TEST(WatchReport, SaysThatAScanIsIncompleteEvenWithoutLeaks) {
     GrowthTracker tracker({});
-    for (std::uint64_t scan = 1; scan <= 5; ++scan) {
+    for (std::uint64_t scan = 1; scan <= 10; ++scan) {
         tracker.add_scan({{1, 5, 80}}, {}, scan);
     }
     ShardMask missing;
@@ -61,40 +61,51 @@ TEST(WatchReport, SaysThatAScanIsIncompleteEvenWithoutLeaks) {
               "[mlt watch 14:05] no growing leaks (incomplete: this scan may lack any block)\n");
 }
 
+TEST(WatchReport, SaysWhenIncompleteScansLeaveNothingToCompare) {
+    GrowthTracker tracker({});
+    ShardMask missing;
+    for (std::uint64_t scan = 1; scan <= 12; ++scan) {
+        missing.reset().set(scan);
+        tracker.add_scan({{1, scan * 500, scan * 8000}}, missing, scan);
+    }
+    EXPECT_EQ(
+        format_scan(tracker, missing, clock_text, &resolve_two_frames),
+        "[mlt watch 14:05] not enough data yet: too many scans were incomplete (incomplete: 1 "
+        "of 256 parts of the block list stayed locked)\n");
+    EXPECT_EQ(format_summary(tracker, {}, &resolve_two_frames),
+              "[mlt watch] summary: not enough data, too many of the 12 scans were incomplete\n");
+}
+
 TEST(WatchReport, ShowsAtMostEightFrames) {
     const auto resolve_ten_frames = [](std::uint32_t) {
         return std::vector<SourceFrame>(10, {"f", "", 0, false});
     };
-    EXPECT_NE(format_scan(growing_tracker(5), {}, clock_text, resolve_ten_frames)
+    EXPECT_NE(format_scan(growing_tracker(10), {}, clock_text, resolve_ten_frames)
                   .find("mlt : warning MLT006: "),
               std::string::npos);
-    EXPECT_NE(format_scan(growing_tracker(5), {}, clock_text, resolve_ten_frames)
+    EXPECT_NE(format_scan(growing_tracker(10), {}, clock_text, resolve_ten_frames)
                   .find("\n    f <- f <- f <- f <- f <- f <- f <- f <- ...\n"),
               std::string::npos);
 }
 
-TEST(WatchReport, SummaryKeepsLeaksThatEnded) {
+TEST(WatchReport, SummaryKeepsLeaksThatStopped) {
     GrowthTracker tracker({});
-    for (std::uint64_t scan = 1; scan <= 9; ++scan) {
-        const std::uint64_t capped = scan < 5 ? scan : 5;
-        tracker.add_scan({{1, scan * 10, scan * 100},
-                          {2, capped * 10, capped * 100},
-                          {3, scan < 6 ? scan * 10 : 1, scan < 6 ? scan * 100 : 1}},
-                         {}, scan * 1000);
+    for (std::uint64_t scan = 1; scan <= 16; ++scan) {
+        const std::uint64_t capped = scan < 10 ? scan : 10;
+        tracker.add_scan({{1, scan * 10, scan * 100}, {2, capped * 10, capped * 100}}, {},
+                         scan * 1000);
     }
     const std::string summary = format_summary(
         tracker, mlt::core::WatchStats{0, 0, 0, 1234, 2048, 4096, {}}, &resolve_two_frames);
-    EXPECT_EQ(summary,
-              "[mlt watch] summary: 1 growing leak in the last of 9 scans, 2 reported earlier that "
-              "stopped growing\n"
-              "C:\\app\\x.cpp(10): warning MLT006: still growing: +70 blocks, +700 bytes in 7.0 s; "
-              "grew in 7 of 7 scans\n"
-              "    x.cpp(9) make <- app.exe+0x10\n"
-              "C:\\app\\x.cpp(11): note: stopped growing: +30 blocks, +300 bytes in 5.0 s; grew in "
-              "3 of 5 scans\n"
-              "    x.cpp(9) make <- app.exe+0x10\n"
-              "C:\\app\\x.cpp(12): note: shrank again: +30 blocks, +300 bytes in 3.0 s; grew in 3 "
-              "of 3 scans\n"
-              "    x.cpp(9) make <- app.exe+0x10\n"
-              "[mlt watch] last totals: 1,234 live blocks, 2.0 KB, peak 4.0 KB\n");
+    EXPECT_EQ(
+        summary,
+        "[mlt watch] summary: 1 growing leak in the last of 16 scans, 1 reported earlier that "
+        "stopped growing\n"
+        "C:\\app\\x.cpp(10): warning MLT006: still growing: +60 blocks, +600 bytes over 9 "
+        "scans (8.0 s), now 160 blocks, 1,600 bytes\n"
+        "    x.cpp(9) make <- app.exe+0x10\n"
+        "C:\\app\\x.cpp(11): note: stopped growing: +40 blocks, +400 bytes over 9 scans (8.0 "
+        "s), now 100 blocks, 1,000 bytes\n"
+        "    x.cpp(9) make <- app.exe+0x10\n"
+        "[mlt watch] last totals: 1,234 live blocks, 2.0 KB, peak 4.0 KB\n");
 }

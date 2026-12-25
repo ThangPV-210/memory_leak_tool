@@ -14,7 +14,7 @@ using mlt::watch::Settings;
 TEST(WatchCommandLine, HasTheDocumentedDefaults) {
     Settings settings;
     EXPECT_EQ(parse_arguments({L"app.exe", L"--interval", L"5"}, settings), L"");
-    EXPECT_EQ(settings.interval_ms, 60'000u);
+    EXPECT_EQ(settings.interval_ms, 30'000u);
     EXPECT_EQ(settings.limits.samples, 3u);
     EXPECT_EQ(settings.limits.min_blocks, 10u);
     EXPECT_EQ(settings.limits.min_bytes, 1024u);
@@ -47,6 +47,9 @@ TEST(WatchCommandLine, NamesWhatIsWrong) {
     EXPECT_EQ(parse_arguments({L"--intervall", L"5", L"app"}, settings),
               L"unknown option '--intervall'");
     EXPECT_EQ(parse_arguments({L"--out"}, settings), L"no value for --out");
+    EXPECT_EQ(parse_arguments({L"--samples", L"100", L"app"}, settings), L"");
+    EXPECT_EQ(parse_arguments({L"--samples", L"101", L"app"}, settings),
+              L"invalid value '101' for --samples");
     for (const wchar_t* const value : {L"0", L"-1", L"1s", L"", L"99999999999999999999999"}) {
         EXPECT_NE(parse_arguments({L"--interval", value, L"app"}, settings), L"") << value;
     }
@@ -62,6 +65,9 @@ TEST(WatchCommandLine, FindsAProgramTypedWithSlashesOrWithoutExe) {
     }
     EXPECT_EQ(find_program(typed + L".exe"), own_path);
     EXPECT_EQ(find_program(typed), own_path);
+    // A directory is no program.
+    const std::wstring typed_directory = typed.substr(0, typed.rfind(L'/'));
+    EXPECT_EQ(find_program(typed_directory), typed_directory);
     EXPECT_EQ(find_program(L"app"), L"app");
     EXPECT_EQ(find_program(L"no/such/app"), L"no/such/app");
 }

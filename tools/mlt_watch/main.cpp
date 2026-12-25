@@ -36,9 +36,9 @@ constexpr DWORD exit_grace_ms = 2'000;
 constexpr const char* usage =
     "usage: mlt_watch [options] program [arguments]\n"
     "Runs a program that links mlt and reports the allocations that keep growing.\n"
-    "  --interval N       seconds between two scans, 60 by default\n"
+    "  --interval N       seconds between two scans, 30 by default\n"
     "  --interval-ms N    the same in milliseconds\n"
-    "  --samples N        growing scans in a row that make a leak, 3 by default\n"
+    "  --samples N        compares three parts of N scans each, 3 by default, 100 at most\n"
     "  --min-blocks N     smallest growth to report in blocks, 10 by default,\n"
     "  --min-bytes N      or in bytes, 1024 by default; one of the two is enough\n"
     "  --out FILE         also writes the lines of mlt_watch to a file\n"
@@ -112,6 +112,8 @@ private:
     bool handle(const Frame& frame);
     bool handle_scan(const Frame& frame);
     void read_frames();
+    // No conclusion follows an error.
+    void fail(const std::string& problem);
 
     const Settings& settings_;
     WatchedProgram& program_;
@@ -120,6 +122,8 @@ private:
     GrowthTracker tracker_;
     std::optional<mlt::core::WatchStats> last_stats_;
     bool has_failed_ = false;
+    // The program sent the frame that says it is ending.
+    bool has_said_exiting_ = false;
     const mlt::watch::ResolveStack resolve_ = [this](std::uint32_t stack_id) {
         return symbolizer_.resolve(stack_id);
     };
@@ -141,6 +145,11 @@ bool Watch::handle_scan(const Frame& frame) {
     return true;
 }
 
+void Watch::fail(const std::string& problem) {
+    output_.write("[mlt watch] error: " + problem + '\n');
+    has_failed_ = true;
+}
+
 bool Watch::handle(const Frame& frame) {
     switch (frame.kind) {
         case mlt::core::WatchFrameKind::hello: {
@@ -149,18 +158,24 @@ bool Watch::handle(const Frame& frame) {
                 return false;
             }
             if (hello.protocol_version != mlt::core::watch_protocol_version) {
-                output_.write(
-                    "[mlt watch] error: the mlt.dll of the program is of another version; use the "
-                    "mlt_watch.exe that came with it\n");
-                has_failed_ = true;
+                fail(
+                    "the mlt.dll of the program is of another version; use the mlt_watch.exe that "
+                    "came with it");
             }
             return !has_failed_;
         }
-        case mlt::core::WatchFrameKind::stats:
-            return mlt::core::read_stats(frame.payload, last_stats_.emplace());
+        case mlt::core::WatchFrameKind::stats: {
+            mlt::core::WatchStats stats{};
+            if (!mlt::core::read_stats(frame.payload, stats)) {
+                return false;
+            }
+            last_stats_ = stats;
+            return true;
+        }
         case mlt::core::WatchFrameKind::scan:
             return handle_scan(frame);
         case mlt::core::WatchFrameKind::exiting:
+            has_said_exiting_ = true;
             return true;
     }
     return false;
@@ -172,7 +187,13 @@ void Watch::read_frames() {
     while (true) {
         const ReadStatus status =
             program_.read_frame(frame, program_.is_connected() ? INFINITE : connect_notice_ms);
-        if (status == ReadStatus::closed || (status == ReadStatus::frame && !handle(frame))) {
+        if (status == ReadStatus::closed) {
+            break;
+        }
+        if (status == ReadStatus::invalid || (status == ReadStatus::frame && !handle(frame))) {
+            if (!has_failed_) {
+                fail("the program sent data that mlt_watch cannot read, so there is no result");
+            }
             break;
         }
         if (status == ReadStatus::timed_out && !program_.is_connected() && !has_warned) {
@@ -184,6 +205,9 @@ void Watch::read_frames() {
     }
     program_.disconnect();
     if (WaitForSingleObject(program_.process(), exit_grace_ms) == WAIT_TIMEOUT) {
+        if (!has_failed_ && !has_said_exiting_) {
+            fail("the program stopped sending data while it still runs, so there is no result");
+        }
         output_.write("[mlt watch] no more scans come from the program; waiting for it to end\n");
     }
 }
@@ -192,12 +216,15 @@ int Watch::run() {
     read_frames();
     const auto program_code = static_cast<int>(program_.exit_code());
     if (!program_.is_connected()) {
-        output_.write(
-            "[mlt watch] error: mlt never started in the program; the exe must link mlt and load "
-            "mlt.dll when it starts\n");
-        has_failed_ = true;
+        fail(
+            "mlt never started in the program; the exe must link mlt and load mlt.dll when it "
+            "starts");
     } else if (!has_failed_) {
         output_.write(mlt::watch::format_summary(tracker_, last_stats_, resolve_));
+        if (!has_said_exiting_) {
+            output_.write(
+                "[mlt watch] note: these numbers end before the program reported its exit\n");
+        }
     }
     if (program_code != 0) {
         return program_code;

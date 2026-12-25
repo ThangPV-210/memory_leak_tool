@@ -27,6 +27,7 @@ add_executable(mlt_unit_tests
   static_crt_test.cpp
   stats_test.cpp
   stub_patch_test.cpp
+  symbolizer_test.cpp
   version_test.cpp
   watch_command_line_test.cpp
   watch_frames_test.cpp
@@ -46,6 +47,13 @@ foreach(plugin small_frame_plugin large_frame_plugin)
   target_link_options(${plugin} PRIVATE /BASE:0x250000000 /DYNAMICBASE:NO /INCREMENTAL:NO)
   add_dependencies(mlt_unit_tests ${plugin})
 endforeach()
+# symbolizer_test reads the PDBs of these in Release too.
+foreach(target mlt_unit_tests small_frame_plugin)
+  set_target_properties(${target} PROPERTIES
+    MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,Release,RelWithDebInfo>:ProgramDatabase>")
+  target_link_options(${target} PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+endforeach()
+add_dependencies(mlt_unit_tests mlt)
 target_compile_definitions(small_frame_plugin PRIVATE FRAME_PADDING=256)
 target_compile_definitions(large_frame_plugin PRIVATE FRAME_PADDING=1024)
 

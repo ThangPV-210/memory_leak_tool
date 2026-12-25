@@ -4,91 +4,92 @@
 
 namespace mlt::watch {
 
-namespace {
+std::optional<Growth> find_growth(const std::vector<Reading>& recent, std::uint64_t earlier_peak,
+                                  const GrowthLimits& limits) {
+    if (recent.size() != limits.window_size()) {
+        return std::nullopt;
+    }
+    const auto lowest = [&](std::size_t part, std::uint64_t Reading::* member) {
+        std::uint64_t value = recent[part * limits.samples].*member;
+        for (std::size_t index = 1; index < limits.samples; ++index) {
+            value = std::min(value, recent[part * limits.samples + index].*member);
+        }
+        return value;
+    };
+    const std::uint64_t oldest = lowest(0, &Reading::bytes);
+    const std::uint64_t middle = lowest(1, &Reading::bytes);
+    const std::uint64_t newest = lowest(2, &Reading::bytes);
+    std::uint64_t peak = earlier_peak;
+    for (std::size_t index = 0; index < limits.samples; ++index) {
+        peak = std::max(peak, recent[index].bytes);
+    }
+    if (oldest >= middle || middle >= newest || newest <= peak) {
+        return std::nullopt;
+    }
+    Growth growth;
+    growth.bytes = static_cast<std::int64_t>(newest - oldest);
+    growth.blocks =
+        static_cast<std::int64_t>(lowest(2, &Reading::blocks) - lowest(0, &Reading::blocks));
+    growth.start_ms = recent.front().uptime_ms;
+    growth.end_ms = recent.back().uptime_ms;
+    growth.scans = static_cast<std::uint32_t>(recent.size());
+    if (growth.bytes < static_cast<std::int64_t>(limits.min_bytes) &&
+        growth.blocks < static_cast<std::int64_t>(limits.min_blocks)) {
+        return std::nullopt;
+    }
+    return growth;
+}
 
-// True when every shard missing in part is missing in whole too.
-bool is_subset(const ShardMask& part, const ShardMask& whole) { return (part & ~whole).none(); }
-
-}  // namespace
-
-void GroupHistory::add(const Reading& reading, const GrowthLimits& limits) {
-    if (!has_mark_) {
-        has_mark_ = true;
-        mark_ = reading;
+void GroupHistory::add(ScanKind kind, const Reading& reading, const GrowthLimits& limits) {
+    Series& series = kind == ScanKind::complete ? complete_ : incomplete_;
+    if (series.recent.size() == limits.window_size()) {
+        series.earlier_peak = std::max(series.earlier_peak, series.recent.front().bytes);
+        series.recent.erase(series.recent.begin());
+    }
+    series.recent.push_back(reading);
+    latest_ = reading;
+    if (series.recent.size() < limits.window_size()) {
         return;
     }
-    ++current_.scans;
-    const bool reads_no_more = is_subset(mark_.missing, reading.missing);
-    const bool reads_no_less = is_subset(reading.missing, mark_.missing);
-    if (reading.blocks > mark_.blocks && reads_no_more) {
-        on_growth(reading, limits);
-    } else if (reading.blocks < mark_.blocks && reads_no_less) {
-        on_shrink();
-        mark_ = reading;
-    } else if (reading.blocks == mark_.blocks && reading.missing == mark_.missing) {
-        on_steady(limits);
-    } else if (!reads_no_more) {
-        // Settles nothing, but it counts shards that the mark lacks.
-        mark_ = reading;
-    }
-    if (state_ == GroupState::growing) {
-        current_.end_ms = reading.uptime_ms;
-        reported_ = current_;
-    }
-}
-
-void GroupHistory::on_growth(const Reading& reading, const GrowthLimits& limits) {
-    if (growing_streak_ == 0 && state_ != GroupState::growing) {
-        current_ = {};
-        current_.start_ms = mark_.uptime_ms;
-        current_.scans = 1;
-    }
-    ++growing_streak_;
-    steady_streak_ = 0;
-    ++current_.grown_scans;
-    current_.blocks += reading.blocks - mark_.blocks;
-    current_.bytes += static_cast<std::int64_t>(reading.bytes - mark_.bytes);
-    mark_ = reading;
-    const bool is_large = current_.blocks >= limits.min_blocks ||
-                          current_.bytes >= static_cast<std::int64_t>(limits.min_bytes);
-    if (growing_streak_ >= limits.samples && is_large) {
+    if (const auto growth = find_growth(series.recent, series.earlier_peak, limits)) {
+        reported_ = *growth;
         state_ = GroupState::growing;
-    }
-}
-
-void GroupHistory::on_steady(const GrowthLimits& limits) {
-    growing_streak_ = 0;
-    ++steady_streak_;
-    if (state_ == GroupState::growing && steady_streak_ >= limits.samples) {
-        state_ = GroupState::steady;
-    }
-}
-
-void GroupHistory::on_shrink() {
-    growing_streak_ = 0;
-    steady_streak_ = 0;
-    if (state_ == GroupState::growing) {
-        state_ = GroupState::shrunk;
+    } else if (state_ == GroupState::growing) {
+        state_ = GroupState::stopped;
     }
 }
 
 void GrowthTracker::add_scan(const std::vector<GroupReading>& groups, const ShardMask& missing,
                              std::uint64_t uptime_ms) {
-    // The start of a program allocates much that it then keeps.
-    if (++scan_count_ == 1) {
+    // The start of a program allocates much that it then keeps. A scan that may lack any block can
+    // be compared with no other, not even with one of its kind.
+    if (++scan_count_ == 1 || missing.all()) {
         return;
     }
+    const ScanKind kind = missing.none() ? ScanKind::complete : ScanKind::incomplete;
+    if (kind == ScanKind::incomplete && missing != incomplete_mask_) {
+        incomplete_mask_ = missing;
+        incomplete_count_ = 0;
+        unseen_.forget_incomplete();
+        for (auto& [stack_id, history] : groups_) {
+            history.forget_incomplete();
+        }
+    }
+    std::size_t& comparable_count =
+        kind == ScanKind::complete ? complete_count_ : incomplete_count_;
+    has_result_ |= ++comparable_count >= limits_.window_size();
+
     std::unordered_map<std::uint32_t, Reading> readings;
     for (const GroupReading& group : groups) {
-        readings[group.stack_id] = {group.blocks, group.bytes, missing, uptime_ms};
+        readings[group.stack_id] = {group.blocks, group.bytes, uptime_ms};
         groups_.emplace(group.stack_id, unseen_);
     }
-    const Reading nothing{0, 0, missing, uptime_ms};
+    const Reading nothing{0, 0, uptime_ms};
     for (auto& [stack_id, history] : groups_) {
         const auto found = readings.find(stack_id);
-        history.add(found != readings.end() ? found->second : nothing, limits_);
+        history.add(kind, found != readings.end() ? found->second : nothing, limits_);
     }
-    unseen_.add(nothing, limits_);
+    unseen_.add(kind, nothing, limits_);
 }
 
 std::vector<std::uint32_t> GrowthTracker::stacks_in(GroupState state) const {

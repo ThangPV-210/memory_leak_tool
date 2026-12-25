@@ -48,11 +48,13 @@ std::string counted(std::size_t count, const char* singular) {
     return thousands(count) + ' ' + singular + (count == 1 ? "" : "s");
 }
 
-std::string format_growth(const Growth& growth) {
-    return signed_thousands(static_cast<std::int64_t>(growth.blocks)) + " blocks, " +
-           signed_thousands(growth.bytes) + " bytes in " +
-           duration(growth.end_ms - growth.start_ms) + "; grew in " +
-           std::to_string(growth.grown_scans) + " of " + counted(growth.scans, "scan");
+std::string format_growth(const GroupHistory& history) {
+    const Growth& growth = history.growth();
+    return signed_thousands(growth.blocks) + " blocks, " + signed_thousands(growth.bytes) +
+           " bytes over " + counted(growth.scans, "scan") + " (" +
+           duration(growth.end_ms - growth.start_ms) + "), now " +
+           counted(history.latest().blocks, "block") + ", " +
+           counted(history.latest().bytes, "byte");
 }
 
 // A clickable line, then the call stack without library frames unless nothing else is left.
@@ -77,7 +79,7 @@ std::string format_group(const GrowthTracker& tracker, std::uint32_t stack_id,
             shown.push_back(frame.text);
         }
     }
-    std::string text = location + ": " + kind + format_growth(tracker.history(stack_id).growth()) +
+    std::string text = location + ": " + kind + format_growth(tracker.history(stack_id)) +
                        "\n    " + (shown.empty() ? "(unknown stack)" : "");
     for (std::size_t index = 0; index < shown.size() && index < max_shown_frames; ++index) {
         text += (index == 0 ? "" : " <- ") + shown[index];
@@ -104,9 +106,11 @@ std::string format_scan(const GrowthTracker& tracker, const ShardMask& missing,
                         const std::string& clock, const ResolveStack& resolve) {
     const std::size_t growing_count = tracker.stacks_in(GroupState::growing).size();
     std::string text = "[mlt watch " + clock + "] ";
-    if (!tracker.has_enough_scans()) {
+    if (tracker.scan_count() < tracker.needed_scan_count()) {
         text += "not enough data yet: scan " + std::to_string(tracker.scan_count()) + " of the " +
                 std::to_string(tracker.needed_scan_count()) + " needed";
+    } else if (!tracker.has_result()) {
+        text += "not enough data yet: too many scans were incomplete";
     } else if (growing_count == 0) {
         text += "no growing leaks";
     } else {
@@ -125,15 +129,17 @@ std::string format_summary(const GrowthTracker& tracker,
                            const std::optional<core::WatchStats>& last_stats,
                            const ResolveStack& resolve) {
     std::string text = "[mlt watch] summary: ";
-    if (!tracker.has_enough_scans()) {
+    if (tracker.scan_count() < tracker.needed_scan_count()) {
         text += "not enough data, the program ended after " +
                 counted(tracker.scan_count(), "scan") + " of the " +
                 std::to_string(tracker.needed_scan_count()) +
                 " needed; use a shorter --interval or let it run longer\n";
+    } else if (!tracker.has_result()) {
+        text += "not enough data, too many of the " + counted(tracker.scan_count(), "scan") +
+                " were incomplete\n";
     } else {
         const std::size_t growing_count = tracker.stacks_in(GroupState::growing).size();
-        const std::size_t ended_count = tracker.stacks_in(GroupState::steady).size() +
-                                        tracker.stacks_in(GroupState::shrunk).size();
+        const std::size_t ended_count = tracker.stacks_in(GroupState::stopped).size();
         text += (growing_count == 0 ? "no growing leaks" : counted(growing_count, "growing leak")) +
                 " in the last of " + counted(tracker.scan_count(), "scan");
         if (ended_count != 0) {
@@ -143,8 +149,7 @@ std::string format_summary(const GrowthTracker& tracker,
     }
     text +=
         format_groups(tracker, GroupState::growing, "warning MLT006: still growing: ", resolve) +
-        format_groups(tracker, GroupState::steady, "note: stopped growing: ", resolve) +
-        format_groups(tracker, GroupState::shrunk, "note: shrank again: ", resolve);
+        format_groups(tracker, GroupState::stopped, "note: stopped growing: ", resolve);
     if (last_stats) {
         text += "[mlt watch] last totals: " + thousands(last_stats->live_blocks) +
                 " live blocks, " + readable_bytes(last_stats->live_bytes) + ", peak " +
