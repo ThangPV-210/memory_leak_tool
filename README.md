@@ -188,7 +188,8 @@ C:\demo\main.cpp(11): warning MLT006: still growing: +55 blocks, +11,000 bytes o
 | `--fail-on-growth` | tắt | Trả mã 1 nếu lần quét cuối còn stack đang bị báo, để dùng trên CI. Nên chạy dài và thêm `--samples 4` hoặc `5`: ít báo nhầm hơn, bắt leak nhỏ lẫn trong dao động tốt hơn |
 
 **Mã thoát:** mã của chương trình. `mlt_watch` tự hỏng thì in dòng `error`, không in kết luận và trả 125: không chạy được
-chương trình, chương trình không dùng mlt, hoặc số liệu bị hỏng hay ngừng gửi khi chương trình còn chạy. Chương trình thoát khác 0 thì mã của nó luôn được giữ, kể cả khi có `--fail-on-growth`.
+chương trình, chương trình không dùng mlt, hoặc số liệu bị hỏng hay ngừng gửi khi chương trình còn chạy. Chương trình
+thoát khác 0 thì mã của nó luôn được giữ, kể cả khi có `--fail-on-growth`.
 
 **Lấy `mlt_watch.exe` ở đâu:** cần mlt từ bản 0.0.2 trở lên; bản 0.0.1 chưa có. Nó nằm ở `bin/Debug` và `bin/Release` của
 gói đã cài. Với `FetchContent`, nó được build cùng project, đường dẫn là `$<TARGET_FILE:mlt::mlt_watch>`. Dùng bản đi cùng
