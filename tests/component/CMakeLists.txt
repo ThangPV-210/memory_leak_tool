@@ -262,10 +262,10 @@ add_mlt_watch_test(locked_shard EXIT_CODE 0
   EXPECTED "${watch_clock} [^\n]* [(]incomplete: 1 of 256 parts of the block list stayed locked[)]\n.*SCENARIO OK")
 # The program as typed in a shell: relative, with a slash and no ".exe".
 add_mlt_watch_test(typed_path EXIT_CODE 0
-  COMMAND ./$<TARGET_FILE_BASE_NAME:scenario_watch_growth> leak 200 0
+  COMMAND $<CONFIG>/$<TARGET_FILE_BASE_NAME:scenario_watch_growth> leak 200 0
   EXPECTED "summary: not enough data, ")
 set_tests_properties(component.mlt_watch_typed_path PROPERTIES
-  WORKING_DIRECTORY $<TARGET_FILE_DIR:scenario_watch_growth>)
+  WORKING_DIRECTORY $<TARGET_FILE_DIR:scenario_watch_growth>/..)
 add_mlt_watch_test(without_mlt EXIT_CODE 125 COMMAND ${CMAKE_COMMAND} -E true
   EXPECTED "[[]mlt watch[]] error: mlt never started in the program" REJECTED "no growing leaks")
 add_mlt_watch_test(without_mlt_program_code EXIT_CODE 1 COMMAND ${CMAKE_COMMAND} -E false
