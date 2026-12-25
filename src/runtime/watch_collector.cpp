@@ -24,7 +24,9 @@ namespace {
 
 constexpr ULONGLONG longest_stats_interval_ms = 5000;
 constexpr ULONGLONG default_scan_interval_ms = 60'000;
+// Together with a running lock wait, less than longest_stop_wait_ms.
 constexpr DWORD exiting_frame_timeout_ms = 100;
+constexpr DWORD longest_stop_wait_ms = 200;
 constexpr std::size_t max_pipe_path_length = 256;
 constexpr DWORD max_module_count = 1024;
 constexpr DWORD max_module_path_length = 1024;
@@ -39,6 +41,8 @@ HANDLE finished_event = nullptr;
 ULONGLONG scan_interval_ms = default_scan_interval_ms;
 ULONGLONG start_time_ms = 0;
 std::atomic<bool> stop_requested{false};
+// Set by the thread before it looks at stop_requested, so one that starts late is not waited for.
+std::atomic<bool> has_started{false};
 
 // Straight from the kernel: ExitProcess may kill the thread anywhere, so it must hold no heap lock.
 core::RawAllocator page_allocator() {
@@ -292,8 +296,11 @@ ULONGLONG read_scan_interval() {
 DWORD WINAPI run_collector(void*) {
     // Held for good, so nothing the thread does is tracked or held at the exit gate.
     const ReentryGuard guard;
-    Collector collector;
-    collector.run();
+    has_started = true;
+    if (!stop_requested) {
+        Collector collector;
+        collector.run();
+    }
     SetEvent(finished_event);
     return 0;
 }
@@ -332,6 +339,17 @@ void start_watch_collector() {
         return;
     }
     CloseHandle(thread);
+}
+
+void stop_watch_collector() {
+    stop_requested = true;
+    // Once the process is exiting, the thread is dead.
+    if (!has_started || process_is_exiting()) {
+        return;
+    }
+    SetEvent(stop_event);
+    // Not the thread itself: it needs the loader lock to end, which the caller may own.
+    WaitForSingleObject(finished_event, longest_stop_wait_ms);
 }
 
 }  // namespace mlt::runtime

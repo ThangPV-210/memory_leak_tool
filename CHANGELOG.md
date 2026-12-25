@@ -4,8 +4,10 @@
 
 ### Added
 
-- Internal registry scan for the coming live view: it can be stopped between shards and skips a shard whose
-  lock stays taken for 50 ms, and its result says so. No report uses it yet
+- `mlt.dll` sends its totals and the live blocks of each stack to a pipe while the program runs, for the
+  coming `mlt_watch`. Only a program started with `MLT_WATCH_PIPE` does so; any other gets no extra thread
+- Internal registry scan for that: it can be stopped at any time, skips a shard whose lock stays taken for
+  50 ms, waits for at most 1 second in all, and its result names the shards it skipped
 - `bench_scan` (`MLT_BUILD_BENCH`) times that scan and how long it holds each shard; see `docs/perf.md`
 
 ### Fixed

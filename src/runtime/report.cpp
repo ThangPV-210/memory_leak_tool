@@ -1236,6 +1236,7 @@ void on_exit_called() {
 void arm_exit_trap() { arm_exit_trap_until(GetTickCount64() + longest_lock_wait_ms); }
 
 void prepare_process_end() {
+    stop_watch_collector();
     static std::atomic<DWORD> prepared_thread_id{0};
     const DWORD thread_id = GetCurrentThreadId();
     // exit gets here after it closed the gate, and _exit gets here twice.
@@ -1251,6 +1252,7 @@ void prepare_process_end() {
 }
 
 void write_exit_report() {
+    stop_watch_collector();
     const ReentryGuard guard;
     if (exit_report_done || !runtime_state().is_active) {
         return;

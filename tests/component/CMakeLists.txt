@@ -196,6 +196,17 @@ add_watch_test(frames grow 1500 "${watch_app_report}HOST OK\n")
 add_watch_test(reader_gone grow 800 "${watch_app_report}HOST OK\n")
 add_watch_test(reader_stuck grow 1500 "${watch_app_report}HOST OK\n")
 add_watch_test(locked_shard locked_shard 1500 "SCENARIO OK\nHOST OK\n")
+# Each way to end the process, in the middle of a scan.
+add_executable(scenario_watch_exit watch_exit.cpp)
+target_link_libraries(scenario_watch_exit PRIVATE global_plugin mlt::mlt mlt_compile_options winmm)
+keep_pdb(scenario_watch_exit)
+foreach(way return exit _exit ExitProcess)
+  add_test(NAME component.watch_exit_by_${way}
+    COMMAND watch_host 50 $<TARGET_FILE:scenario_watch_exit> ${way})
+  set_tests_properties(component.watch_exit_by_${way} PROPERTIES
+    PASS_REGULAR_EXPRESSION "50 runs, 0 without a whole report\nHOST OK\n"
+    FAIL_REGULAR_EXPRESSION "HOST FAIL")
+endforeach()
 add_test(NAME component.watch_not_requested COMMAND scenario_watch_app unwatched)
 set_tests_properties(component.watch_not_requested PROPERTIES
   PASS_REGULAR_EXPRESSION "^${watch_app_report}$" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")

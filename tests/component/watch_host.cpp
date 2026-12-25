@@ -7,12 +7,15 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 #include "core/watch_reader.h"
 #include "watched_program.h"
 
 // Usage: MODE PROGRAM [ARGUMENTS]. Stands in for mlt_watch and checks what mlt.dll sends.
+// The mode can also be a number: that many runs of watch_exit must all print their whole report.
 namespace {
 
 using mlt::core::WatchFrameKind;
@@ -27,6 +30,9 @@ constexpr std::uint64_t scan_interval_ms = 100;
 constexpr std::uint64_t shortest_interval_ms = 1;
 constexpr std::size_t least_full_pipe_size = 60 * 1024;
 constexpr DWORD longest_wait_ms = 30'000;
+constexpr std::string_view exit_report_header = "==== mlt: 2 leak groups, 200,001 blocks, ";
+// Then the report is only the snapshot from before DLL destructors ran.
+constexpr std::string_view killed_thread_notice = "a terminated thread holds an mlt lock";
 
 int failure_count = 0;
 
@@ -86,6 +92,8 @@ bool holds_address(const mlt::core::WatchModule& module, std::uint64_t address) 
 }
 
 void check_growing_scans(const Recording& recording, const std::wstring& program_path) {
+    check(!recording.kinds.empty() && recording.kinds.back() == WatchFrameKind::exiting,
+          "the exit is the last frame");
     check(recording.scans.size() >= 5, "a scan about every 100 ms");
     check(recording.stats.size() >= 5, "stats as often as short scans");
     std::map<std::uint32_t, std::uint64_t> last_blocks;
@@ -142,6 +150,65 @@ void check_locked_shard(const Recording& recording) {
           "stats say it too");
 }
 
+std::string read_all(HANDLE pipe) {
+    std::string text;
+    char buffer[4096];
+    DWORD received = 0;
+    while (ReadFile(pipe, buffer, sizeof(buffer), &received, nullptr) && received != 0) {
+        text.append(buffer, received);
+    }
+    return text;
+}
+
+// Runs the program once with short intervals and returns whether its report came out whole.
+bool ends_with_a_report(const std::wstring& command_line) {
+    SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
+    HANDLE read_end = nullptr;
+    HANDLE write_end = nullptr;
+    CreatePipe(&read_end, &write_end, &inheritable, 0);
+    SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
+    const HANDLE own_stderr = GetStdHandle(STD_ERROR_HANDLE);
+    SetStdHandle(STD_ERROR_HANDLE, write_end);
+    WatchedProgram program;
+    const DWORD error = program.start(command_line, shortest_interval_ms);
+    SetStdHandle(STD_ERROR_HANDLE, own_stderr);
+    CloseHandle(write_end);
+    if (error != 0) {
+        CloseHandle(read_end);
+        return false;
+    }
+    std::string output;
+    std::thread reader([&] { output = read_all(read_end); });
+    const Recording recording = record(program);
+    const bool has_ended = WaitForSingleObject(program.process(), longest_wait_ms) == WAIT_OBJECT_0;
+    if (!has_ended) {
+        TerminateProcess(program.process(), 1);
+    }
+    reader.join();
+    CloseHandle(read_end);
+    const bool is_whole = has_ended && program.exit_code() == 0 && !recording.scans.empty() &&
+                          output.find(exit_report_header) != std::string::npos &&
+                          output.find(killed_thread_notice) == std::string::npos &&
+                          output.find("\nSummary: ") != std::string::npos;
+    if (!is_whole) {
+        std::fprintf(stderr, "%s\n", output.c_str());
+    }
+    return is_whole;
+}
+
+int repeat_exits(int round_count, const std::wstring& command_line) {
+    int lost_count = 0;
+    for (int round = 0; round < round_count; ++round) {
+        lost_count += ends_with_a_report(command_line) ? 0 : 1;
+    }
+    std::fprintf(stderr, "%d runs, %d without a whole report\n", round_count, lost_count);
+    check(lost_count == 0, "every run prints its report");
+    if (failure_count == 0) {
+        std::fprintf(stderr, "HOST OK\n");
+    }
+    return failure_count == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -152,6 +219,9 @@ int wmain(int argc, wchar_t** argv) {
     std::wstring command_line = L'"' + std::wstring(argv[2]) + L'"';
     for (int index = 3; index < argc; ++index) {
         command_line += L' ' + std::wstring(argv[index]);
+    }
+    if (const int round_count = _wtoi(mode.c_str()); round_count > 0) {
+        return repeat_exits(round_count, command_line);
     }
     WatchedProgram program;
     const bool is_stuck = mode == L"reader_stuck";
