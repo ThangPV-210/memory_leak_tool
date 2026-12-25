@@ -178,14 +178,20 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
 
 - **Leak rất chậm có thể không bị báo.** Trong 9 lần quét, mức thấp nhất của ba đoạn phải tăng dần, và tăng từ 10 khối hoặc
   1 KB. Leak chậm hơn thế thì hãy tăng `--interval` hoặc `--samples`, hoặc giảm `--min-bytes`.
+- **Leak nhỏ hơn dao động của cùng call stack gần như không bị báo.** Leak chỉ bị báo khi trong n lần quét (n của
+  `--samples`, mặc định 3) nó tăng nhiều hơn mức dao động bình thường của stack đó. Ví dụ tải lên xuống từ 0 tới 40 KB thì
+  leak 1 KB mỗi lần quét hầu như không bị báo ở lần cuối, dù chạy bao lâu. Hãy tăng `--interval` để leak kịp tăng nhiều hơn
+  giữa hai lần quét: với ví dụ này là tăng khoảng 10 lần trở lên. Khối còn sót lúc thoát vẫn có trong báo cáo lúc thoát của mlt.
 - **Chương trình đang nóng lên có thể bị báo tạm.** Cache đầy dần hay tải tăng dần trông giống leak. Báo tự hết sau khi
   ngừng tăng khoảng 5 lần quét. Tải lên xuống theo chu kỳ dài cũng có thể bị báo một lúc khi đang lên.
 - **Vector lớn theo cấp số nhân chỉ được báo giữa chừng.** Giữa hai lần nở, số byte đứng yên và càng về sau càng lâu, nên
   lúc cuối có thể không còn báo và `--fail-on-growth` không bắt được.
 - **Một đỉnh bộ nhớ lớn lúc đầu che leak.** Nếu cùng call stack từng giữ nhiều hơn, leak chỉ bị báo khi đã vượt đỉnh đó.
   Riêng lần quét đầu tiên không được tính.
-- **Trên CI nên chạy dài và dùng `--samples 4` hoặc `5`.** Như vậy ít báo nhầm hơn, và bắt leak nhỏ lẫn trong dao động tốt
-  hơn. Lần chạy ngắn hơn 3N + 1 lần quét thì in `not enough data` và không làm CI hỏng.
+- **Trên CI, `--samples 4` hoặc `5` không thay cho `--interval` dài hơn.** Hai mức này bớt báo tạm khi tải lên xuống, nhưng
+  chỉ giúp với leak gần bằng mức dao động. Chạy lâu hơn mà giữ nguyên `--interval` cũng không giúp bắt leak nhỏ. Tăng
+  `--interval` thì phải chạy lâu hơn tương ứng: lần chạy ngắn hơn 3N + 1 lần quét chỉ in `not enough data` và không làm CI
+  hỏng.
 - **Leak đã ngừng tăng trước khi thoát không làm `--fail-on-growth` hỏng.** Cờ này chỉ xét lần quét định kỳ cuối cùng
   trước khi chương trình bắt đầu thoát. Khối còn sót lại thì do báo cáo lúc thoát của mlt bắt.
 - **Mỗi call stack được xét riêng.** Leak rải đều qua rất nhiều stack thì từng stack có thể tăng quá chậm để bị báo.

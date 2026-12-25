@@ -175,6 +175,8 @@ C:\demo\main.cpp(11): warning MLT006: still growing: +55 blocks, +11,000 bytes o
   báo cuối.
 - Cần ít nhất 10 lần quét mới kết luận được, tức khoảng 5 phút với `--interval 30`. Trước đó `mlt_watch` in
   `not enough data yet`.
+- Leak chỉ bị báo khi trong n lần quét (n của `--samples`) nó tăng nhiều hơn mức dao động bình thường của cùng call
+  stack. Để bắt leak nhỏ dưới tải lớn, hãy tăng `--interval`. Khối còn sót lúc thoát vẫn có trong báo cáo lúc thoát.
 - Mọi dòng ra `stderr`. Báo cáo lúc thoát của mlt vẫn in như thường, và `MLT_OPTIONS` vẫn có tác dụng.
 
 | Tùy chọn của `mlt_watch` | Mặc định | Tác dụng |
@@ -185,7 +187,7 @@ C:\demo\main.cpp(11): warning MLT006: still growing: +55 blocks, +11,000 bytes o
 | `--min-blocks N` | `10` | Mức tăng tối thiểu ở điều 3, tính bằng khối |
 | `--min-bytes N` | `1024` | Như trên, tính bằng byte. Đạt một trong hai là đủ |
 | `--out FILE` | | Ghi thêm các dòng của `mlt_watch` ra file |
-| `--fail-on-growth` | tắt | Trả mã 1 nếu lần quét cuối còn stack đang bị báo, để dùng trên CI. Nên chạy dài và thêm `--samples 4` hoặc `5`: ít báo nhầm hơn, bắt leak nhỏ lẫn trong dao động tốt hơn |
+| `--fail-on-growth` | tắt | Trả mã 1 nếu lần quét cuối còn stack đang bị báo, để dùng trên CI. Hãy chạy đủ lâu để có ít nhất 3N + 1 lần quét. Leak nhỏ dưới tải lớn thì tăng `--interval` |
 
 **Mã thoát:** mã của chương trình. `mlt_watch` tự hỏng thì in dòng `error`, không in kết luận và trả 125: không chạy được
 chương trình, chương trình không dùng mlt, hoặc số liệu bị hỏng hay ngừng gửi khi chương trình còn chạy. Có
