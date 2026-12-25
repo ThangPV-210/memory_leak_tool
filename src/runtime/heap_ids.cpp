@@ -1,5 +1,6 @@
 #include "runtime/heap_ids.h"
 
+#include "runtime/exit_gate.h"
 #include "runtime/registry.h"
 
 namespace mlt::runtime {
@@ -14,13 +15,20 @@ SRWLOCK destroy_lock = SRWLOCK_INIT;
 
 core::HeapTable heap_table() { return {heap_slots, core::max_heap_slot_count}; }
 
-// Unlike acquire_lock, a failure here does not turn tracking off.
+// Unlike acquire_lock, a failure at process shutdown does not turn tracking off.
 bool lock_unless_exiting(SRWLOCK& lock) {
+    // The thread that made mlt give up may hold this lock too.
+    if (has_lost_records()) {
+        return false;
+    }
     if (TryAcquireSRWLockExclusive(&lock)) {
         return true;
     }
     if (process_is_exiting()) {
         return false;
+    }
+    if (is_holding_up_exit()) {
+        return acquire_lock(lock);
     }
     AcquireSRWLockExclusive(&lock);
     return true;

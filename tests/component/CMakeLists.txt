@@ -242,7 +242,7 @@ foreach(suffix "" _mlt_import)
               -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
     # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
     set_tests_properties(${test_name} PROPERTIES TIMEOUT 60
-      PASS_REGULAR_EXPRESSION "^[[]mlt[]] a terminated thread holds an mlt lock[;] printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: .*${location}orphan_lock_plugin.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks .*${location}orphan_lock_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n"
+      PASS_REGULAR_EXPRESSION "^[[]mlt[]] a thread did not release an mlt lock in time[;] printing a snapshot [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: .*${location}orphan_lock_plugin.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks .*${location}orphan_lock_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n"
       FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report skipped;exit report waits")
   endforeach()
 endforeach()
@@ -266,7 +266,7 @@ foreach(lock depot shard)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
 endforeach()
 # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
-set(orphan_snapshot "^[[]mlt[]] a terminated thread holds an mlt lock[;] printing a snapshot .*\nSummary: [^\n]*\n")
+set(orphan_snapshot "^[[]mlt[]] a thread did not release an mlt lock in time[;] printing a snapshot .*\nSummary: [^\n]*\n")
 set_tests_properties(${depot_test} PROPERTIES TIMEOUT 60
   PASS_REGULAR_EXPRESSION "${orphan_snapshot}[[]mlt[]] MLT003 [^\n]*\n[[]mlt[]] MLT004 [^\n]*\nSCENARIO OK\n"
   FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
@@ -296,7 +296,7 @@ foreach(lock depot shard)
   add_test(NAME component.suspended_${lock}_lock_exit
     COMMAND scenario_orphan_lock_exit ${lock} _exit)
   set_tests_properties(component.suspended_${lock}_lock_exit PROPERTIES TIMEOUT 60
-    PASS_REGULAR_EXPRESSION "[[]mlt[]] exit report skipped: a terminated thread holds an mlt lock\n"
+    PASS_REGULAR_EXPRESSION "[[]mlt[]] exit report skipped: a thread did not release an mlt lock in time\n"
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;Summary: ")
 endforeach()
 
@@ -1097,7 +1097,7 @@ set_tests_properties(component.windows_dll_late_full PROPERTIES TIMEOUT 60)
 set(late_lock_notice "[[]mlt[]] a stopped thread held an mlt lock, so mlt missed some frees while the process was exiting[;] some leaks listed here may be false\n")
 add_mlt_scenario(windows_dll_late_lock SOURCES windows_dll_late_lock.cpp
   LIBRARIES windows_plugin global_plugin mlt::new
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*${late_lock_notice}Summary: .*[[]mlt[]] a terminated thread holds an mlt lock[;] printing a snapshot "
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*${late_lock_notice}Summary: .*[[]mlt[]] a thread did not release an mlt lock in time[;] printing a snapshot "
   FAIL_REGEX "exit report skipped" "MLT00[2-9]: ")
 use_lock_holder(scenario_windows_dll_late_lock)
 # The same thread runs on afterwards, but its old entries no longer touch the records.
@@ -1358,4 +1358,102 @@ foreach(end return exit)
   set_tests_properties(component.static_crt_end_${end} PROPERTIES TIMEOUT 60
     PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] no exit hook in the exe[;] report has no symbols\n[[]mlt[]] active: .*24 bytes in 1 blocks "
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;printing a snapshot;exit report skipped;provisional")
+endforeach()
+
+# Past the exit gate the exiting thread uses mlt while a suspended thread holds one of its locks. It
+# waits once, then goes on untracked, so the exit prints the snapshot even if the lock is free again.
+add_executable(scenario_suspended_lock_exit suspended_lock_exit.cpp)
+target_link_libraries(scenario_suspended_lock_exit PRIVATE windows_plugin global_plugin mlt::mlt
+  mlt_compile_options ntdll)
+keep_pdb(scenario_suspended_lock_exit)
+use_lock_holder(scenario_suspended_lock_exit)
+set(held_lock_snapshot "[[]mlt[]] a thread did not release an mlt lock in time[;] printing a snapshot [^\n]*\n.*${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*\nSummary: ")
+foreach(arguments "shard;destructor;malloc" "shard;destructor;free" "shard;destructor;windows_free"
+        "shard;atexit;malloc" "shard;atexit;free" "shard;atexit;windows_free"
+        "shard;loader_lock;free" "depot;destructor;malloc" "shard;destructor;free;resume")
+  list(JOIN arguments "_" name)
+  add_test(NAME component.suspended_${name} COMMAND scenario_suspended_lock_exit ${arguments})
+  set_tests_properties(component.suspended_${name} PROPERTIES TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${held_lock_snapshot}"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;MLT00[2-9]: ;Summary: .*Summary: ")
+endforeach()
+foreach(lock shard depot)
+  add_test(NAME component.suspended_${lock}_late_report
+    COMMAND scenario_suspended_lock_exit ${lock} destructor report)
+  set_tests_properties(component.suspended_${lock}_late_report PROPERTIES TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "^[[]mlt[]] report skipped: a thread did not release an mlt lock in time\nSCENARIO OK\n${held_lock_snapshot}"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;Summary: .*Summary: ")
+endforeach()
+# The lock is held since before the exit gate closed, so there is no snapshot either: since before
+# main returned, or since an early atexit handler. Without a user DLL no gate closes at all.
+add_executable(scenario_suspended_lock_no_dll suspended_lock_exit.cpp)
+target_compile_definitions(scenario_suspended_lock_no_dll PRIVATE NO_USER_DLL)
+add_executable(scenario_suspended_lock_no_object suspended_lock_exit.cpp)
+target_compile_definitions(scenario_suspended_lock_no_object PRIVATE NO_USER_DLL NO_EXIT_OBJECT)
+foreach(target scenario_suspended_lock_no_dll scenario_suspended_lock_no_object)
+  target_link_libraries(${target} PRIVATE windows_plugin mlt::mlt mlt_compile_options ntdll)
+  keep_pdb(${target})
+  use_lock_holder(${target})
+endforeach()
+# Even without the bounded wait, exit_shard_unhooked_exit does not hang in Release: with a user DLL
+# and no debug CRT, mlt.dll prints when it detaches, after Windows killed the suspended thread.
+# no_dll_shard_unhooked_exit reads the records at the exit point in both configurations.
+foreach(arguments "exit;shard;return;malloc" "exit;shard;return;free" "exit;depot;return;malloc"
+        "exit;shard;early_atexit;free" "exit;depot;early_atexit;malloc"
+        "exit;shard;unhooked_exit;free" "no_dll;shard;return;free"
+        "no_dll;shard;early_atexit;free" "no_dll;depot;early_atexit;malloc"
+        "no_dll;shard;unhooked_exit;free" "no_object;shard;return;malloc"
+        "no_object;shard;return;free")
+  list(POP_FRONT arguments exe)
+  list(JOIN arguments "_" name)
+  add_test(NAME component.suspended_${exe}_${name}
+    COMMAND scenario_suspended_lock_${exe} ${arguments})
+  set_tests_properties(component.suspended_${exe}_${name} PROPERTIES TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] exit report skipped: a thread did not release an mlt lock in time\n$"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;Summary: ")
+endforeach()
+# Once mlt has given up, HeapDestroy must not wait for the lock of the heap table either.
+foreach(exe exit no_dll)
+  add_test(NAME component.suspended_${exe}_shard_return_heap
+    COMMAND scenario_suspended_lock_${exe} shard return heap)
+  set_tests_properties(component.suspended_${exe}_shard_return_heap PROPERTIES TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] exit report skipped: a thread did not release an mlt lock in time\nheap destroyed\n$"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;Summary: ")
+endforeach()
+# FreeLibrary prints the report that waited for the DLL while the lock is held for good.
+add_test(NAME component.suspended_unload COMMAND scenario_delay_load_exit stuck)
+set_tests_properties(component.suspended_unload PROPERTIES TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "^[[]mlt[]] a thread did not release an mlt lock in time[;] printing a snapshot [^\n]*\n.*${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n$"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;Summary: .*Summary: ")
+# No thread is suspended here, so many busy threads must not cost the report.
+add_mlt_scenario(busy_threads_exit SOURCES busy_threads_exit.cpp
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: .* 24 bytes in 1 blocks .*\nSummary: "
+  FAIL_REGEX "report skipped" "printing a snapshot")
+use_lock_holder(scenario_busy_threads_exit)
+add_test(NAME component.busy_threads_exit_one_stack COMMAND scenario_busy_threads_exit one_stack)
+set_tests_properties(component.busy_threads_exit_one_stack PROPERTIES
+  PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] active: .* 24 bytes in 1 blocks .*\nSummary: "
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;report skipped;printing a snapshot")
+set_tests_properties(component.busy_threads_exit component.busy_threads_exit_one_stack
+  PROPERTIES TIMEOUT 60)
+# A thread that never leaves mlt_report costs the exit 10 seconds and the symbols, not the report.
+add_executable(scenario_stuck_report_exit stuck_report_exit.cpp)
+target_link_libraries(scenario_stuck_report_exit PRIVATE mlt::mlt mlt_compile_options)
+add_executable(scenario_stuck_report_exit_dll stuck_report_exit.cpp)
+target_compile_definitions(scenario_stuck_report_exit_dll PRIVATE USER_DLL)
+target_link_libraries(scenario_stuck_report_exit_dll PRIVATE global_plugin mlt::mlt
+  mlt_compile_options)
+foreach(suffix "" _dll)
+  keep_pdb(scenario_stuck_report_exit${suffix})
+  foreach(moment main atexit)
+    set(name component.stuck_report_${moment}${suffix})
+    set(argument "")
+    if(moment STREQUAL atexit)
+      set(argument atexit)
+    endif()
+    add_test(NAME ${name} COMMAND scenario_stuck_report_exit${suffix} ${argument})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 60
+      PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] another thread did not finish mlt_report in time${no_symbols_end}([[]mlt[]] exit report waits for 1 DLL[^\n]*\n)?[[]mlt[]] active: .*\n24,000 bytes in 1 blocks [^\n]*\n    scenario_stuck_report_exit${suffix}.exe[+]0x.*\nSummary: "
+      FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;printing a snapshot;Summary: .*Summary: ")
+  endforeach()
 endforeach()

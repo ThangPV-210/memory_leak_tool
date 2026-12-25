@@ -61,6 +61,10 @@ private:
 // Loads the DLLs DbgHelp needs before another thread can hold a CRT lock that they wait for.
 void preload_dbghelp_imports();
 
+// For the exit: false once a session of another thread has lasted for 10 seconds, which a stopped
+// thread's never ends. From then on every call fails at once.
+bool wait_for_symbol_lock();
+
 // See reclaim_lock; false when a killed thread left the DbgHelp lock held.
 bool reclaim_symbol_lock();
 

@@ -32,7 +32,7 @@ constexpr std::size_t least_full_pipe_size = 60 * 1024;
 constexpr DWORD longest_wait_ms = 30'000;
 constexpr std::string_view exit_report_header = "==== mlt: 2 leak groups, 200,001 blocks, ";
 // Then the report is only the snapshot from before DLL destructors ran.
-constexpr std::string_view killed_thread_notice = "a terminated thread holds an mlt lock";
+constexpr std::string_view killed_thread_notice = "a thread did not release an mlt lock in time";
 
 int failure_count = 0;
 

@@ -26,14 +26,23 @@ struct StatsSnapshot {
 class BlockCounters {
 public:
     void on_alloc(std::size_t size);
-    void on_free() { ++total_frees_; }
+    void on_free() { add_one(total_frees_); }
     void add_to(StatsSnapshot& snapshot) const;
+    // Grows with every call above. Needs no lock, unlike the rest.
+    std::uint64_t change_count() const;
 
     static std::size_t size_bucket(std::size_t size);
 
 private:
-    std::uint64_t total_frees_ = 0;
-    std::uint64_t size_histogram_[size_bucket_count]{};
+    using Counter = std::atomic<std::uint64_t>;
+
+    // Only the lock's owner writes, so this needs no locked instruction.
+    static void add_one(Counter& counter) {
+        counter.store(counter.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    }
+
+    Counter total_frees_{0};
+    Counter size_histogram_[size_bucket_count]{};
 };
 
 // Running total of live bytes. Each thread collects its changes in a stripe and shares them late,
