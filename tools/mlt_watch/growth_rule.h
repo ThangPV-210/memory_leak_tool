@@ -54,7 +54,6 @@ enum class ScanKind { complete, incomplete };
 class GroupHistory {
 public:
     void add(ScanKind kind, const Reading& reading, const GrowthLimits& limits);
-    // The next incomplete scan skips other shards than the last one.
     void forget_incomplete() { incomplete_ = {}; }
 
     GroupState state() const { return state_; }
@@ -110,12 +109,15 @@ public:
     const GroupHistory& history(std::uint32_t stack_id) const { return groups_.at(stack_id); }
 
 private:
+    void forget_incomplete();
+
     GrowthLimits limits_;
     std::uint32_t scan_count_ = 0;
     std::size_t complete_count_ = 0;
     std::size_t incomplete_count_ = 0;
     // Of the last incomplete scan.
     ShardMask incomplete_mask_;
+    std::size_t complete_since_incomplete_ = 0;
     std::uint32_t result_scan_ = 0;
     std::uint32_t latest_scan_ = 0;
     std::unordered_map<std::uint32_t, GroupHistory> groups_;

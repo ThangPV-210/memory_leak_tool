@@ -194,7 +194,8 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
 - **`incomplete` nghĩa là lần quét thiếu khối.** Danh sách khối chia làm 256 phần, mỗi phần một khóa. Phần nào bị khóa
   quá 50 ms thì bị bỏ qua, thường vì có rất nhiều thread cấp phát cùng lúc, hoặc một thread bị tạm dừng trong mlt. Lần
   quét chỉ được so với các lần cùng thiếu đúng những phần đó, nên không sinh ra lần tăng giả, nhưng có thể báo muộn hơn.
-  `mlt_watch` nhớ một dãy cho lần quét đủ và một dãy cho kiểu thiếu gần nhất. Lần quét có thể thiếu bất kỳ khối nào
+  `mlt_watch` nhớ một dãy cho lần quét đủ và một dãy cho kiểu thiếu gần nhất; dãy thiếu bị bỏ khi đã có 3N lần quét đủ
+  liên tiếp sau nó (N của `--samples`). Lần quét có thể thiếu bất kỳ khối nào
   (`this scan may lack any block`) thì không được so với lần nào.
 - **`no result from the last N scans` nghĩa là N lần quét cuối thiếu khối nên không kết luận được.** Tóm tắt ghi kết luận
   cũ là của lần quét nào. Stack đang bị báo lúc đó vẫn là `still growing`, và `at scan` cho biết số sau `now` lấy từ lần

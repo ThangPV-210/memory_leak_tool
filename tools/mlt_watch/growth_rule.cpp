@@ -68,13 +68,15 @@ void GrowthTracker::add_scan(const std::vector<GroupReading>& groups, const Shar
     }
     latest_scan_ = scan_count_;
     const ScanKind kind = missing.none() ? ScanKind::complete : ScanKind::incomplete;
-    if (kind == ScanKind::incomplete && missing != incomplete_mask_) {
-        incomplete_mask_ = missing;
-        incomplete_count_ = 0;
-        unseen_.forget_incomplete();
-        for (auto& [stack_id, history] : groups_) {
-            history.forget_incomplete();
+    if (kind == ScanKind::incomplete) {
+        if (missing != incomplete_mask_) {
+            incomplete_mask_ = missing;
+            forget_incomplete();
         }
+        complete_since_incomplete_ = 0;
+    } else if (++complete_since_incomplete_ == limits_.window_size()) {
+        // Growth from before these scans is old by now.
+        forget_incomplete();
     }
     std::size_t& comparable_count =
         kind == ScanKind::complete ? complete_count_ : incomplete_count_;
@@ -93,6 +95,14 @@ void GrowthTracker::add_scan(const std::vector<GroupReading>& groups, const Shar
         history.add(kind, found != readings.end() ? found->second : nothing, limits_);
     }
     unseen_.add(kind, nothing, limits_);
+}
+
+void GrowthTracker::forget_incomplete() {
+    incomplete_count_ = 0;
+    unseen_.forget_incomplete();
+    for (auto& [stack_id, history] : groups_) {
+        history.forget_incomplete();
+    }
 }
 
 std::vector<std::uint32_t> GrowthTracker::stacks_in(GroupState state) const {

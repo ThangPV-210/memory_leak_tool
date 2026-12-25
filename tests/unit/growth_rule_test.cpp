@@ -309,6 +309,45 @@ TEST(GrowthTracker, OtherMissingShardsStartTheirSeriesAgain) {
     EXPECT_GT(scans.tracker.scan_count(), scans.tracker.needed_scan_count());
 }
 
+TEST(GrowthTracker, OldIncompleteScansAreForgotten) {
+    Scans scans;
+    const ShardMask missing = mask_of({5});
+    for (std::uint64_t blocks = 1; blocks <= 8; ++blocks) {
+        scans.add(blocks * 100, missing);
+    }
+    for (int scan = 0; scan < 191; ++scan) {
+        scans.add(900);
+    }
+    scans.add(900, missing);
+    EXPECT_EQ(scans.state(), GroupState::never_reported);
+    EXPECT_EQ(scans.tracker.scans_since_result(), 1u);
+}
+
+TEST(GrowthTracker, IncompleteScansAreKeptUntilNineCompleteOnesFollow) {
+    const ShardMask missing = mask_of({5});
+    for (const int complete_count : {8, 9}) {
+        Scans scans;
+        for (std::uint64_t blocks = 1; blocks <= 8; ++blocks) {
+            scans.add(blocks * 100, missing);
+        }
+        for (int scan = 0; scan < complete_count; ++scan) {
+            scans.add(900);
+        }
+        scans.add(900, missing);
+        EXPECT_EQ(scans.state(),
+                  complete_count == 8 ? GroupState::growing : GroupState::never_reported);
+    }
+}
+
+TEST(GrowthTracker, CompleteScansInBetweenDoNotDropTheIncompleteOnes) {
+    Scans scans;
+    for (std::uint64_t blocks = 0; blocks < 9; ++blocks) {
+        scans.add(900);
+        scans.add(blocks * 100, mask_of({5}));
+    }
+    EXPECT_EQ(scans.state(), GroupState::growing);
+}
+
 TEST(GrowthTracker, CountsTheScansSinceTheLastResult) {
     Scans scans;
     for (std::uint64_t blocks = 0; blocks < 9; ++blocks) {
