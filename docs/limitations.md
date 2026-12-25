@@ -194,6 +194,8 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   hỏng.
 - **Leak đã ngừng tăng trước khi thoát không làm `--fail-on-growth` hỏng.** Cờ này chỉ xét lần quét định kỳ cuối cùng
   trước khi chương trình bắt đầu thoát. Khối còn sót lại thì do báo cáo lúc thoát của mlt bắt.
+- **`--samples` lớn thì `mlt_watch` tốn bộ nhớ hơn.** Ở mức tối đa 100, mỗi call stack tốn khoảng 14 KB khi cả hai dãy số
+  đo (lần quét đủ và lần quét thiếu khối) đều đầy.
 - **Mỗi call stack được xét riêng.** Leak rải đều qua rất nhiều stack thì từng stack có thể tăng quá chậm để bị báo.
 - **Lần quét không phải ảnh chụp tại một thời điểm.** Khối được realloc đúng lúc quét có thể được đếm hai lần hoặc không
   được đếm.
