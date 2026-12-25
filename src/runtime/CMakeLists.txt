@@ -45,7 +45,8 @@ add_library(mlt SHARED
   release_check.cpp
   report.cpp
   static_modules.cpp
-  symbols.cpp)
+  symbols.cpp
+  watch_collector.cpp)
 add_library(mlt::mlt ALIAS mlt)
 target_include_directories(mlt PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_compile_definitions(mlt PRIVATE MLT_BUILDING_DLL)

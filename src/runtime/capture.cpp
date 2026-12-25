@@ -74,15 +74,7 @@ std::uint32_t capture_stack(const void* caller) {
     return stack_id;
 }
 
-std::uint32_t stack_count() {
-    if (depot == nullptr) {
-        return 0;
-    }
-    AcquireSRWLockShared(&depot_lock);
-    const std::uint32_t count = depot->size();
-    ReleaseSRWLockShared(&depot_lock);
-    return count;
-}
+std::uint32_t stack_count() { return depot == nullptr ? 0 : depot->size(); }
 
 std::uint32_t copy_stack(std::uint32_t stack_id, const void** frames, std::uint32_t capacity) {
     if (depot == nullptr) {

@@ -176,6 +176,41 @@ function(use_lock_holder target)
   target_compile_definitions(${target} PRIVATE MLT_SHARD_BITS=${registry_shard_bits})
 endfunction()
 
+# watch_host takes the place of mlt_watch: it starts watch_app and checks the frames of its mlt.dll.
+add_executable(watch_host watch_host.cpp ${PROJECT_SOURCE_DIR}/tools/mlt_watch/watched_program.cpp)
+target_include_directories(watch_host PRIVATE ${PROJECT_SOURCE_DIR}/tools/mlt_watch)
+target_link_libraries(watch_host PRIVATE mlt_core mlt_compile_options)
+add_executable(scenario_watch_app watch_app.cpp)
+target_link_libraries(scenario_watch_app PRIVATE mlt::mlt mlt_compile_options)
+use_lock_holder(scenario_watch_app)
+keep_pdb(scenario_watch_app)
+function(add_watch_test name app_mode app_ms pass_regex)
+  add_test(NAME component.watch_${name}
+    COMMAND watch_host ${name} $<TARGET_FILE:scenario_watch_app> ${app_mode} ${app_ms})
+  # A pass regex makes CTest ignore the exit code, but HOST OK comes last and only without a failure.
+  set_tests_properties(component.watch_${name} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${pass_regex}" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;HOST FAIL")
+endfunction()
+set(watch_app_report "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, [^\n]*\n[^\n]*[\\/]watch_app.cpp[(][0-9]+[)]: warning MLT001: .*\nSummary: [^\n]*\n")
+add_watch_test(frames grow 1500 "${watch_app_report}HOST OK\n")
+add_watch_test(reader_gone grow 800 "${watch_app_report}HOST OK\n")
+add_watch_test(reader_stuck grow 1500 "${watch_app_report}HOST OK\n")
+add_watch_test(locked_shard locked_shard 1500 "SCENARIO OK\nHOST OK\n")
+add_test(NAME component.watch_not_requested COMMAND scenario_watch_app unwatched)
+set_tests_properties(component.watch_not_requested PROPERTIES
+  PASS_REGULAR_EXPRESSION "^${watch_app_report}$" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+add_test(NAME component.watch_no_pipe COMMAND scenario_watch_app unwatched)
+set_tests_properties(component.watch_no_pipe PROPERTIES
+  ENVIRONMENT "MLT_WATCH_PIPE=mlt_watch_test_without_pipe"
+  PASS_REGULAR_EXPRESSION "^[[]mlt[]] cannot reach mlt_watch, so it does not follow this program\n${watch_app_report}$"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+# mlt.dll is loaded at runtime here, so nothing starts the thread for mlt_watch.
+add_test(NAME component.watch_late_load COMMAND scenario_dynamic_unload)
+set_tests_properties(component.watch_late_load PROPERTIES
+  ENVIRONMENT "MLT_WATCH_PIPE=mlt_watch_test_without_pipe"
+  PASS_REGULAR_EXPRESSION "^[[]mlt[]] mlt_watch cannot follow this program: the exe must link mlt and load mlt.dll when it starts\n(.*\n)?SCENARIO OK\n.*\nSummary: "
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+
 # ExitProcess kills a worker that holds an mlt lock, so the snapshot replaces the exit report.
 # The plugin prints SCENARIO OK after its destructor malloced and freed through the orphaned lock.
 # The plugin that imports mlt.dll detaches before it, the other one after it.

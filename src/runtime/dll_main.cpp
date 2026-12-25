@@ -90,6 +90,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&DllMain), &pinned)) {
             mlt::runtime::initialize(instance);
+            if (mlt::runtime::runtime_state().is_active) {
+                mlt::runtime::warn_if_unwatchable(reserved == nullptr);
+            }
         }
     } else if (reason == DLL_PROCESS_DETACH && reserved != nullptr) {
         // Pinned, so detach means process exit; prints when the exit report never ran.

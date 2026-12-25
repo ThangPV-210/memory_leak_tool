@@ -23,6 +23,7 @@
 #include "runtime/shutdown_lock.h"
 #include "runtime/static_modules.h"
 #include "runtime/symbols.h"
+#include "runtime/watch_collector.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -1211,6 +1212,15 @@ void prepare_at_start() {
     const ReentryGuard guard;
     if (runtime_state().is_active) {
         preload_dbghelp_imports();
+        start_watch_collector();
+    }
+}
+
+void warn_if_unwatchable(bool is_loaded_late) {
+    if (is_watch_requested() && (is_loaded_late || !exe_has_exit_hook())) {
+        write_stderr(
+            "[mlt] mlt_watch cannot follow this program: the exe must link mlt and load mlt.dll "
+            "when it starts\n");
     }
 }
 
