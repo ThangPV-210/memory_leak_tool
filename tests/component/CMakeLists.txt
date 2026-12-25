@@ -1312,6 +1312,9 @@ foreach(work setlocale printf allocate)
     PASS_REGULAR_EXPRESSION "REPEAT OK"
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9];other threads freed;printing a snapshot")
 endforeach()
+# Any CRT frees the stream at exit while the thread still prints, with or without mlt.
+set_tests_properties(component.static_crt_busy_printf PROPERTIES
+  ENVIRONMENT "REPEAT_EXIT_CRT_CRASHES=1")
 # Without the exit object the exe tells mlt of its end only through its own import of ExitProcess.
 # A call that is still counted there would cost one second.
 foreach(scenario static_crt_busy_exit windows_dll_end_process)
@@ -1328,6 +1331,13 @@ add_test(NAME component.static_crt_end_busy
 set_tests_properties(component.static_crt_end_busy PROPERTIES TIMEOUT 90
   PASS_REGULAR_EXPRESSION "REPEAT OK"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9];provisional;printing a snapshot;skipped")
+# A debug CRT clears its heap handle and deletes its locks while other threads still use them.
+add_library(static_crt_fls_plugin SHARED static_crt_fls_plugin.cpp)
+target_link_libraries(static_crt_fls_plugin PRIVATE mlt_compile_options)
+use_static_crt(static_crt_fls_plugin)
+add_mlt_scenario(static_crt_closing SOURCES static_crt_closing.cpp LIBRARIES static_crt_fls_plugin
+  STATIC_CRT
+  PASS_REGEX "SCENARIO OK\n.*==== mlt: 0 leak groups, 0 blocks, 0 bytes ====\n" FAIL_REGEX "MLT00[2-9]")
 # The lock holder knows a block by the address that malloc returns, so not in a debug CRT.
 use_lock_holder(scenario_windows_dll_end_process_no_object_mt)
 foreach(end return exit)

@@ -8,6 +8,18 @@
   lock stays taken for 50 ms, and its result says so. No report uses it yet
 - `bench_scan` (`MLT_BUILD_BENCH`) times that scan and how long it holds each shard; see `docs/perf.md`
 
+### Fixed
+
+- A `/MTd` exe without mlt's exit object crashed (`0xc0000005`) at exit while another thread still used
+  `malloc` and `free`: in 92 of 400 exits, and in 587 of 700 when the parent process turns Windows' error
+  dialogs off. Once the debug CRT starts to close, mlt uses the process heap in place of the handle that the CRT
+  cleared, and keeps the CRT's locks from being deleted. Now 0 of 400 and 0 of 700. An exe with a static CRT
+  that calls `FlsFree` itself sets this off too; see `docs/limitations.md`
+
+### Changed
+
+- mlt.dll takes about 0.7 ms longer to load, in every program, to have less to do at exit
+
 ## [0.0.1-beta] - 2026-12-24
 
 ### Known limitations
