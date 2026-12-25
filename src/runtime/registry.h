@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 
@@ -12,6 +13,9 @@
 #include "core/stats.h"
 
 namespace mlt::runtime {
+
+constexpr unsigned shard_bits = 8;
+constexpr std::size_t shard_count = std::size_t{1} << shard_bits;
 
 // Creates the private heap and the shard tables; must run before any hook.
 bool init_registry();
@@ -67,17 +71,26 @@ void for_each_block(BlockVisitor visit, void* context);
 
 struct ScanResult {
     bool stopped_early = false;
-    std::size_t skipped_shards = 0;
+    // Blocks went unrecorded after an exiting thread gave up an mlt lock.
+    bool lost_records = false;
+    std::bitset<shard_count> skipped_shards;
 
-    bool is_complete() const { return !stopped_early && skipped_shards == 0; }
+    bool is_complete() const { return !stopped_early && !lost_records && skipped_shards.none(); }
 };
 
 // Long enough for a preempted lock holder to run again.
 constexpr ULONGLONG default_shard_wait_ms = 50;
-// Like for_each_block, but looks at stop_requested before each shard and skips a shard whose lock
-// stays taken for shard_wait_ms. visit runs under that lock, so it must not call Windows.
+// Once a scan has waited this long in all, it tries every later lock only once.
+constexpr ULONGLONG default_scan_wait_ms = 1000;
+// Like for_each_block, but ends soon after stop_requested is set, also while it waits for a lock,
+// and skips a shard whose lock stays taken for shard_wait_ms. visit runs under that lock, so it
+// must not call Windows, malloc or free, nor anything here that takes a shard lock. Even a complete
+// scan is no snapshot: a block that is reallocated meanwhile may be seen twice or not at all. A
+// thread killed inside the scan leaves the lock held, and the exit report is lost, so stop the scan
+// and wait for its end before the process exits.
 ScanResult scan_blocks(BlockVisitor visit, void* context, const std::atomic<bool>& stop_requested,
-                       ULONGLONG shard_wait_ms = default_shard_wait_ms);
+                       ULONGLONG shard_wait_ms = default_shard_wait_ms,
+                       ULONGLONG scan_wait_ms = default_scan_wait_ms);
 
 // See reclaim_lock; false when any shard lock is held.
 bool reclaim_registry_locks();
@@ -86,5 +99,7 @@ bool reclaim_registry_locks();
 bool wait_for_registry_locks(ULONGLONG deadline);
 
 core::StatsSnapshot stats_snapshot();
+// The same with the limits of scan_blocks; allocations and frees of a skipped shard are missing.
+ScanResult scan_stats(core::StatsSnapshot& snapshot, const std::atomic<bool>& stop_requested);
 
 }  // namespace mlt::runtime

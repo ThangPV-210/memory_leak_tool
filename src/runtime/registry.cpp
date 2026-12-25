@@ -17,9 +17,6 @@ namespace mlt::runtime {
 
 namespace {
 
-constexpr unsigned shard_bits = 8;
-constexpr std::size_t shard_count = std::size_t{1} << shard_bits;
-
 // One cache line apart, so threads on different shards never share a line.
 struct alignas(64) Shard {
     SRWLOCK lock = SRWLOCK_INIT;
@@ -45,6 +42,34 @@ void heap_deallocate(void* ptr, void*) { HeapFree(private_heap, 0, ptr); }
 Shard& shard_of(const void* ptr) {
     const std::uint64_t hash = core::mix64(reinterpret_cast<std::uintptr_t>(ptr));
     return shards[hash >> (64 - shard_bits)];
+}
+
+template <class Visitor>
+ScanResult scan_shards(const std::atomic<bool>& stop_requested, ULONGLONG shard_wait_ms,
+                       ULONGLONG scan_wait_ms, Visitor visit) {
+    ScanResult result;
+    ULONGLONG wait_left = scan_wait_ms;
+    for (std::size_t index = 0; index < shard_count; ++index) {
+        if (stop_requested) {
+            result.stopped_early = true;
+            break;
+        }
+        Shard& shard = shards[index];
+        const ULONGLONG wait_start = GetTickCount64();
+        const ULONGLONG longest_wait = shard_wait_ms < wait_left ? shard_wait_ms : wait_left;
+        const bool is_locked =
+            try_lock_shared_until(shard.lock, wait_start + longest_wait, stop_requested);
+        const ULONGLONG waited = GetTickCount64() - wait_start;
+        wait_left -= waited < wait_left ? waited : wait_left;
+        if (!is_locked) {
+            result.skipped_shards[index] = true;
+            continue;
+        }
+        visit(shard);
+        ReleaseSRWLockShared(&shard.lock);
+    }
+    result.lost_records = lock_orphaned;
+    return result;
 }
 
 }  // namespace
@@ -215,23 +240,11 @@ void for_each_block(BlockVisitor visit, void* context) {
 }
 
 ScanResult scan_blocks(BlockVisitor visit, void* context, const std::atomic<bool>& stop_requested,
-                       ULONGLONG shard_wait_ms) {
-    ScanResult result;
-    for (std::size_t index = 0; index < shard_count; ++index) {
-        if (stop_requested) {
-            result.stopped_early = true;
-            break;
-        }
-        Shard& shard = shards[index];
-        if (!try_lock_shared_until(shard.lock, GetTickCount64() + shard_wait_ms)) {
-            ++result.skipped_shards;
-            continue;
-        }
+                       ULONGLONG shard_wait_ms, ULONGLONG scan_wait_ms) {
+    return scan_shards(stop_requested, shard_wait_ms, scan_wait_ms, [&](const Shard& shard) {
         shard.table.for_each(
             [&](const void* ptr, const core::AllocRecord& record) { visit(ptr, record, context); });
-        ReleaseSRWLockShared(&shard.lock);
-    }
-    return result;
+    });
 }
 
 bool reclaim_registry_locks() {
@@ -262,6 +275,15 @@ core::StatsSnapshot stats_snapshot() {
     }
     live_bytes.add_to(snapshot);
     return snapshot;
+}
+
+ScanResult scan_stats(core::StatsSnapshot& snapshot, const std::atomic<bool>& stop_requested) {
+    snapshot = {};
+    const ScanResult result =
+        scan_shards(stop_requested, default_shard_wait_ms, default_scan_wait_ms,
+                    [&](const Shard& shard) { shard.counters.add_to(snapshot); });
+    live_bytes.add_to(snapshot);
+    return result;
 }
 
 }  // namespace mlt::runtime

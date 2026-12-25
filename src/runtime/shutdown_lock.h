@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <atomic>
+
 namespace mlt::runtime {
 
 // Call only once every other thread is gone; false when a killed thread holds the lock.
@@ -25,10 +27,11 @@ inline bool try_lock_until(SRWLOCK& lock, ULONGLONG deadline) {
     return true;
 }
 
-// The same in shared mode.
-inline bool try_lock_shared_until(SRWLOCK& lock, ULONGLONG deadline) {
+// The same in shared mode; also gives up once stop_requested is set.
+inline bool try_lock_shared_until(SRWLOCK& lock, ULONGLONG deadline,
+                                  const std::atomic<bool>& stop_requested) {
     while (!TryAcquireSRWLockShared(&lock)) {
-        if (GetTickCount64() >= deadline) {
+        if (stop_requested || GetTickCount64() >= deadline) {
             return false;
         }
         Sleep(1);
