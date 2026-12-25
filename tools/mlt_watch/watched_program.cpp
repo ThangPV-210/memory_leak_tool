@@ -138,7 +138,7 @@ ReadStatus WatchedProgram::read_frame(Frame& frame, DWORD timeout_ms) {
         if (partial_.size() >= sizeof(header)) {
             std::memcpy(&header, partial_.data(), sizeof(header));
             if (header.payload_size > core::max_watch_payload_size) {
-                return ReadStatus::closed;
+                return ReadStatus::invalid;
             }
             wanted_size += header.payload_size;
             if (partial_.size() == wanted_size) {

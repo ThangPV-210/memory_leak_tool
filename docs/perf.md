@@ -162,3 +162,13 @@ bằng bản đầu của `bench_alloc`, một lượt, lấy vòng nhanh nhất
 ```bash
 ./build-bench/bin/Release/bench_scan.exe
 ```
+
+## Khi chạy qua mlt_watch
+
+`bench_alloc` Release chạy thẳng và chạy qua `mlt_watch --interval 1`, xen kẽ 7 cặp, mỗi lượt khoảng 40 giây và 36 đến 52
+lần quét. Đo ngày 25/12/2026, trên máy có việc khác chạy cùng nên chỉ dùng để so hai cột. So trung vị của phần có mlt:
+
+- Trung vị của 7 cặp: **-0,9%** (từng cặp từ -2,7% đến +0,2%), tức là không thấy chậm đi.
+- Từng ca của bảng: chậm nhất là +2,0% (4096 B, 4 thread).
+- `bench_alloc` chỉ giữ vài trăm tới một nghìn khối sống nên mỗi lần quét rất ngắn. Khi có nhiều khối, thời gian giữ khóa
+  của từng shard ở mục trên mới là phần đáng kể.

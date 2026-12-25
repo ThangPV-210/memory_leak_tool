@@ -30,6 +30,7 @@ endif()
 add_subdirectory(src/core)
 add_subdirectory(src/runtime)
 add_subdirectory(src/new)
+add_subdirectory(tools/mlt_watch)
 
 if(MLT_INSTALL)
   include(cmake/mlt_install.cmake)

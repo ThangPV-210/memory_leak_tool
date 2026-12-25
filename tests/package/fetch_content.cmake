@@ -6,6 +6,8 @@ run_without_warnings("${CMAKE_COMMAND}" -S "${source_dir}/examples/basic" -B "${
 run_without_warnings("${CMAKE_COMMAND}" --build "${work_dir}" --config ${config})
 check_no_pdb_directory("${work_dir}/${config}/mlt.dll")
 check_basic_report("${work_dir}/${config}/basic.exe")
+file(GLOB_RECURSE watch_exe "${work_dir}/mlt_watch.exe")
+check_basic_watch("${watch_exe}" "${work_dir}/${config}/basic.exe")
 
 # With MLT_INSTALL the parent installs mlt too, and both keep their own LICENSE.
 run_without_warnings("${CMAKE_COMMAND}" -S "${source_dir}/examples/basic" -B "${work_dir}"

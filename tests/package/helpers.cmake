@@ -33,6 +33,14 @@ function(check_basic_report basic_exe)
   endif()
 endfunction()
 
+# The program ends long before the first scan, but its mlt.dll has connected by then.
+function(check_basic_watch watch_exe basic_exe)
+  run("${watch_exe}" "${basic_exe}")
+  if(NOT run_output MATCHES "Summary: 32 bytes leaked.*[[]mlt watch[]] summary: not enough data, ")
+    message(FATAL_ERROR "unexpected output of mlt_watch:\n${run_output}")
+  endif()
+endfunction()
+
 # Release builds without debug info name no PDB at all.
 function(check_no_pdb_directory dll)
   file(STRINGS "${dll}" pdb_path REGEX "[\\/]mlt[.]pdb")

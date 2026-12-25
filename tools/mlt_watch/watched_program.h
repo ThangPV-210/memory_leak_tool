@@ -18,8 +18,10 @@ struct Frame {
 enum class ReadStatus {
     frame,
     timed_out,
-    // The program ended or stopped sending, or sent something that is no frame.
+    // The program ended or closed its end of the pipe.
     closed,
+    // What came is no frame.
+    invalid,
 };
 
 class UniqueHandle {

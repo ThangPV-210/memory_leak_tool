@@ -7,6 +7,7 @@ add_library(mlt_core STATIC
   freed_table.cpp
   heap_table.cpp
   late_drops.cpp
+  library_code.cpp
   option_parser.cpp
   ptr_table.cpp
   raw_allocator.cpp

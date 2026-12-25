@@ -177,9 +177,8 @@ function(use_lock_holder target)
 endfunction()
 
 # watch_host takes the place of mlt_watch: it starts watch_app and checks the frames of its mlt.dll.
-add_executable(watch_host watch_host.cpp ${PROJECT_SOURCE_DIR}/tools/mlt_watch/watched_program.cpp)
-target_include_directories(watch_host PRIVATE ${PROJECT_SOURCE_DIR}/tools/mlt_watch)
-target_link_libraries(watch_host PRIVATE mlt_core mlt_compile_options)
+add_executable(watch_host watch_host.cpp)
+target_link_libraries(watch_host PRIVATE mlt_watch_core mlt_compile_options)
 add_executable(scenario_watch_app watch_app.cpp exit_timer.cpp)
 target_link_libraries(scenario_watch_app PRIVATE mlt::mlt mlt_compile_options)
 use_lock_holder(scenario_watch_app)
@@ -273,6 +272,126 @@ set_tests_properties(component.watch_late_load PROPERTIES
   ENVIRONMENT "MLT_WATCH_PIPE=mlt_watch_test_without_pipe"
   PASS_REGULAR_EXPRESSION "^[[]mlt[]] mlt_watch cannot follow this program: the exe must link mlt and load mlt.dll when it starts\n(.*\n)?SCENARIO OK\n.*\nSummary: "
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+
+# Runs mlt_watch itself with short intervals; the wrapper checks its exit code and its lines.
+add_executable(scenario_watch_growth watch_growth.cpp)
+target_link_libraries(scenario_watch_growth PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_watch_growth)
+function(add_mlt_watch_test name)
+  cmake_parse_arguments(PARSE_ARGV 1 watch "" "EXIT_CODE;EXPECTED;REJECTED;OUT_FILE" "COMMAND")
+  list(JOIN watch_COMMAND "|" command)
+  add_test(NAME component.mlt_watch_${name}
+    COMMAND ${CMAKE_COMMAND} "-Dcommand=$<TARGET_FILE:mlt_watch>|${command}"
+            -Dexpected_exit_code=${watch_EXIT_CODE} "-Dexpected=${watch_EXPECTED}"
+            "-Drejected=${watch_REJECTED}" "-Dout_file=${watch_OUT_FILE}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_mlt_watch.cmake)
+endfunction()
+set(growth_app $<TARGET_FILE:scenario_watch_growth>)
+set(watch_clock "[[]mlt watch [0-9][0-9]:[0-9][0-9][]]")
+set(leak_line "[A-Za-z]:[^\n]*[\\/]watch_growth.cpp[(]18[)]: ")
+set(leak_growth "[+][0-9,]+ blocks, [+][0-9,]+ bytes over 9 scans [(][0-9.]+ s[)], now [0-9,]+ blocks, [0-9,]+ bytes\n    watch_growth.cpp[(]18[)] [^\n]*leak_block <- watch_growth.cpp[(][0-9]+[)] main\n")
+set(growth_out_file ${CMAKE_CURRENT_BINARY_DIR}/mlt_watch_$<CONFIG>.txt)
+add_mlt_watch_test(growth EXIT_CODE 1 OUT_FILE ${growth_out_file}
+  COMMAND --interval-ms 200 --fail-on-growth --out ${growth_out_file} ${growth_app} leak 3000 0
+  EXPECTED "${watch_clock} not enough data yet: scan 1 of the 10 needed\n.*${watch_clock} 1 growing leak\n${leak_line}warning MLT006: ${leak_growth}.*[[]mlt watch[]] summary: 1 growing leak in the last of [0-9]+ scans\n${leak_line}warning MLT006: still growing: ${leak_growth}[[]mlt watch[]] last totals: "
+  REJECTED "MLT006[^\n]*\n[^\n]*(fill_cache|make_steady_blocks)|before the program reported")
+add_mlt_watch_test(no_growth EXIT_CODE 0
+  COMMAND --interval-ms 200 --fail-on-growth ${growth_app} cache 3000 0
+  EXPECTED "${watch_clock} no growing leaks\n.*[[]mlt watch[]] summary: no growing leaks in the last of [0-9]+ scans\n"
+  REJECTED "MLT006")
+add_mlt_watch_test(program_code EXIT_CODE 7
+  COMMAND --interval-ms 200 --fail-on-growth ${growth_app} leak 3000 7
+  EXPECTED "summary: 1 growing leak")
+add_mlt_watch_test(growth_allowed EXIT_CODE 0
+  COMMAND --interval-ms 200 ${growth_app} leak 3000 0
+  EXPECTED "summary: 1 growing leak")
+add_mlt_watch_test(too_short EXIT_CODE 0
+  COMMAND --interval-ms 200 --fail-on-growth ${growth_app} leak 500 0
+  EXPECTED "summary: not enough data, the program ended after [0-3] scans? of the 10 needed"
+  REJECTED "no growing leaks")
+add_mlt_watch_test(locked_shard EXIT_CODE 0
+  COMMAND --interval-ms 200 $<TARGET_FILE:scenario_watch_app> locked_shard 1500
+  EXPECTED "${watch_clock} [^\n]* [(]incomplete: 1 of 256 parts of the block list stayed locked[)]\n.*SCENARIO OK")
+# The program as typed in a shell: relative, with a slash and no ".exe".
+add_mlt_watch_test(typed_path EXIT_CODE 0
+  COMMAND $<CONFIG>/$<TARGET_FILE_BASE_NAME:scenario_watch_growth> leak 200 0
+  EXPECTED "summary: not enough data, ")
+set_tests_properties(component.mlt_watch_typed_path PROPERTIES
+  WORKING_DIRECTORY $<TARGET_FILE_DIR:scenario_watch_growth>/..)
+add_mlt_watch_test(without_mlt EXIT_CODE 125 COMMAND ${CMAKE_COMMAND} -E true
+  EXPECTED "[[]mlt watch[]] error: mlt never started in the program" REJECTED "no growing leaks")
+add_mlt_watch_test(without_mlt_program_code EXIT_CODE 1 COMMAND ${CMAKE_COMMAND} -E false
+  EXPECTED "[[]mlt watch[]] error: mlt never started in the program")
+# Sends frames of its own in place of mlt.dll, 12 even scans and then what the test is about.
+add_executable(watch_fake_app watch_fake_app.cpp)
+target_link_libraries(watch_fake_app PRIVATE mlt_watch_core mlt_compile_options)
+function(add_bad_data_test name exit_code app_mode app_exit_code error)
+  add_mlt_watch_test(${name} EXIT_CODE ${exit_code}
+    COMMAND --fail-on-growth $<TARGET_FILE:watch_fake_app> ${app_mode} ${app_exit_code}
+    EXPECTED "no growing leaks\n[[]mlt watch[]] error: ${error}, so there is no result\n"
+    REJECTED "summary")
+endfunction()
+set(unreadable "the program sent data that mlt_watch cannot read")
+foreach(mode unknown_frame huge_frame short_stats cut_scan)
+  add_bad_data_test(${mode} 125 ${mode} 0 "${unreadable}")
+endforeach()
+add_bad_data_test(unknown_frame_program_code 7 unknown_frame 7 "${unreadable}")
+add_bad_data_test(closed_pipe 125 closed_pipe 0
+  "the program stopped sending data while it still runs")
+add_mlt_watch_test(no_exit_frame EXIT_CODE 0
+  COMMAND --fail-on-growth $<TARGET_FILE:watch_fake_app> no_exit_frame 0
+  EXPECTED "summary: no growing leaks in the last of 12 scans\n[[]mlt watch[]] last totals: 5 live blocks, [^\n]*\n[[]mlt watch[]] note: these numbers end before the program reported its exit\n"
+  REJECTED "error")
+# The 12 even scans give a result, the short scans after them do not.
+function(add_lost_data_test name exit_code app_mode app_exit_code)
+  cmake_parse_arguments(PARSE_ARGV 4 lost "" "EXPECTED;REJECTED" "OPTIONS")
+  add_mlt_watch_test(${name} EXIT_CODE ${exit_code}
+    COMMAND ${lost_OPTIONS} $<TARGET_FILE:watch_fake_app> ${app_mode} ${app_exit_code}
+    EXPECTED "[[]mlt watch[]] summary: no result from the last ${lost_EXPECTED}"
+    REJECTED "${lost_REJECTED}")
+endfunction()
+set(cannot_tell "[[]mlt watch[]] error: too many of the last scans were incomplete")
+foreach(mode any_block_lost other_shards_lost)
+  add_lost_data_test(${mode} 125 ${mode} 0 OPTIONS --fail-on-growth
+    EXPECTED "28 scans. scan 12 had 0 growing leaks\n.*${cannot_tell}" REJECTED "in the last of")
+endforeach()
+add_lost_data_test(any_block_lost_program_code 7 any_block_lost 7 OPTIONS --fail-on-growth
+  EXPECTED "28 scans" REJECTED "error")
+add_lost_data_test(any_block_lost_allowed 0 any_block_lost 0
+  EXPECTED "28 scans" REJECTED "error")
+add_lost_data_test(one_short_scan 0 one_short_scan 0 OPTIONS --fail-on-growth
+  EXPECTED "1 scan. scan 12 had 0 growing leaks\n" REJECTED "error")
+add_lost_data_test(growth_then_any_block_lost 1 growth_then_any_block_lost 0
+  OPTIONS --fail-on-growth
+  EXPECTED "28 scans. scan 12 had 1 growing leak\n[^\n]*warning MLT006: still growing: [^\n]*, now 1,200 blocks, 19,200 bytes at scan 12\n"
+  REJECTED "error")
+add_mlt_watch_test(other_version EXIT_CODE 125
+  COMMAND $<TARGET_FILE:watch_fake_app> other_version 0
+  EXPECTED "[[]mlt watch[]] error: the mlt.dll of the program is of another version"
+  REJECTED "summary")
+set(handles_out_file ${CMAKE_CURRENT_BINARY_DIR}/mlt_watch_handles_$<CONFIG>.txt)
+add_mlt_watch_test(out_file_not_inherited EXIT_CODE 0
+  COMMAND --out ${handles_out_file} $<TARGET_FILE:watch_fake_app> list_files 0
+  EXPECTED "FAKE APP: [0-9]+ files open\n" REJECTED "mlt_watch_handles_")
+# A directory has the name of the program without ".exe".
+set(twin_directory ${CMAKE_CURRENT_BINARY_DIR}/twin_$<CONFIG>)
+add_custom_command(TARGET watch_fake_app POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${twin_directory}/app
+  COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:watch_fake_app> ${twin_directory}/app.exe)
+add_mlt_watch_test(directory_beside_program EXIT_CODE 0
+  COMMAND ${twin_directory}/app no_exit_frame 0 EXPECTED "summary: no growing leaks")
+add_mlt_watch_test(no_program EXIT_CODE 125 COMMAND mlt_watch_test_no_such_program
+  EXPECTED "[[]mlt watch[]] error: cannot run mlt_watch_test_no_such_program, Windows error 2\n")
+add_mlt_watch_test(bad_option EXIT_CODE 125 COMMAND --interval 0 ${growth_app}
+  EXPECTED "[[]mlt watch[]] error: invalid value '0' for --interval\nusage: ")
+add_executable(watch_killer watch_killer.cpp)
+target_link_libraries(watch_killer PRIVATE mlt_compile_options)
+add_test(NAME component.mlt_watch_killed
+  COMMAND watch_killer kill $<TARGET_FILE:mlt_watch> $<TARGET_FILE:scenario_watch_app>)
+add_test(NAME component.mlt_watch_interrupted
+  COMMAND watch_killer interrupt $<TARGET_FILE:mlt_watch> $<TARGET_FILE:scenario_watch_app>)
+set_tests_properties(component.mlt_watch_killed component.mlt_watch_interrupted PROPERTIES
+  PASS_REGULAR_EXPRESSION "KILLER OK" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;KILLER FAIL")
 
 # ExitProcess kills a worker that holds an mlt lock, so the snapshot replaces the exit report.
 # The plugin prints SCENARIO OK after its destructor malloced and freed through the orphaned lock.

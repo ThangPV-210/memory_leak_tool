@@ -29,7 +29,7 @@ endif()
 # The package must keep working without the source and build trees.
 # mlt_lifetime.lib is left out: cl always records the path of its .obj, which no tool reads back.
 file(GLOB_RECURSE package_files "${prefix}/*.cmake" "${prefix}/*.h" "${prefix}/*.dll"
-  "${prefix}/*.lib")
+  "${prefix}/*.exe" "${prefix}/*.lib")
 list(FILTER package_files EXCLUDE REGEX "/mlt_lifetime[.]lib$")
 foreach(package_file IN LISTS package_files)
   file(STRINGS "${package_file}" lines)
@@ -87,3 +87,6 @@ foreach(config IN ITEMS Debug Release RelWithDebInfo MinSizeRel Profile)
 endforeach()
 check_basic_report("${basic_dir}/Debug/basic.exe")
 check_basic_report("${basic_dir}/Release/basic.exe")
+foreach(config IN ITEMS Debug Release)
+  check_basic_watch("${prefix}/bin/${config}/mlt_watch.exe" "${basic_dir}/${config}/basic.exe")
+endforeach()
