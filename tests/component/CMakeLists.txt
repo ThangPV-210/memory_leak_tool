@@ -1479,17 +1479,20 @@ target_link_libraries(scenario_static_crt_busy_exit PRIVATE global_plugin mlt::m
 use_static_crt(scenario_static_crt_busy_exit)
 keep_pdb(scenario_static_crt_busy_exit)
 add_executable(repeat_exit repeat_exit.cpp)
-target_link_libraries(repeat_exit PRIVATE mlt_compile_options)
+target_link_libraries(repeat_exit PRIVATE mlt_compile_options dbghelp)
+target_compile_definitions(repeat_exit PRIVATE
+  BUSY_EXIT_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/static_crt_busy_exit.cpp")
 foreach(work setlocale printf allocate)
   # The debug CRT itself can crash when another thread uses it during exit, with or without mlt.
   set(configurations Debug Release RelWithDebInfo MinSizeRel)
   if(NOT work STREQUAL "allocate")
     list(REMOVE_ITEM configurations Debug)
   endif()
-  set(expected "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====")
-  # Here Windows often ends the process early, for the locale lock that the killed thread owns.
-  if(work STREQUAL "setlocale")
-    set(expected "busy")
+  # The killed thread can leave what it holds in the report. With setlocale Windows also often ends
+  # the process early, for the locale lock that the thread owns.
+  set(expected "busy")
+  if(work STREQUAL "printf")
+    set(expected "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====")
   endif()
   add_test(NAME component.static_crt_busy_${work}
     COMMAND repeat_exit 5 1500 "${expected}"
@@ -1498,7 +1501,30 @@ foreach(work setlocale printf allocate)
   set_tests_properties(component.static_crt_busy_${work} PROPERTIES TIMEOUT 90
     PASS_REGULAR_EXPRESSION "REPEAT OK"
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9];other threads freed;printing a snapshot")
+  if(work STREQUAL "printf")
+    continue()
+  endif()
+  set_tests_properties(component.static_crt_busy_${work} PROPERTIES
+    ENVIRONMENT "MLT_OPTIONS=max_groups=0")
+  # The check must still see a leak too many or too few.
+  foreach(fault extra_leak no_plugin_leak no_exe_leak)
+    add_test(NAME component.static_crt_busy_${work}_${fault}
+      COMMAND repeat_exit 5 1500 "${expected}"
+              $<TARGET_FILE:scenario_static_crt_busy_exit> ${work} ${fault}
+      CONFIGURATIONS ${configurations})
+    set_tests_properties(component.static_crt_busy_${work}_${fault} PROPERTIES TIMEOUT 90
+      ENVIRONMENT "MLT_OPTIONS=max_groups=0"
+      PASS_REGULAR_EXPRESSION "5 runs, 0 slow, 5 without the right report, 0 bad exits")
+  endforeach()
 endforeach()
+# Only the number of reports with a held block tells whether mlt still sees what the thread frees and
+# resizes during the exit. That takes many runs, so their time is left to the test above.
+add_test(NAME component.static_crt_busy_allocate_rate
+  COMMAND repeat_exit 60 15000 busy_rate $<TARGET_FILE:scenario_static_crt_busy_exit> allocate)
+set_tests_properties(component.static_crt_busy_allocate_rate PROPERTIES TIMEOUT 90
+  ENVIRONMENT "MLT_OPTIONS=max_groups=0"
+  PASS_REGULAR_EXPRESSION "REPEAT OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9];other threads freed;printing a snapshot")
 # Any CRT frees the stream at exit while the thread still prints, with or without mlt.
 set_tests_properties(component.static_crt_busy_printf PROPERTIES
   ENVIRONMENT "REPEAT_EXIT_CRT_CRASHES=1")

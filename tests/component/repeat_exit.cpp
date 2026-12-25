@@ -5,9 +5,12 @@
 #include <string>
 #include <thread>
 
+#include "busy_report.h"
+
 // Usage: ROUNDS LONGEST_MS EXPECTED PROGRAM [ARGUMENT]. Every run ends in time, with one report and
 // exit code 0. Set REPEAT_EXIT_CRT_CRASHES for a program that its CRT crashes without mlt too.
-// Give "busy" for EXPECTED to check the report of static_crt_busy_exit in either of its forms.
+// Give "busy" for EXPECTED to check the report of static_crt_busy_exit; see busy_report.h.
+// With "busy_rate" few runs may list blocks of the killed thread.
 namespace {
 
 std::string read_all(HANDLE pipe) {
@@ -20,37 +23,9 @@ std::string read_all(HANDLE pipe) {
     return text;
 }
 
-int count(const std::string& text, const char* part) {
-    int found = 0;
-    for (std::size_t start = 0; (start = text.find(part, start)) != std::string::npos; ++start) {
-        ++found;
-    }
-    return found;
-}
-
-// The provisional report also lists the block that a DLL destructor would have freed, and those in
-// use by the CRT when the snapshot was taken; nothing else may be there.
-bool is_busy_report(const std::string& text) {
-    const int provisional_count = count(text, "[mlt] provisional exit report, taken before DLL ");
-    if (provisional_count == 0) {
-        return count(text, "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====") == 1;
-    }
-    const int unsure_count = count(text, "; may belong to the C runtime\n");
-    return provisional_count == 1 &&
-           count(text, "because a terminated thread holds a lock\n") == 1 &&
-           count(text, ": warning MLT001: ") == unsure_count + 3 &&
-           count(text, "48 bytes in 1 blocks (48 B each)\n") == 1 &&
-           count(text, " plugin_keep_block <- ") == 1 &&
-           count(text, "40 bytes in 1 blocks (40 B each)\n") == 1 &&
-           count(text, " plugin_leak_block <- ") == 1 &&
-           count(text, "24 bytes in 1 blocks (24 B each)\n") == 1;
-}
-
-bool is_expected(const std::string& text, const std::string& expected) {
-    return expected == "busy" ? is_busy_report(text) : count(text, expected.c_str()) == 1;
-}
-
 }  // namespace
+
+using mlt::test::count;
 
 int main(int argc, char** argv) {
     if (argc < 5) {
@@ -59,6 +34,8 @@ int main(int argc, char** argv) {
     const int rounds = std::atoi(argv[1]);
     const ULONGLONG longest_ms = std::strtoull(argv[2], nullptr, 10);
     const std::string expected = argv[3];
+    const bool checks_rate = expected == "busy_rate";
+    const mlt::test::BusyReportCheck busy_report(argv[4], argc > 5 ? argv[5] : "");
     std::string command = '"' + std::string(argv[4]) + '"';
     for (int index = 5; index < argc; ++index) {
         command += ' ' + std::string(argv[index]);
@@ -71,6 +48,7 @@ int main(int argc, char** argv) {
     int slow_runs = 0;
     int bad_exits = 0;
     int wrong_runs = 0;
+    int held_runs = 0;
     ULONGLONG slowest_ms = 0;
     for (int round = 0; round < rounds; ++round) {
         SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
@@ -110,7 +88,13 @@ int main(int argc, char** argv) {
         CloseHandle(process.hProcess);
         slowest_ms = elapsed_ms > slowest_ms ? elapsed_ms : slowest_ms;
         slow_runs += elapsed_ms > longest_ms ? 1 : 0;
-        if (count(output, "\nSummary: ") != 1 || !is_expected(output, expected) ||
+        bool is_expected = count(output, expected) == 1;
+        if (expected == "busy" || checks_rate) {
+            const mlt::test::BusyReport report = busy_report.check(output);
+            is_expected = report != mlt::test::BusyReport::wrong;
+            held_runs += report == mlt::test::BusyReport::with_held_blocks ? 1 : 0;
+        }
+        if (count(output, "\nSummary: ") != 1 || !is_expected ||
             output.find("SCENARIO FAIL") != std::string::npos) {
             ++wrong_runs;
             std::printf("%s\n", output.c_str());
@@ -118,6 +102,12 @@ int main(int argc, char** argv) {
     }
     std::printf("%d runs, %d slow, %d without the right report, %d bad exits, slowest %llu ms\n",
                 rounds, slow_runs, wrong_runs, bad_exits, slowest_ms);
-    std::puts(slow_runs == 0 && wrong_runs == 0 && bad_exits == 0 ? "REPEAT OK" : "SCENARIO FAIL");
+    // The kill rarely hits a held block: in 2% of the runs, against 30% when mlt misses late calls.
+    constexpr int most_held_percent = 15;
+    const bool is_held_too_often = checks_rate && held_runs * 100 > rounds * most_held_percent;
+    std::printf("%d runs list blocks of the killed thread\n", held_runs);
+    std::puts(slow_runs == 0 && wrong_runs == 0 && bad_exits == 0 && !is_held_too_often
+                  ? "REPEAT OK"
+                  : "SCENARIO FAIL");
     return 0;
 }

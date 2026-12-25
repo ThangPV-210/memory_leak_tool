@@ -48,8 +48,18 @@ int main(int argc, char** argv) {
     work = argc > 1 ? argv[1] : "";
     work_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     plugin_keep_block();
-    plugin_leak_block();
-    mlt::test::keep(std::malloc(24));
+    // The faults make reports that the test must reject.
+    const char* const fault = argc > 2 ? argv[2] : "";
+    if (std::strcmp(fault, "no_plugin_leak") != 0) {
+        plugin_leak_block();
+    }
+    if (std::strcmp(fault, "no_exe_leak") != 0) {
+        mlt::test::keep(std::malloc(24));
+    }
+    if (std::strcmp(fault, "extra_leak") == 0) {
+        // As big as a block of the thread, so only its stack tells them apart.
+        mlt::test::keep(std::malloc(100));
+    }
     CloseHandle(CreateThread(nullptr, 0, &keep_working, nullptr, 0, nullptr));
     WaitForSingleObject(work_started, INFINITE);
     return mlt::test::finish();
