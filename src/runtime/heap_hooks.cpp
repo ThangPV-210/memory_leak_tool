@@ -441,7 +441,8 @@ std::size_t add_heap_hooks(Replacement* out, std::size_t& release_count) {
 
 }  // namespace
 
-thread_local bool inside_passing_hook = false;
+thread_local bool local_inside_passing_hook = false;
+bool last_thread_inside_passing_hook = false;
 
 std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
                                std::size_t& release_count, GateMode mode) {

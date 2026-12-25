@@ -45,23 +45,35 @@ bool has_lost_records();
 // Makes every later acquire_lock fail at once.
 void give_up_records();
 
+enum class ThreadState : unsigned char { fresh, outside_mlt, inside_mlt };
+
 // Marks the thread as inside mlt; returns false when it already was.
 bool enter_reentry_guard();
+// The same, but returns the mark, or null when it was already set.
+ThreadState* set_reentry_mark();
 // The first guard of this thread counts as nested and stays, so not even code of the program that
 // Windows runs before the thread's own function is tracked. Set it while the thread is suspended.
 void leave_thread_untracked(DWORD thread_id);
 // Holds that mark; a nested guard reports entered() == false.
 class ReentryGuard {
 public:
-    ReentryGuard();
-    ~ReentryGuard();
+    ReentryGuard() : mark_(set_reentry_mark()) {}
+    ~ReentryGuard() {
+        // The pointer spares finding the thread_local again. It is still valid here: only the end
+        // of the thread frees thread_locals, as mlt.dll is never unloaded, and a thread that ends
+        // or is killed inside a guard, even by ExitThread or exit in a new handler, never gets
+        // here.
+        if (mark_ != nullptr) {
+            *mark_ = ThreadState::outside_mlt;
+        }
+    }
     ReentryGuard(const ReentryGuard&) = delete;
     ReentryGuard& operator=(const ReentryGuard&) = delete;
 
-    bool entered() const { return entered_; }
+    bool entered() const { return mark_ != nullptr; }
 
 private:
-    bool entered_;
+    ThreadState* mark_;
 };
 
 // Clears the thread's guard before a call that never returns to the hook holding it.
