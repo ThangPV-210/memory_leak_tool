@@ -87,7 +87,8 @@ Khối 16 B. Hai cột ns là thời gian có mlt, cột overhead là trung vị
 - **Một stack:** overhead của bản mới bằng hoặc cao hơn ở mọi dòng, nhiều nhất 0,5x. Riêng 16 thread thì các lượt
   không chồng nhau (5,1x đến 5,7x so với 5,8x đến 6,0x). Chưa biết đó là chậm thật hay do máy bận và thứ tự chạy;
   cần đo lại khi máy rảnh.
-- **Giá phải trả:** cache tốn thêm 448 KB. Khi có DLL nạp hoặc gỡ, cache chỉ bị xóa nếu đang có dữ liệu.
+- **Giá phải trả:** cache tốn thêm 448 KB. Khi có DLL nạp hoặc gỡ, mlt chỉ tăng số thế hệ và xóa hai ô,
+  không xóa cả cache.
 
 ## Trước và sau khi chờ khóa có hạn lúc thoát
 
