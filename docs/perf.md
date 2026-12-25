@@ -11,6 +11,15 @@ Thời gian của một cặp `malloc`/`free` khi không có mlt và khi có mlt
   phát hiện lỗi `new`/`delete`, gói CMake). Ba lượt liên tiếp, mỗi lượt 15 vòng.
 - Bảng số được ghi ở commit `72672ba`. Từ đó develop đã sửa báo giả lúc free (#4), báo cáo lúc thoát (#6) và thêm hook
   `HeapAlloc` (#5), nhưng chưa đo lại. Số của bản hiện tại có thể khác.
+- **Các bảng một stack, 256 stack và mục "So với mốc" là số của 0.0.1; bản 0.0.2 chưa đo lại.** Phần thêm vào ở 0.0.2 chỉ
+  được đo riêng, ngày 25/12/2026, bằng `bench_alloc` Release trên máy có việc khác chạy cùng. Mỗi số so với một bản khác
+  nhau nên không cộng lại được:
+  - Chờ khóa có hạn lúc thoát (#15), so với develop ngay trước đó (`aa253d5`): `malloc`/`free` chậm thêm tối đa 0,6%. Bảng ở
+    [mục riêng](#trước-và-sau-khi-chờ-khóa-có-hạn-lúc-thoát).
+  - Phần gửi số liệu cho `mlt_watch` (#17, đo tại `20b30d7`), khi chương trình **không** được theo dõi, so với develop chưa có
+    phần này: 3 cặp, từ -1,3% đến +0,7%, trong mức nhiễu.
+  - Cũng bản đó, chương trình **được** theo dõi và quét mỗi giây, so với chính nó khi không được theo dõi: trung vị của
+    7 cặp là -0,1%, ca chậm nhất +2,2%.
 - Không có build hay test nào chạy cùng lúc. CPU nền đo ngay trước và sau từng lượt là 1% đến 11%.
 
 ```bash
