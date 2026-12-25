@@ -318,6 +318,16 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   - Một lần quét gửi đi tối đa 256 MB. Chương trình có quá nhiều call stack khác nhau thì mọi lần quét đều vượt mức đó và
     `mlt_watch` không bao giờ có danh sách khối, chỉ có tổng số liệu. Ước tính cần khoảng 2 triệu stack ở độ sâu 16, hoặc
     0,5 triệu ở độ sâu 64.
+  - Chương trình thoát trong vài ms có thể in báo cáo tạm kèm leak giả, vì thread này chưa kịp khởi động xong. Đo với
+    chương trình có một DLL free khối của nó trong destructor: bản Debug 4 trên 5.000 lượt, bản Release 1 trên 5.000. Báo
+    cáo đó luôn có dòng `[mlt] provisional exit report ...`.
+- **Chương trình có `main` gọi `ExitThread` để các thread khác chạy tiếp có thể crash (`0xC0000005`) trong `mlt.dll` lúc
+  thoát.** Lỗi này có từ bản 0.0.1 và sẽ được sửa sau 0.0.2. Chương trình chạy dưới `mlt_watch` không gặp.
+  - Đo bản Release, `main` gọi `ExitThread` trong khi một thread khác còn chạy 300 ms: develop `97b5af2` crash 55 trên 320
+    lượt, `b54ee24` crash 38 trên 320, không có mlt thì 0 trên 320.
+  - `MLT_OPTIONS=enabled=0` không tránh được lỗi này. Hãy join các thread rồi cho `main` return.
+  - Nguyên nhân, suy từ code và địa chỉ lỗi là 8: `write_fallback_report` (`src/runtime/report.cpp`) tạo `ReentryGuard`, và
+    guard đọc biến `thread_local` trong `src/runtime/registry.cpp` sau khi vùng TLS của thread cuối cùng đã được giải phóng.
 - DLL nằm dưới `C:\Windows` chỉ được gỡ hoặc cập nhật bản ghi khi nó free hay realloc khối của chương trình. Khối do nó
   tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`. mlt thấy `free`, `realloc`,
   `_recalloc`, `_expand`, `_aligned_free`, `_aligned_realloc`, `_free_dbg`, `_realloc_dbg`, `HeapFree`, `HeapReAlloc` và
