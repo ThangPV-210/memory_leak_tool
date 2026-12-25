@@ -180,7 +180,7 @@ endfunction()
 add_executable(watch_host watch_host.cpp ${PROJECT_SOURCE_DIR}/tools/mlt_watch/watched_program.cpp)
 target_include_directories(watch_host PRIVATE ${PROJECT_SOURCE_DIR}/tools/mlt_watch)
 target_link_libraries(watch_host PRIVATE mlt_core mlt_compile_options)
-add_executable(scenario_watch_app watch_app.cpp)
+add_executable(scenario_watch_app watch_app.cpp exit_timer.cpp)
 target_link_libraries(scenario_watch_app PRIVATE mlt::mlt mlt_compile_options)
 use_lock_holder(scenario_watch_app)
 keep_pdb(scenario_watch_app)
@@ -196,6 +196,52 @@ add_watch_test(frames grow 1500 "${watch_app_report}HOST OK\n")
 add_watch_test(reader_gone grow 800 "${watch_app_report}HOST OK\n")
 add_watch_test(reader_stuck grow 1500 "${watch_app_report}HOST OK\n")
 add_watch_test(locked_shard locked_shard 1500 "SCENARIO OK\nHOST OK\n")
+add_watch_test(stuck_exit_time timed_exit 1000 "${watch_app_report}the shortest exit took [0-9]+ ms\nHOST OK\n")
+add_watch_test(idle grow 300 "${watch_app_report}HOST OK\n")
+add_watch_test(child child 300 "${watch_app_report}${watch_app_report}HOST OK\n")
+set_property(TEST component.watch_child APPEND PROPERTY FAIL_REGULAR_EXPRESSION "cannot reach")
+# These stop the thread of mlt.dll before the program ends.
+set(watch_early_report "[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, .*\nSummary: [^\n]*\nSCENARIO OK\nHOST OK\n")
+add_watch_test(stop_suspended stop_suspended 300 "${watch_early_report}")
+add_watch_test(stop_writing stop_writing 1500 "${watch_early_report}")
+# The main thread ends first, so Windows would end the program with the thread of mlt.dll.
+set(watch_last_thread_report "SCENARIO OK\n[[]mlt[]] process ended without running atexit[;] report has no symbols\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, .*\nSummary: [^\n]*\nHOST OK\n")
+add_watch_test(last_thread last_thread 500 "${watch_last_thread_report}")
+add_watch_test(last_thread_stuck last_thread 1500 "${watch_last_thread_report}")
+add_executable(scenario_watch_no_memory watch_no_memory.cpp)
+target_link_libraries(scenario_watch_no_memory PRIVATE mlt::mlt mlt_compile_options)
+foreach(frame hello scan)
+  add_test(NAME component.watch_no_memory_${frame}
+    COMMAND watch_host no_memory_${frame} $<TARGET_FILE:scenario_watch_no_memory> ${frame})
+  set_tests_properties(component.watch_no_memory_${frame} PROPERTIES
+    PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] active: .* 24 bytes in 1 blocks .*\nSummary: [^\n]*\nHOST OK\n"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;HOST FAIL")
+endforeach()
+# The thread of mlt.dll runs the constructors of these thread_local objects too.
+add_library(thread_local_plugin SHARED thread_local_plugin.cpp)
+target_link_libraries(thread_local_plugin PRIVATE mlt_compile_options)
+foreach(suffix "" _dll)
+  add_executable(scenario_watch_thread_local${suffix} watch_thread_local.cpp)
+  target_link_libraries(scenario_watch_thread_local${suffix} PRIVATE thread_local_plugin mlt::mlt
+    mlt_compile_options)
+endforeach()
+target_compile_definitions(scenario_watch_thread_local_dll PRIVATE ONLY_DLL_BLOCK)
+foreach(way return exit ExitThread)
+  # When the last thread of a program ends, the CRT crashes in such a destructor of the exe, with or
+  # without mlt.
+  set(suffix "")
+  set(round_count 50)
+  if(way STREQUAL ExitThread)
+    set(suffix _dll)
+    # Lasts half a minute, see program_threads.h.
+    set(round_count 1)
+  endif()
+  add_test(NAME component.watch_thread_local_${way}
+    COMMAND watch_host no_leak_${round_count} $<TARGET_FILE:scenario_watch_thread_local${suffix}> ${way})
+  set_tests_properties(component.watch_thread_local_${way} PROPERTIES TIMEOUT 180
+    PASS_REGULAR_EXPRESSION "${round_count} runs, 0 without a whole report\nHOST OK\n"
+    FAIL_REGULAR_EXPRESSION "HOST FAIL")
+endforeach()
 # Each way to end the process, in the middle of a scan.
 add_executable(scenario_watch_exit watch_exit.cpp)
 target_link_libraries(scenario_watch_exit PRIVATE global_plugin mlt::mlt mlt_compile_options winmm)
@@ -215,6 +261,12 @@ set_tests_properties(component.watch_no_pipe PROPERTIES
   ENVIRONMENT "MLT_WATCH_PIPE=mlt_watch_test_without_pipe"
   PASS_REGULAR_EXPRESSION "^[[]mlt[]] cannot reach mlt_watch, so it does not follow this program\n${watch_app_report}$"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+add_test(NAME component.watch_file_name
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_watch_app>
+          -Ddirectory=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/watch_file_name.cmake)
+set_tests_properties(component.watch_file_name PROPERTIES
+  PASS_REGULAR_EXPRESSION "FILE OK\n$" FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
 # mlt.dll is loaded at runtime here, so nothing starts the thread for mlt_watch.
 add_test(NAME component.watch_late_load COMMAND scenario_dynamic_unload)
 set_tests_properties(component.watch_late_load PROPERTIES
@@ -1128,6 +1180,11 @@ foreach(end return exit)
     PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] no exit hook in the exe[;] report has no symbols\n[[]mlt[]] active: .*24 bytes in 1 blocks "
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;printing a snapshot;exit report skipped;provisional")
 endforeach()
+add_test(NAME component.watch_no_exit_object COMMAND scenario_windows_dll_end_no_object return)
+set_tests_properties(component.watch_no_exit_object PROPERTIES TIMEOUT 60
+  ENVIRONMENT "MLT_WATCH_PIPE=mlt_watch_test_without_pipe"
+  PASS_REGULAR_EXPRESSION "^[[]mlt[]] mlt_watch cannot follow this program: the exe must link mlt and load mlt.dll when it starts\nSCENARIO OK\n"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
 # A DLL destructor waits for a lock that a killed thread holds, so Windows ends the process at once.
 # mlt then prints the report it took before the destructors, which still lists the 48 B block.
 add_library(lock_waiting_plugin SHARED lock_waiting_plugin.cpp)
@@ -1436,7 +1493,8 @@ set_tests_properties(component.busy_threads_exit_one_stack PROPERTIES
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;report skipped;printing a snapshot")
 set_tests_properties(component.busy_threads_exit component.busy_threads_exit_one_stack
   PROPERTIES TIMEOUT 60)
-# A thread that never leaves mlt_report costs the exit 10 seconds and the symbols, not the report.
+# A thread that never leaves mlt_report costs the exit 10 seconds, the symbols and the copy for the
+# debugger, not the report.
 add_executable(scenario_stuck_report_exit stuck_report_exit.cpp)
 target_link_libraries(scenario_stuck_report_exit PRIVATE mlt::mlt mlt_compile_options)
 add_executable(scenario_stuck_report_exit_dll stuck_report_exit.cpp)

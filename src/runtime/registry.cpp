@@ -34,7 +34,17 @@ ShutdownInProgressFn shutdown_in_progress = nullptr;
 std::atomic<bool> lock_orphaned{false};
 Shard* shards = nullptr;
 core::LiveBytes live_bytes;
-thread_local bool inside_mlt = false;
+enum class ThreadState : unsigned char { fresh, outside_mlt, inside_mlt };
+thread_local ThreadState thread_state = ThreadState::fresh;
+std::atomic<DWORD> untracked_thread_id{0};
+
+// Kept out of the hooks, which nearly always find outside_mlt.
+__declspec(noinline) bool enter_first_or_nested_guard() {
+    const bool entered =
+        thread_state == ThreadState::fresh && GetCurrentThreadId() != untracked_thread_id;
+    thread_state = ThreadState::inside_mlt;
+    return entered;
+}
 
 void* heap_allocate(std::size_t bytes, void*) { return HeapAlloc(private_heap, 0, bytes); }
 
@@ -147,22 +157,26 @@ core::RawAllocator heap_allocator() { return {&heap_allocate, &heap_deallocate, 
 bool is_private_heap(HANDLE heap) { return heap == private_heap; }
 
 bool enter_reentry_guard() {
-    const bool entered = !inside_mlt;
-    inside_mlt = true;
-    return entered;
+    if (thread_state == ThreadState::outside_mlt) {
+        thread_state = ThreadState::inside_mlt;
+        return true;
+    }
+    return enter_first_or_nested_guard();
 }
+
+void leave_thread_untracked(DWORD thread_id) { untracked_thread_id = thread_id; }
 
 ReentryGuard::ReentryGuard() : entered_(enter_reentry_guard()) {}
 
 ReentryGuard::~ReentryGuard() {
     if (entered_) {
-        inside_mlt = false;
+        thread_state = ThreadState::outside_mlt;
     }
 }
 
 bool release_reentry_guard() {
-    const bool was_inside = inside_mlt;
-    inside_mlt = false;
+    const bool was_inside = thread_state == ThreadState::inside_mlt;
+    thread_state = ThreadState::outside_mlt;
     return was_inside;
 }
 

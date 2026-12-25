@@ -224,6 +224,21 @@ TEST(RegistryScan, SkipsAShardThatStaysLocked) {
     untrack_all_blocks();
 }
 
+TEST(RegistryScanDeathTest, SaysThatRecordsAreLost) {
+    const auto scan_after_loss = [] {
+        const std::atomic<bool> stop_requested{false};
+        SeenBlocks seen;
+        const bool has_registry = mlt::runtime::init_registry();
+        const bool was_complete =
+            has_registry && scan_blocks(&remember_block, &seen, stop_requested).is_complete();
+        // Never taken back, so it must not reach the other tests.
+        mlt::runtime::give_up_records();
+        const ScanResult result = scan_blocks(&remember_block, &seen, stop_requested);
+        std::exit(was_complete && result.lost_records && !result.is_complete() ? 0 : 1);
+    };
+    EXPECT_EXIT(scan_after_loss(), testing::ExitedWithCode(0), "");
+}
+
 TEST(RegistryScan, WaitsForAShardThatIsReleasedInTime) {
     ASSERT_TRUE(mlt::runtime::init_registry());
     track_all_blocks();

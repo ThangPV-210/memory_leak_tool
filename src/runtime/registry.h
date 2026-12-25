@@ -47,6 +47,9 @@ void give_up_records();
 
 // Marks the thread as inside mlt; returns false when it already was.
 bool enter_reentry_guard();
+// The first guard of this thread counts as nested and stays, so not even code of the program that
+// Windows runs before the thread's own function is tracked. Set it while the thread is suspended.
+void leave_thread_untracked(DWORD thread_id);
 // Holds that mark; a nested guard reports entered() == false.
 class ReentryGuard {
 public:

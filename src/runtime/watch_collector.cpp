@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include <psapi.h>
+#include <winternl.h>
 
 #include <algorithm>
 #include <atomic>
@@ -22,8 +23,8 @@ namespace mlt::runtime {
 
 namespace {
 
-constexpr ULONGLONG longest_stats_interval_ms = 5000;
-constexpr ULONGLONG default_scan_interval_ms = 60'000;
+constexpr DWORD longest_stats_interval_ms = 5000;
+constexpr ULONGLONG default_scan_interval_ms = 30'000;
 // Together with a running lock wait, less than longest_stop_wait_ms.
 constexpr DWORD exiting_frame_timeout_ms = 100;
 constexpr DWORD longest_stop_wait_ms = 200;
@@ -34,15 +35,27 @@ constexpr int max_module_list_tries = 3;
 constexpr std::size_t pipe_chunk_size = 64 * 1024;
 static_assert(shard_count == core::watch_shard_count);
 
-// Set before the thread starts, and never closed.
+// Set before the thread starts, which closes it.
 HANDLE pipe = INVALID_HANDLE_VALUE;
 HANDLE stop_event = nullptr;
 HANDLE finished_event = nullptr;
+HANDLE collector_thread = nullptr;
 ULONGLONG scan_interval_ms = default_scan_interval_ms;
 ULONGLONG start_time_ms = 0;
 std::atomic<bool> stop_requested{false};
 // Set by the thread before it looks at stop_requested, so one that starts late is not waited for.
 std::atomic<bool> has_started{false};
+std::atomic<HANDLE> last_ended_thread{nullptr};
+
+// Windows ends a process with its last thread, so the thread for mlt_watch must not be the one that
+// keeps the program alive.
+bool is_last_thread() {
+    constexpr auto last_thread_class = static_cast<THREADINFOCLASS>(12);
+    ULONG is_last = 0;
+    return NtQueryInformationThread(GetCurrentThread(), last_thread_class, &is_last,
+                                    sizeof(is_last), nullptr) == 0 &&
+           is_last != 0;
+}
 
 // Straight from the kernel: ExitProcess may kill the thread anywhere, so it must hold no heap lock.
 core::RawAllocator page_allocator() {
@@ -65,7 +78,7 @@ core::WatchShardMask mask_of(const ScanResult& result, bool has_missed_stacks) {
 
 class Collector {
 public:
-    // Returns when the program is exiting or mlt_watch is gone.
+    // Returns when the program is exiting, mlt_watch is gone or memory has run out.
     void run();
 
 private:
@@ -74,8 +87,9 @@ private:
     bool send_stats();
     bool send_scan();
     void send_exiting();
-    bool send_frame() { return write_frame(stop_event, INFINITE); }
-    // Gives up when the event is set, or after the time limit for one chunk.
+    bool send_frame() { return write_frame(stop_event, longest_stats_interval_ms); }
+    // Gives up on a chunk after the time limit. With an event, only once it is set or no other
+    // thread is left.
     bool write_frame(HANDLE cancel_event, DWORD chunk_timeout_ms);
     bool write_chunk(const unsigned char* bytes, DWORD count, HANDLE cancel_event,
                      DWORD timeout_ms);
@@ -96,10 +110,12 @@ void Collector::run() {
     if (write_event_ == nullptr || !send_hello()) {
         return;
     }
-    const ULONGLONG stats_interval_ms = std::min(scan_interval_ms, longest_stats_interval_ms);
+    const ULONGLONG stats_interval_ms =
+        std::min<ULONGLONG>(scan_interval_ms, longest_stats_interval_ms);
     ULONGLONG next_stats = GetTickCount64() + stats_interval_ms;
     ULONGLONG next_scan = GetTickCount64() + scan_interval_ms;
-    while (!stop_requested) {
+    bool is_ending = false;
+    while (!(is_ending = stop_requested || is_last_thread())) {
         const ULONGLONG now = GetTickCount64();
         const ULONGLONG next = std::min(next_stats, next_scan);
         if (now < next) {
@@ -119,7 +135,7 @@ void Collector::run() {
             }
         }
     }
-    if (stop_requested) {
+    if (is_ending || stop_requested) {
         send_exiting();
     }
 }
@@ -266,7 +282,11 @@ bool Collector::write_chunk(const unsigned char* bytes, DWORD count, HANDLE canc
     }
     const HANDLE events[] = {write_event_, cancel_event};
     const DWORD event_count = cancel_event != nullptr ? 2 : 1;
-    if (WaitForMultipleObjects(event_count, events, FALSE, timeout_ms) != WAIT_OBJECT_0) {
+    DWORD wait_result = WAIT_TIMEOUT;
+    do {
+        wait_result = WaitForMultipleObjects(event_count, events, FALSE, timeout_ms);
+    } while (wait_result == WAIT_TIMEOUT && cancel_event != nullptr && !is_last_thread());
+    if (wait_result != WAIT_OBJECT_0) {
         CancelIoEx(pipe, &overlapped);
     }
     // Windows may use the buffer until this returns.
@@ -274,14 +294,15 @@ bool Collector::write_chunk(const unsigned char* bytes, DWORD count, HANDLE canc
     return GetOverlappedResult(pipe, &overlapped, &written, TRUE) && written == count;
 }
 
-// Only a name, so the variable cannot point mlt at a file.
+// Refuses a path: \\.\pipe\..\C:\file.txt would be a file, which the frames would overwrite.
 bool read_pipe_path(wchar_t (&path)[max_pipe_path_length]) {
     constexpr std::size_t prefix_length = std::size(core::watch_pipe_prefix) - 1;
     std::copy_n(core::watch_pipe_prefix, prefix_length, path);
     constexpr DWORD name_capacity = max_pipe_path_length - prefix_length;
     const DWORD name_length =
         GetEnvironmentVariableW(core::watch_pipe_variable, path + prefix_length, name_capacity);
-    return name_length != 0 && name_length < name_capacity;
+    return name_length != 0 && name_length < name_capacity &&
+           std::wcspbrk(path + prefix_length, L"\\/") == nullptr;
 }
 
 ULONGLONG read_scan_interval() {
@@ -293,16 +314,39 @@ ULONGLONG read_scan_interval() {
     return interval == 0 ? default_scan_interval_ms : interval;
 }
 
+// Ends the process in place of the untracked thread, so what DLL destructors free then counts.
+DWORD WINAPI end_as_last_thread(void* exit_code) {
+    WaitForSingleObject(collector_thread, INFINITE);
+    return static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(exit_code));
+}
+
 DWORD WINAPI run_collector(void*) {
-    // Held for good, so nothing the thread does is tracked or held at the exit gate.
-    const ReentryGuard guard;
+    // Never left, so nothing the thread does is tracked or held at the exit gate.
+    enter_reentry_guard();
+    // Another thread may get the same id later.
+    leave_thread_untracked(0);
     has_started = true;
     if (!stop_requested) {
         Collector collector;
         collector.run();
     }
+    // Tells mlt_watch that no more numbers come, also when the program goes on.
+    CloseHandle(pipe);
     SetEvent(finished_event);
-    return 0;
+    DWORD exit_code = 0;
+    if (is_last_thread()) {
+        GetExitCodeThread(last_ended_thread, &exit_code);
+        void* const argument = reinterpret_cast<void*>(std::uintptr_t{exit_code});
+        const HANDLE thread = CreateThread(nullptr, 0, &end_as_last_thread, argument, 0, nullptr);
+        if (thread != nullptr) {
+            CloseHandle(thread);
+        }
+    }
+    return exit_code;
+}
+
+void write_unreachable_notice() {
+    write_stderr("[mlt] cannot reach mlt_watch, so it does not follow this program\n");
 }
 
 }  // namespace
@@ -312,8 +356,12 @@ bool is_watch_requested() {
 }
 
 void start_watch_collector() {
+    if (!is_watch_requested()) {
+        return;
+    }
     wchar_t path[max_pipe_path_length];
-    if (!is_watch_requested() || !read_pipe_path(path)) {
+    if (!read_pipe_path(path)) {
+        write_unreachable_notice();
         return;
     }
     // Lets a server that took over the name learn nothing about this user.
@@ -322,23 +370,31 @@ void start_watch_collector() {
     if (pipe == INVALID_HANDLE_VALUE) {
         // A child of the watched program finds the pipe taken, which is no error.
         if (GetLastError() != ERROR_PIPE_BUSY) {
-            write_stderr("[mlt] cannot reach mlt_watch, so it does not follow this program\n");
+            write_unreachable_notice();
         }
+        return;
+    }
+    if (GetFileType(pipe) != FILE_TYPE_PIPE) {
+        write_unreachable_notice();
+        CloseHandle(pipe);
         return;
     }
     scan_interval_ms = read_scan_interval();
     start_time_ms = GetTickCount64();
     stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     finished_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    const HANDLE thread = stop_event == nullptr || finished_event == nullptr
-                              ? nullptr
-                              : CreateThread(nullptr, 0, &run_collector, nullptr, 0, nullptr);
-    if (thread == nullptr) {
+    DWORD thread_id = 0;
+    if (stop_event != nullptr && finished_event != nullptr) {
+        collector_thread =
+            CreateThread(nullptr, 0, &run_collector, nullptr, CREATE_SUSPENDED, &thread_id);
+    }
+    if (collector_thread == nullptr) {
         write_stderr("[mlt] cannot start the thread for mlt_watch\n");
         CloseHandle(pipe);
         return;
     }
-    CloseHandle(thread);
+    leave_thread_untracked(thread_id);
+    ResumeThread(collector_thread);
 }
 
 void stop_watch_collector() {
@@ -348,8 +404,28 @@ void stop_watch_collector() {
         return;
     }
     SetEvent(stop_event);
+    static std::atomic<ULONGLONG> first_deadline{0};
+    const ULONGLONG now = GetTickCount64();
+    ULONGLONG deadline = 0;
+    if (first_deadline.compare_exchange_strong(deadline, now + longest_stop_wait_ms)) {
+        deadline = now + longest_stop_wait_ms;
+    }
     // Not the thread itself: it needs the loader lock to end, which the caller may own.
-    WaitForSingleObject(finished_event, longest_stop_wait_ms);
+    WaitForSingleObject(finished_event, now < deadline ? static_cast<DWORD>(deadline - now) : 0);
+}
+
+void note_thread_end() {
+    if (!has_started) {
+        return;
+    }
+    const HANDLE process = GetCurrentProcess();
+    HANDLE thread = nullptr;
+    DuplicateHandle(process, GetCurrentThread(), process, &thread, THREAD_QUERY_LIMITED_INFORMATION,
+                    FALSE, 0);
+    const HANDLE previous = last_ended_thread.exchange(thread);
+    if (previous != nullptr) {
+        CloseHandle(previous);
+    }
 }
 
 }  // namespace mlt::runtime

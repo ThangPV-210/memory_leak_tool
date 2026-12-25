@@ -1,19 +1,23 @@
 #include <windows.h>
 
-#include <winternl.h>
-
-#include <tlhelp32.h>
-
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
+#include "exit_timer.h"
 #include "lock_holder.h"
+#include "program_threads.h"
 #include "scenario.h"
+
+extern "C" __declspec(dllimport) void mlt_report_at_exit(void);
 
 // Usage: MODE [MILLISECONDS]. A program for watch_host.
 namespace {
 
 constexpr DWORD growth_pause_ms = 10;
+// Of 200 ms in all.
+constexpr ULONGLONG shortest_full_stop_ms = 150;
+constexpr ULONGLONG longest_later_stop_ms = 100;
 
 __declspec(noinline) void leak_block() { mlt::test::keep(std::malloc(32)); }
 
@@ -25,32 +29,9 @@ void grow_for(ULONGLONG duration_ms) {
     }
 }
 
-// Threads whose start address lies in mlt.dll.
 int mlt_thread_count() {
-    using QueryThreadFn = NTSTATUS(NTAPI*)(HANDLE, THREADINFOCLASS, void*, ULONG, ULONG*);
-    constexpr auto start_address_class = static_cast<THREADINFOCLASS>(9);
-    const auto query_thread = reinterpret_cast<QueryThreadFn>(
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread"));
-    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    THREADENTRY32 entry{};
-    entry.dwSize = sizeof(entry);
     int count = 0;
-    for (BOOL found = Thread32First(snapshot, &entry); found;
-         found = Thread32Next(snapshot, &entry)) {
-        if (entry.th32OwnerProcessID != GetCurrentProcessId()) {
-            continue;
-        }
-        const HANDLE thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, entry.th32ThreadID);
-        void* start_address = nullptr;
-        query_thread(thread, start_address_class, &start_address, sizeof(start_address), nullptr);
-        CloseHandle(thread);
-        void* module = nullptr;
-        if (RtlPcToFileHeader(start_address, &module) != nullptr &&
-            module == GetModuleHandleW(L"mlt.dll")) {
-            ++count;
-        }
-    }
-    CloseHandle(snapshot);
+    mlt::test::visit_threads_of(L"mlt.dll", [&count](HANDLE) { ++count; });
     return count;
 }
 
@@ -63,6 +44,52 @@ void hold_a_shard_lock(ULONGLONG duration_ms) {
     ResumeThread(mlt::test::worker);
 }
 
+ULONGLONG timed_stop() {
+    const ULONGLONG start = GetTickCount64();
+    // Stops the thread for mlt_watch first, and the second call does nothing else.
+    mlt_report_at_exit();
+    return GetTickCount64() - start;
+}
+
+void stop_a_suspended_thread() {
+    mlt::test::check(mlt_thread_count() == 1, "one mlt thread to suspend");
+    mlt::test::visit_threads_of(L"mlt.dll", [](HANDLE thread) {
+        SuspendThread(thread);
+        mlt::test::check(timed_stop() >= shortest_full_stop_ms, "the exit waits for the thread");
+        mlt::test::check(timed_stop() < longest_later_stop_ms, "it waits only once");
+        ResumeThread(thread);
+    });
+}
+
+void stop_a_writing_thread() {
+    mlt_report_at_exit();
+    const ULONGLONG deadline = GetTickCount64() + 5000;
+    while (mlt_thread_count() != 0 && GetTickCount64() < deadline) {
+        Sleep(growth_pause_ms);
+    }
+    mlt::test::check(mlt_thread_count() == 0, "the thread gives up its write");
+}
+
+// The child inherits MLT_WATCH_PIPE and finds the pipe taken.
+void run_child(const char* program) {
+    std::string command_line = '"' + std::string(program) + "\" unwatched";
+    STARTUPINFOA startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child{};
+    mlt::test::check(CreateProcessA(nullptr, command_line.data(), nullptr, nullptr, TRUE, 0,
+                                    nullptr, nullptr, &startup, &child) != 0,
+                     "the child starts");
+    WaitForSingleObject(child.hProcess, INFINITE);
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+}
+
+DWORD WINAPI grow_as_last_thread(void* duration_ms) {
+    grow_for(reinterpret_cast<ULONGLONG>(duration_ms));
+    mlt::test::give_up_with_windows_threads();
+    return static_cast<DWORD>(mlt::test::finish()) + 7;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -71,9 +98,25 @@ int main(int argc, char** argv) {
     if (std::strcmp(mode, "grow") == 0) {
         mlt::test::check(mlt_thread_count() == 1, "one mlt thread");
         grow_for(duration_ms);
+    } else if (std::strcmp(mode, "timed_exit") == 0) {
+        grow_for(duration_ms);
+        mlt::test::main_end_ms = GetTickCount64();
     } else if (std::strcmp(mode, "unwatched") == 0) {
         mlt::test::check(mlt_thread_count() == 0, "no mlt thread");
         leak_block();
+    } else if (std::strcmp(mode, "stop_suspended") == 0) {
+        grow_for(duration_ms);
+        stop_a_suspended_thread();
+    } else if (std::strcmp(mode, "stop_writing") == 0) {
+        grow_for(duration_ms);
+        stop_a_writing_thread();
+    } else if (std::strcmp(mode, "child") == 0) {
+        grow_for(duration_ms);
+        run_child(argv[0]);
+    } else if (std::strcmp(mode, "last_thread") == 0) {
+        CloseHandle(CreateThread(nullptr, 0, &grow_as_last_thread,
+                                 reinterpret_cast<void*>(duration_ms), 0, nullptr));
+        ExitThread(3);
     } else if (std::strcmp(mode, "locked_shard") == 0) {
         hold_a_shard_lock(duration_ms);
         // The exit with running workers is not the subject here.
