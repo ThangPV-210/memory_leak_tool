@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- A program whose `main` calls `ExitThread` while other threads run on could crash (`0xc0000005`) in `mlt.dll` when its
+  last thread ended, also with `MLT_OPTIONS=enabled=0`. Windows can free the `thread_local` variables of that
+  thread before it runs the exit on it, and mlt read one there. The program now keeps its own exit code and gets
+  a report of every leak, without `file(line)`. A thread that never had `thread_local` variables no longer
+  crashes in the hooks either; its blocks are not tracked
+
 ## [0.0.2-beta] - 2026-12-25
 
 ### Known limitations
