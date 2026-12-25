@@ -22,9 +22,20 @@ bool is_private_heap(HANDLE heap);
 
 // True once ExitProcess has killed every other thread and started detaching DLLs.
 bool process_is_exiting();
+// A number that changes while threads take turns with a lock; without read it never does.
+struct LockProgress {
+    std::uint64_t (*read)(const void* source) = nullptr;
+    const void* source = nullptr;
+
+    std::uint64_t operator()() const { return read != nullptr ? read(source) : 0; }
+};
+
 // Returns false when a killed thread still holds the lock at process shutdown, or a suspended one
 // holds up the exit with it. From then on every call fails at once.
-bool acquire_lock(SRWLOCK& lock);
+bool acquire_lock(SRWLOCK& lock, LockProgress progress = {});
+
+// Changes while any thread allocates or frees tracked blocks.
+std::uint64_t tracking_activity();
 // True after acquire_lock has failed or give_up_records was called.
 bool has_lost_records();
 // Makes every later acquire_lock fail at once.
@@ -87,7 +98,7 @@ ScanResult scan_blocks(BlockVisitor visit, void* context, const std::atomic<bool
 // See reclaim_lock; false when any shard lock is held or records are lost.
 bool reclaim_registry_locks();
 
-// False when any shard lock stays held for longest_lock_wait_ms.
+// False when a thread keeps a shard lock and shows no sign of releasing it, see wait_for_lock.
 bool wait_for_registry_locks();
 
 core::StatsSnapshot stats_snapshot();

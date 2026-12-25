@@ -49,6 +49,13 @@ Shard& shard_of(const void* ptr) {
     return shards[hash >> (64 - shard_bits)];
 }
 
+LockProgress progress_of(const Shard& shard) {
+    return {[](const void* counters) {
+                return static_cast<const core::BlockCounters*>(counters)->change_count();
+            },
+            &shard.counters};
+}
+
 }  // namespace
 
 bool init_registry() {
@@ -74,7 +81,7 @@ bool init_registry() {
 
 bool process_is_exiting() { return shutdown_in_progress != nullptr && shutdown_in_progress(); }
 
-bool acquire_lock(SRWLOCK& lock) {
+bool acquire_lock(SRWLOCK& lock, LockProgress progress) {
     if (lock_orphaned) {
         return false;
     }
@@ -87,7 +94,8 @@ bool acquire_lock(SRWLOCK& lock) {
         return false;
     }
     if (is_holding_up_exit()) {
-        if (try_lock_until(lock, GetTickCount64() + longest_lock_wait_ms)) {
+        const LockLimits limits{longest_lock_wait_ms, longest_busy_lock_wait_ms};
+        if (wait_for_lock(lock, progress, &tracking_activity, limits) == LockWait::taken) {
             return true;
         }
         lock_orphaned = true;
@@ -95,6 +103,14 @@ bool acquire_lock(SRWLOCK& lock) {
     }
     AcquireSRWLockExclusive(&lock);
     return true;
+}
+
+std::uint64_t tracking_activity() {
+    std::uint64_t count = 0;
+    for (std::size_t index = 0; index < shard_count; ++index) {
+        count += shards[index].counters.change_count();
+    }
+    return count;
 }
 
 bool has_lost_records() { return lock_orphaned; }
@@ -141,7 +157,7 @@ bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, co
     // The CPU clock orders blocks across threads without a counter they would fight over.
     const core::AllocRecord record{size, __rdtsc(), stack_id, kind, 0, heap_id};
     Shard& shard = shard_of(ptr);
-    if (!acquire_lock(shard.lock)) {
+    if (!acquire_lock(shard.lock, progress_of(shard))) {
         return false;
     }
     // A stale entry means the old block was freed behind our back.
@@ -167,7 +183,7 @@ bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, co
 bool erase_record(const void* ptr, core::AllocRecord* removed) {
     core::AllocRecord record{};
     Shard& shard = shard_of(ptr);
-    if (!acquire_lock(shard.lock)) {
+    if (!acquire_lock(shard.lock, progress_of(shard))) {
         return false;
     }
     const bool erased = shard.table.erase(ptr, &record);
@@ -189,7 +205,7 @@ bool erase_record(const void* ptr, core::AllocRecord* removed) {
 void untrack_blocks(BlockFilter matches, void* context) {
     for (std::size_t index = 0; index < shard_count; ++index) {
         Shard& shard = shards[index];
-        if (!acquire_lock(shard.lock)) {
+        if (!acquire_lock(shard.lock, progress_of(shard))) {
             return;
         }
         std::size_t removed_bytes = 0;
@@ -206,7 +222,7 @@ void untrack_blocks(BlockFilter matches, void* context) {
 
 bool find_block(const void* ptr, core::AllocRecord& found) {
     Shard& shard = shard_of(ptr);
-    if (!acquire_lock(shard.lock)) {
+    if (!acquire_lock(shard.lock, progress_of(shard))) {
         return false;
     }
     const core::AllocRecord* const record = shard.table.find(ptr);
@@ -262,8 +278,8 @@ bool reclaim_registry_locks() {
 
 bool wait_for_registry_locks() {
     for (std::size_t index = 0; index < shard_count; ++index) {
-        // A limit for each lock: on a busy PC many threads may each hold one for a moment.
-        if (!wait_until_free(shards[index].lock, GetTickCount64() + longest_lock_wait_ms)) {
+        Shard& shard = shards[index];
+        if (!is_lock_alive(shard.lock, progress_of(shard), &tracking_activity)) {
             return false;
         }
     }

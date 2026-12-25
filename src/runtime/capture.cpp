@@ -18,6 +18,13 @@ core::StackDepot* depot = nullptr;
 std::uint32_t capture_depth = 0;
 CodeRange self_code{};
 
+LockProgress depot_progress() {
+    return {[](const void* stacks) -> std::uint64_t {
+                return static_cast<const core::StackDepot*>(stacks)->size();
+            },
+            depot};
+}
+
 }  // namespace
 
 bool init_capture(HMODULE self_module, std::uint32_t stack_depth) {
@@ -66,7 +73,7 @@ std::uint32_t capture_stack(const void* caller) {
     if (known_id != core::invalid_stack_id) {
         return known_id;
     }
-    if (!acquire_lock(depot_lock)) {
+    if (!acquire_lock(depot_lock, depot_progress())) {
         return core::invalid_stack_id;
     }
     const std::uint32_t stack_id = depot->intern(frames + first, depth);
@@ -103,20 +110,7 @@ bool wait_for_depot_lock() {
     if (depot == nullptr) {
         return true;
     }
-    const ULONGLONG deadline = GetTickCount64() + longest_lock_wait_ms;
-    const std::uint32_t first_count = depot->size();
-    while (!TryAcquireSRWLockExclusive(&depot_lock)) {
-        // Busy threads can keep the lock taken all the time, but a second stack proves it moves on.
-        if (depot->size() - first_count >= 2) {
-            return true;
-        }
-        if (GetTickCount64() >= deadline) {
-            return false;
-        }
-        Sleep(1);
-    }
-    ReleaseSRWLockExclusive(&depot_lock);
-    return true;
+    return is_lock_alive(depot_lock, depot_progress(), &tracking_activity);
 }
 
 }  // namespace mlt::runtime

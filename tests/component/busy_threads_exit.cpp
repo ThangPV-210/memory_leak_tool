@@ -19,12 +19,23 @@ DWORD WINAPI churn_new_stacks(void*) {
     }
 }
 
+// Takes only shard locks.
+DWORD WINAPI churn_one_stack(void*) {
+    ++started_count;
+    for (;;) {
+        void* volatile block = std::malloc(16);
+        std::free(block);
+    }
+}
+
 }  // namespace
 
-int main() {
+// With an argument the threads allocate from one stack.
+int main(int argument_count, char**) {
+    const LPTHREAD_START_ROUTINE churn = argument_count > 1 ? &churn_one_stack : &churn_new_stacks;
     mlt::test::keep(std::malloc(24));
     for (int index = 0; index < thread_count; ++index) {
-        CreateThread(nullptr, 0, &churn_new_stacks, nullptr, 0, nullptr);
+        CreateThread(nullptr, 0, churn, nullptr, 0, nullptr);
     }
     while (started_count != thread_count) {
         Sleep(1);

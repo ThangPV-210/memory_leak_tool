@@ -17,7 +17,7 @@ std::uint32_t stack_count();
 std::uint32_t copy_stack(std::uint32_t stack_id, const void** frames, std::uint32_t capacity);
 // See reclaim_lock; false when a killed thread holds the depot lock.
 bool reclaim_depot_lock();
-// False when one thread has kept the depot lock for longest_lock_wait_ms.
+// False when a thread keeps the depot lock and shows no sign of releasing it, see wait_for_lock.
 bool wait_for_depot_lock();
 
 }  // namespace mlt::runtime
