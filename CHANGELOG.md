@@ -7,9 +7,23 @@
 - `mlt_watch` runs a program and reports the allocations that keep growing while it runs, as `MLT006` with
   `file(line)`. `--fail-on-growth` makes it exit with 1, for CI. It is installed with the package and built with
   `FetchContent`. See "Theo dõi khi đang chạy" in the README
-- Internal registry scan for the coming live view: it can be stopped between shards and skips a shard whose
-  lock stays taken for 50 ms, and its result says so. No report uses it yet
+- `mlt.dll` sends its totals and the live blocks of each stack to a pipe while the program runs, for
+  `mlt_watch`. Only a program started with `MLT_WATCH_PIPE` does so; any other gets no extra thread
+- Internal registry scan for that: it can be stopped at any time, skips a shard whose lock stays taken for
+  50 ms, waits for at most 1 second in all, and its result names the shards it skipped
 - `bench_scan` (`MLT_BUILD_BENCH`) times that scan and how long it holds each shard; see `docs/perf.md`
+
+### Fixed
+
+- A `/MTd` exe without mlt's exit object crashed (`0xc0000005`) at exit while another thread still used
+  `malloc` and `free`: in 92 of 400 exits, and in 587 of 700 when the parent process turns Windows' error
+  dialogs off. Once the debug CRT starts to close, mlt uses the process heap in place of the handle that the CRT
+  cleared, and keeps the CRT's locks from being deleted. Now 0 of 400 and 0 of 700. An exe with a static CRT
+  that calls `FlsFree` itself sets this off too; see `docs/limitations.md`
+
+### Changed
+
+- mlt.dll takes about 0.7 ms longer to load, in every program, to have less to do at exit
 
 ## [0.0.1-beta] - 2026-12-24
 

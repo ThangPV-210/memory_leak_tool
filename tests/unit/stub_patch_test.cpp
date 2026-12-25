@@ -36,7 +36,11 @@ struct StubPatchTest : testing::Test {
     ~StubPatchTest() override { VirtualFree(stub, 0, MEM_RELEASE); }
 
     std::string code() const { return {reinterpret_cast<const char*>(stub), stub_size}; }
-    PatchState apply() { return patch.apply(stub, reinterpret_cast<const void*>(&fake_relay)); }
+    void prepare() { patch.prepare(stub, reinterpret_cast<const void*>(&fake_relay)); }
+    PatchState apply() {
+        prepare();
+        return patch.apply();
+    }
     LONG call(LONG status) { return reinterpret_cast<TerminateFn>(stub)(unknown_handle, status); }
 };
 
@@ -63,6 +67,22 @@ TEST_F(StubPatchTest, GivesThePageItsProtectionBack) {
     EXPECT_EQ(page.Protect, static_cast<DWORD>(PAGE_EXECUTE_READ));
 }
 
+TEST_F(StubPatchTest, PreparingChangesNoCode) {
+    const std::string before = code();
+    prepare();
+    EXPECT_EQ(code(), before);
+    EXPECT_EQ(call(5), invalid_handle_status);
+    EXPECT_EQ(patch.apply(), PatchState::set);
+}
+
+TEST_F(StubPatchTest, LeavesCodeAloneThatChangedAfterPreparing) {
+    prepare();
+    stub[0] ^= 0x40;
+    const std::string before = code();
+    EXPECT_EQ(patch.apply(), PatchState::unknown_code);
+    EXPECT_EQ(code(), before);
+}
+
 TEST_F(StubPatchTest, LeavesUnknownCodeAlone) {
     // All but the two bytes of the system call number must match.
     for (std::size_t index = 0; index < stub_size; ++index) {
@@ -72,9 +92,8 @@ TEST_F(StubPatchTest, LeavesUnknownCodeAlone) {
         stub[index] ^= 0x40;
         const std::string before = code();
         StubPatch fresh_patch;
-        EXPECT_EQ(fresh_patch.apply(stub, reinterpret_cast<const void*>(&fake_relay)),
-                  PatchState::unknown_code)
-            << "byte " << index;
+        fresh_patch.prepare(stub, reinterpret_cast<const void*>(&fake_relay));
+        EXPECT_EQ(fresh_patch.apply(), PatchState::unknown_code) << "byte " << index;
         EXPECT_EQ(code(), before) << "byte " << index;
         stub[index] ^= 0x40;
     }
@@ -84,13 +103,13 @@ TEST_F(StubPatchTest, RemembersThatTheFirstTryFailed) {
     stub[0] ^= 0x40;
     ASSERT_EQ(apply(), PatchState::unknown_code);
     stub[0] ^= 0x40;
-    EXPECT_EQ(apply(), PatchState::unknown_code);
+    EXPECT_EQ(patch.apply(), PatchState::unknown_code);
     EXPECT_EQ(call(5), invalid_handle_status);
 }
 
 TEST_F(StubPatchTest, RemembersThatTheFirstTryWorked) {
     ASSERT_EQ(apply(), PatchState::set);
-    EXPECT_EQ(apply(), PatchState::set);
+    EXPECT_EQ(patch.apply(), PatchState::set);
     EXPECT_EQ(call(5), 6);
 }
 
