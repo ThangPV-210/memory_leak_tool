@@ -328,15 +328,21 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   - Báo cáo vẫn đủ mọi leak, chỉ có địa chỉ `module+0xOFFSET`. Khối mà DLL người dùng free lúc thoát không bị báo leak, trừ
     DLL `/MT` nạp trước `mlt.dll` (có dòng `... starts before mlt.dll ...`, như mọi kiểu thoát khác). Có module `/MT` thì
     khối của CRT bên trong nó cũng bị liệt kê ở bản Release, kèm `may belong to the C runtime`.
-  - Hiếm khi không có báo cáo nào: Windows có thể kết thúc process với mã 0 mà không báo cho DLL nào, có vẻ khi
-    thread nạp DLL của Windows kết thúc sau cùng. Không có mlt cũng vậy: 40 trên 640 lượt của một chương trình thử, chạy 16 bản cùng lúc.
+  - Hiếm khi không có báo cáo nào: Windows có thể kết thúc process mà không báo cho DLL nào. Mã thoát khi đó có thể là 0,
+    có vẻ khi thread nạp DLL của Windows kết thúc sau cùng, hoặc là mã của thread cuối cùng của chương trình. Nhiều thread
+    kết thúc cùng lúc thì gặp nhiều hơn. Không có mlt cũng vậy: một chương trình thử với một DLL không dùng mlt, chạy 960
+    lượt, DLL đó không được báo trong 122 lượt có mã của thread cuối cùng và 29 lượt có mã 0.
   - Destructor của biến global trong exe không chạy, có mlt hay không, nên khối chúng đang giữ bị báo là leak.
   - Mã thoát là mã của thread kết thúc sau cùng, như khi không có mlt. Bản 0.0.1 và 0.0.2 có thể crash
     (`0xC0000005`) trong `mlt.dll` ở đây, kể cả với `MLT_OPTIONS=enabled=0`: khi hai thread kết thúc gần cùng lúc, Windows giải phóng vùng TLS của thread cuối cùng rồi mới
     chạy phần thoát của process trên chính thread đó, và mlt đọc biến `thread_local` ở đấy.
 - Thread được tạo bằng `NtCreateThreadEx` với cờ `THREAD_CREATE_FLAGS_SKIP_THREAD_ATTACH` không có vùng TLS, nên mlt không ghi
   khối nó cấp và leak ở đó không được báo. Khối đã được theo dõi mà nó free vẫn được gỡ bản ghi, nên không thành leak giả,
-  nhưng lần free không được kiểm lỗi. Thread tạo bằng `CreateThread`, `_beginthreadex` hay `std::thread` không bị vậy.
+  nhưng lần free không được kiểm lỗi. Khối đã được theo dõi mà nó `realloc` cũng thôi được theo dõi, nên nếu sau đó khối
+  bị leak thì không được báo. Thread tạo bằng `CreateThread`, `_beginthreadex` hay `std::thread` không bị vậy.
+- Chương trình dùng fiber mà chuyển fiber sang thread khác ngay trong new handler, rồi thread cũ kết thúc trước khi handler
+  trở về, thì mlt ghi 1 byte vào vùng `thread_local` đã được giải phóng của thread cũ. Rất hiếm, và mlt không chặn trường hợp
+  này. Chuyển fiber ở chỗ khác thì không sao.
 - DLL nằm dưới `C:\Windows` chỉ được gỡ hoặc cập nhật bản ghi khi nó free hay realloc khối của chương trình. Khối do nó
   tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`. mlt thấy `free`, `realloc`,
   `_recalloc`, `_expand`, `_aligned_free`, `_aligned_realloc`, `_free_dbg`, `_realloc_dbg`, `HeapFree`, `HeapReAlloc` và

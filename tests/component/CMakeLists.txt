@@ -1727,6 +1727,32 @@ foreach(order before after)
       LIBRARIES ${libraries} ${freed_block})
   endforeach()
 endforeach()
+# mlt tracks and checks on such a thread as on any other, up to its last call.
+add_library(last_thread_work_plugin SHARED last_thread_work_plugin.cpp)
+target_link_libraries(last_thread_work_plugin PRIVATE mlt_compile_options)
+keep_pdb(last_thread_work_plugin)
+set(last_thread_work_regex "==== mlt: 5 leak groups, 5 blocks, 256 bytes ====\n")
+foreach(size 72 64 56 40)
+  string(APPEND last_thread_work_regex
+    "${size} bytes in 1 blocks [^\n]*\n    last_thread_work_plugin.dll[+]0x[^\n]*\n")
+endforeach()
+foreach(order before after)
+  set(target scenario_last_thread_work_${order})
+  set(libraries mlt::mlt last_thread_work_plugin)
+  if(order STREQUAL "before")
+    set(libraries last_thread_work_plugin mlt::mlt)
+  endif()
+  add_executable(${target} last_thread_exit.cpp)
+  target_link_libraries(${target} PRIVATE ${libraries} mlt_compile_options)
+  target_compile_definitions(${target} PRIVATE USER_DLL)
+  keep_pdb(${target})
+  add_test(NAME component.last_thread_work_${order}
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:${target}> -Dexpected_exit_code=7
+            "-Dexit_message=" -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+  set_tests_properties(component.last_thread_work_${order} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${last_thread_work_regex}24 bytes in 1 blocks [^\n]*\n[^\n]*\nerror MLT002: double free of ${address} [(]96 B, allocated at last_thread_work_plugin.dll[+]0x[^\n]*\n[^\n]*\nSummary: [^\n]* 1 errors\n"
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
+endforeach()
 add_test(NAME component.last_thread_in_hook
   COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_last_thread_exe>
           -Dscenario_argument=in_hook -Dexpected_exit_code=7
