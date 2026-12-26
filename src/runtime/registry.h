@@ -59,10 +59,10 @@ class ReentryGuard {
 public:
     ReentryGuard() : mark_(set_reentry_mark()) {}
     ~ReentryGuard() {
-        // The pointer spares finding the thread_local again. It is still valid here: only the end
-        // of the thread frees thread_locals, as mlt.dll is never unloaded, and a thread that ends
-        // or is killed inside a guard, even by ExitThread or exit in a new handler, never gets
-        // here.
+        // The pointer spares finding the thread_local again. It is still valid here, as mlt.dll is
+        // never unloaded and a thread that ends inside a guard never gets here. The exception is a
+        // new handler that moves its fiber to another thread: this then writes one byte to the
+        // first thread's memory, which is freed if that thread has ended.
         if (mark_ != nullptr) {
             *mark_ = ThreadState::outside_mlt;
         }
