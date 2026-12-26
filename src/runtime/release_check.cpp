@@ -213,7 +213,8 @@ bool has_array_cookie(const void* block, std::size_t cookie_size, std::size_t bl
 // delete or free on new T[n] gets the first element, which follows the cookie.
 void* find_cookie_block(void* ptr, core::ReleaseForm form) {
     if (reinterpret_cast<std::uintptr_t>(ptr) % sizeof(std::size_t) != 0 ||
-        form == core::ReleaseForm::realloc_call) {
+        form == core::ReleaseForm::realloc_call ||
+        form == core::ReleaseForm::aligned_realloc_call) {
         return nullptr;
     }
     for (const std::size_t cookie_size : cookie_sizes) {

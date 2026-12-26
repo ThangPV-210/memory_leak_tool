@@ -3,6 +3,7 @@
 #include <psapi.h>
 
 #include <corecrt_startup.h>
+#include <crtdbg.h>
 #include <intrin.h>
 
 #include <algorithm>
@@ -42,7 +43,34 @@ using MsizeFn = std::size_t(__cdecl*)(void*);
 using FreeDbgFn = void(__cdecl*)(void*, int);
 using RecallocFn = void*(__cdecl*)(void*, std::size_t, std::size_t);
 using AlignedReallocFn = void*(__cdecl*)(void*, std::size_t, std::size_t);
+using AlignedRecallocFn = void*(__cdecl*)(void*, std::size_t, std::size_t, std::size_t);
+using AlignedOffsetMallocFn = void*(__cdecl*)(std::size_t, std::size_t, std::size_t);
+using AlignedOffsetReallocFn = void*(__cdecl*)(void*, std::size_t, std::size_t, std::size_t);
+using AlignedOffsetRecallocFn = void*(__cdecl*)(void*, std::size_t, std::size_t, std::size_t,
+                                                std::size_t);
+template <class Character>
+using DupFn = Character*(__cdecl*)(const Character*);
+template <class Character>
+using DupenvFn = errno_t(__cdecl*)(Character**, std::size_t*, const Character*);
+using MallocDbgFn = void*(__cdecl*)(std::size_t, int, const char*, int);
+using CallocDbgFn = void*(__cdecl*)(std::size_t, std::size_t, int, const char*, int);
 using ReallocDbgFn = void*(__cdecl*)(void*, std::size_t, int, const char*, int);
+using RecallocDbgFn = void*(__cdecl*)(void*, std::size_t, std::size_t, int, const char*, int);
+using AlignedMallocDbgFn = void*(__cdecl*)(std::size_t, std::size_t, const char*, int);
+using AlignedReallocDbgFn = void*(__cdecl*)(void*, std::size_t, std::size_t, const char*, int);
+using AlignedRecallocDbgFn = void*(__cdecl*)(void*, std::size_t, std::size_t, std::size_t,
+                                             const char*, int);
+using AlignedOffsetMallocDbgFn = void*(__cdecl*)(std::size_t, std::size_t, std::size_t, const char*,
+                                                 int);
+using AlignedOffsetReallocDbgFn = void*(__cdecl*)(void*, std::size_t, std::size_t, std::size_t,
+                                                  const char*, int);
+using AlignedOffsetRecallocDbgFn = void*(__cdecl*)(void*, std::size_t, std::size_t, std::size_t,
+                                                   std::size_t, const char*, int);
+template <class Character>
+using DupDbgFn = Character*(__cdecl*)(const Character*, int, const char*, int);
+template <class Character>
+using DupenvDbgFn = errno_t(__cdecl*)(Character**, std::size_t*, const Character*, int, const char*,
+                                      int);
 using IsValidPointerFn = int(__cdecl*)(const void*);
 using ExecuteOnexitFn = int(__cdecl*)(_onexit_table_t*);
 using InittermFn = void(__cdecl*)(_PVFV*, _PVFV*);
@@ -52,7 +80,7 @@ using ExitProcessFn = void(WINAPI*)(UINT);
 // One hook set per CRT, so every block goes back to the heap it came from.
 constexpr const wchar_t* crt_module_names[] = {L"ucrtbase.dll", L"ucrtbased.dll"};
 constexpr std::size_t crt_count = std::size(crt_module_names);
-constexpr std::size_t hooks_per_crt = 13;
+constexpr std::size_t hooks_per_crt = 42;
 constexpr std::size_t max_crt_replacements = crt_count * hooks_per_crt;
 // ExitProcess is the one that belongs to neither group.
 constexpr std::size_t max_replacements = max_crt_replacements + max_heap_replacements + 1;
@@ -79,11 +107,36 @@ struct CrtFunctions {
     ExitFn _exit;
     ExitFn c99_exit;
     ExitFn quick_exit;
-    // Hooked in Windows DLLs only.
     RecallocFn recalloc;
     ReallocFn expand;
     AlignedReallocFn aligned_realloc;
+    AlignedRecallocFn aligned_recalloc;
+    AlignedOffsetMallocFn aligned_offset_malloc;
+    AlignedOffsetReallocFn aligned_offset_realloc;
+    AlignedOffsetRecallocFn aligned_offset_recalloc;
+    DupFn<char> strdup;
+    DupFn<wchar_t> wcsdup;
+    DupFn<char> mbsdup;
+    DupenvFn<char> dupenv_s;
+    DupenvFn<wchar_t> wdupenv_s;
+    // Debug CRT only.
+    MallocDbgFn malloc_dbg;
+    CallocDbgFn calloc_dbg;
     ReallocDbgFn realloc_dbg;
+    RecallocDbgFn recalloc_dbg;
+    ReallocDbgFn expand_dbg;
+    AlignedMallocDbgFn aligned_malloc_dbg;
+    FreeFn aligned_free_dbg;
+    AlignedReallocDbgFn aligned_realloc_dbg;
+    AlignedRecallocDbgFn aligned_recalloc_dbg;
+    AlignedOffsetMallocDbgFn aligned_offset_malloc_dbg;
+    AlignedOffsetReallocDbgFn aligned_offset_realloc_dbg;
+    AlignedOffsetRecallocDbgFn aligned_offset_recalloc_dbg;
+    DupDbgFn<char> strdup_dbg;
+    DupDbgFn<wchar_t> wcsdup_dbg;
+    DupDbgFn<char> mbsdup_dbg;
+    DupenvDbgFn<char> dupenv_s_dbg;
+    DupenvDbgFn<wchar_t> wdupenv_s_dbg;
     // Never hooked; debug CRT only, checks a pointer without freeing it.
     IsValidPointerFn is_valid_pointer;
     // Never hooked; only tells which modules use the CRT's DLL startup.
@@ -180,15 +233,33 @@ bool begin_release(const HookGuard& guard, const void* ptr) {
     return guard.entered() && ptr != nullptr;
 }
 
-void* nested_realloc(ReallocFn real_realloc, void* ptr, std::size_t size) {
+// A call that may move the block; frees tells that it releases the block instead.
+struct ResizeCall {
+    void* ptr;
+    std::size_t size;
+    bool frees;
+    core::ReleaseForm form;
+    const void* caller;
+    bool is_crt_block = false;
+};
+
+template <class Resize>
+void* nested_resize(const ResizeCall& call, Resize&& real_resize) {
     core::AllocRecord record{};
-    const bool was_tracked = ptr != nullptr && untrack_block(ptr, &record);
-    void* const moved = real_realloc(ptr, size);
-    if (moved == nullptr && was_tracked && size != 0) {
-        track_block(ptr, record.size, record.stack_id, record.kind, record.heap_id);
+    const bool was_tracked = call.ptr != nullptr && untrack_block(call.ptr, &record);
+    void* const moved = real_resize();
+    if (moved == nullptr && was_tracked && !call.frees) {
+        track_block(call.ptr, record.size, record.stack_id, record.kind, record.heap_id);
     }
     return moved;
 }
+
+// The debug arguments of a _dbg function; the others have none, and the aligned ones no block use.
+constexpr int block_use_of() { return _NORMAL_BLOCK; }
+constexpr int block_use_of(int block_use, const char*, int) { return block_use; }
+
+// The STL keeps locale state in such blocks, and the CRT's own leak list leaves them out too.
+constexpr bool is_crt_block(int block_use) { return _BLOCK_TYPE(block_use) == _CRT_BLOCK; }
 
 template <std::size_t crt>
 CrtHeap crt_heap() {
@@ -215,34 +286,123 @@ void* __cdecl hooked_calloc(std::size_t count, std::size_t size) {
     return ptr;
 }
 
-template <std::size_t crt>
-void* __cdecl hooked_realloc(void* ptr, std::size_t size) {
+template <std::size_t crt, class Resize>
+void* checked_resize(const ResizeCall& call, Resize&& real_resize) {
     const HookGuard guard;
     if (!guard.entered()) {
-        return nested_realloc(real_crt[crt].realloc, ptr, size);
+        return nested_resize(call, real_resize);
     }
-    // Untrack first: once realloc frees the old block, another thread may reuse its address.
-    ReleaseCheck old_block{};
-    if (ptr != nullptr) {
-        old_block =
-            check_release(ptr, core::ReleaseForm::realloc_call, crt_heap<crt>(), _ReturnAddress());
+    const bool aligned = core::is_aligned(call.form);
+    const ReleaseAction expected_action =
+        aligned ? ReleaseAction::aligned_free : ReleaseAction::plain_free;
+    // Untrack first: once the call frees the old block, another thread may reuse its address.
+    ReleaseCheck old_block{expected_action, nullptr, false, {}};
+    if (call.ptr != nullptr) {
+        old_block = check_release(call.ptr, call.form, crt_heap<crt>(), call.caller);
     }
     const core::AllocRecord& old_record = old_block.record;
-    if (old_block.action != ReleaseAction::plain_free) {
-        // The CRT cannot resize this block, so fail and leave it as it was.
-        if (old_block.was_tracked) {
-            track_block(ptr, old_record.size, old_record.stack_id, old_record.kind);
-        }
-        return nullptr;
-    }
-    void* moved = real_crt[crt].realloc(ptr, size);
+    // When the CRT cannot resize this block, fail and leave it as it was.
+    const bool can_resize = old_block.action == expected_action;
+    void* const moved = can_resize ? real_resize() : nullptr;
     if (moved != nullptr) {
-        track_block(moved, size, capture_stack());
-    } else if (old_block.was_tracked && size != 0) {
-        // A failed realloc leaves the old block alive.
-        track_block(ptr, old_record.size, old_record.stack_id, old_record.kind, old_record.heap_id);
+        if (!call.is_crt_block) {
+            track_block(
+                moved, call.size, capture_stack(),
+                aligned ? core::BlockKind::aligned_malloc_block : core::BlockKind::malloc_block);
+        }
+    } else if (old_block.was_tracked && !(can_resize && call.frees)) {
+        // A failed call leaves the old block alive.
+        track_block(call.ptr, old_record.size, old_record.stack_id, old_record.kind,
+                    old_record.heap_id);
     }
     return moved;
+}
+
+// The hooks below also serve the _dbg twin of their function, whose extra arguments come last.
+template <std::size_t crt, auto original, class... Debug>
+void* __cdecl hooked_realloc(void* ptr, std::size_t size, Debug... debug) {
+    const ResizeCall call{ptr,
+                          size,
+                          size == 0,
+                          core::ReleaseForm::realloc_call,
+                          _ReturnAddress(),
+                          is_crt_block(block_use_of(debug...))};
+    return checked_resize<crt>(call,
+                               [=] { return (real_crt[crt].*original)(ptr, size, debug...); });
+}
+
+template <std::size_t crt, auto original, class... Debug>
+void* __cdecl hooked_recalloc(void* ptr, std::size_t count, std::size_t size, Debug... debug) {
+    // A product that overflows fails and frees nothing.
+    const ResizeCall call{ptr,
+                          count * size,
+                          count == 0 || size == 0,
+                          core::ReleaseForm::realloc_call,
+                          _ReturnAddress(),
+                          is_crt_block(block_use_of(debug...))};
+    return checked_resize<crt>(
+        call, [=] { return (real_crt[crt].*original)(ptr, count, size, debug...); });
+}
+
+// Never moves or frees the block, so it stays what it was, such as a block of operator new.
+template <std::size_t crt, auto original, class... Debug>
+void* __cdecl hooked_expand(void* ptr, std::size_t size, Debug... debug) {
+    const HookGuard guard;
+    core::AllocRecord record{};
+    const bool was_tracked = ptr != nullptr && untrack_block(ptr, &record);
+    void* const resized = (real_crt[crt].*original)(ptr, size, debug...);
+    if (was_tracked) {
+        const bool is_new_call = resized != nullptr && guard.entered();
+        track_block(ptr, resized != nullptr ? size : record.size,
+                    is_new_call ? capture_stack() : record.stack_id, record.kind, record.heap_id);
+    }
+    return resized;
+}
+
+template <std::size_t crt>
+void* __cdecl hooked_malloc_dbg(std::size_t size, int block_use, const char* file, int line) {
+    const HookGuard guard;
+    void* const ptr = real_crt[crt].malloc_dbg(size, block_use, file, line);
+    if (!is_crt_block(block_use)) {
+        record_alloc(guard, ptr, size, core::BlockKind::debug_malloc_block);
+    }
+    return ptr;
+}
+
+template <std::size_t crt>
+void* __cdecl hooked_calloc_dbg(std::size_t count, std::size_t size, int block_use,
+                                const char* file, int line) {
+    const HookGuard guard;
+    void* const ptr = real_crt[crt].calloc_dbg(count, size, block_use, file, line);
+    if (!is_crt_block(block_use)) {
+        record_alloc(guard, ptr, count * size);
+    }
+    return ptr;
+}
+
+template <std::size_t crt, auto original, class Character, class... Debug>
+Character* __cdecl hooked_dup(const Character* text, Debug... debug) {
+    const HookGuard guard;
+    Character* const copy = (real_crt[crt].*original)(text, debug...);
+    if (copy != nullptr && !is_crt_block(block_use_of(debug...))) {
+        const std::size_t length = std::basic_string_view<Character>(copy).size();
+        record_alloc(guard, copy, (length + 1) * sizeof(Character));
+    }
+    return copy;
+}
+
+template <std::size_t crt, auto original, class Character, class... Debug>
+errno_t __cdecl hooked_dupenv(Character** buffer, std::size_t* count, const Character* name,
+                              Debug... debug) {
+    const HookGuard guard;
+    std::size_t own_count = 0;
+    std::size_t* const filled_count = count != nullptr ? count : &own_count;
+    const errno_t result = (real_crt[crt].*original)(buffer, filled_count, name, debug...);
+    // Success leaves null for a variable that does not exist.
+    if (result == 0 && !is_crt_block(block_use_of(debug...))) {
+        record_alloc(guard, *buffer, *filled_count * sizeof(Character));
+    }
+    return result;
 }
 
 template <std::size_t crt>
@@ -263,13 +423,39 @@ void* __cdecl hooked_aligned_malloc(std::size_t size, std::size_t alignment) {
     return ptr;
 }
 
-template <std::size_t crt>
+// Layout holds the alignment and, for some functions, the offset and the debug arguments.
+template <std::size_t crt, auto original, class... Layout>
+void* __cdecl hooked_aligned_alloc(std::size_t size, Layout... layout) {
+    const HookGuard guard;
+    void* const ptr = (real_crt[crt].*original)(size, layout...);
+    record_alloc(guard, ptr, size, core::BlockKind::aligned_malloc_block);
+    return ptr;
+}
+
+template <std::size_t crt, auto original, class... Layout>
+void* __cdecl hooked_aligned_realloc(void* ptr, std::size_t size, Layout... layout) {
+    const ResizeCall call{ptr, size, size == 0, core::ReleaseForm::aligned_realloc_call,
+                          _ReturnAddress()};
+    return checked_resize<crt>(call,
+                               [=] { return (real_crt[crt].*original)(ptr, size, layout...); });
+}
+
+template <std::size_t crt, auto original, class... Layout>
+void* __cdecl hooked_aligned_recalloc(void* ptr, std::size_t count, std::size_t size,
+                                      Layout... layout) {
+    const ResizeCall call{ptr, count * size, count == 0 || size == 0,
+                          core::ReleaseForm::aligned_realloc_call, _ReturnAddress()};
+    return checked_resize<crt>(
+        call, [=] { return (real_crt[crt].*original)(ptr, count, size, layout...); });
+}
+
+template <std::size_t crt, FreeFn CrtFunctions::* original>
 void __cdecl hooked_aligned_free(void* ptr) {
     const HookGuard guard;
     if (begin_release(guard, ptr)) {
         release_block(ptr, core::ReleaseForm::aligned_free_call, crt_heap<crt>(), _ReturnAddress());
     } else {
-        real_crt[crt].aligned_free(ptr);
+        (real_crt[crt].*original)(ptr);
     }
 }
 
@@ -402,8 +588,10 @@ Function find_export(HMODULE module, const char* name) {
     return reinterpret_cast<Function>(GetProcAddress(module, name));
 }
 
+// Only original gives the type, which then picks the debug arguments of a hook template.
 template <class Function>
-Replacement make_replacement(Function original, Function hook, CrtHook crt_hook) {
+Replacement make_replacement(Function original, std::common_type_t<Function> hook,
+                             CrtHook crt_hook) {
     return {reinterpret_cast<void*>(original), reinterpret_cast<void*>(hook),
             crt_hook_kind(crt_hook)};
 }
@@ -450,15 +638,48 @@ void resolve_crt() {
     real.recalloc = find_export<RecallocFn>(module, "_recalloc");
     real.expand = find_export<ReallocFn>(module, "_expand");
     real.aligned_realloc = find_export<AlignedReallocFn>(module, "_aligned_realloc");
+    real.aligned_recalloc = find_export<AlignedRecallocFn>(module, "_aligned_recalloc");
+    real.aligned_offset_malloc =
+        find_export<AlignedOffsetMallocFn>(module, "_aligned_offset_malloc");
+    real.aligned_offset_realloc =
+        find_export<AlignedOffsetReallocFn>(module, "_aligned_offset_realloc");
+    real.aligned_offset_recalloc =
+        find_export<AlignedOffsetRecallocFn>(module, "_aligned_offset_recalloc");
+    real.strdup = find_export<DupFn<char>>(module, "_strdup");
+    real.wcsdup = find_export<DupFn<wchar_t>>(module, "_wcsdup");
+    real.mbsdup = find_export<DupFn<char>>(module, "_mbsdup");
+    real.dupenv_s = find_export<DupenvFn<char>>(module, "_dupenv_s");
+    real.wdupenv_s = find_export<DupenvFn<wchar_t>>(module, "_wdupenv_s");
+    real.malloc_dbg = find_export<MallocDbgFn>(module, "_malloc_dbg");
+    real.calloc_dbg = find_export<CallocDbgFn>(module, "_calloc_dbg");
     real.realloc_dbg = find_export<ReallocDbgFn>(module, "_realloc_dbg");
+    real.recalloc_dbg = find_export<RecallocDbgFn>(module, "_recalloc_dbg");
+    real.expand_dbg = find_export<ReallocDbgFn>(module, "_expand_dbg");
+    real.aligned_malloc_dbg = find_export<AlignedMallocDbgFn>(module, "_aligned_malloc_dbg");
+    real.aligned_free_dbg = find_export<FreeFn>(module, "_aligned_free_dbg");
+    real.aligned_realloc_dbg = find_export<AlignedReallocDbgFn>(module, "_aligned_realloc_dbg");
+    real.aligned_recalloc_dbg = find_export<AlignedRecallocDbgFn>(module, "_aligned_recalloc_dbg");
+    real.aligned_offset_malloc_dbg =
+        find_export<AlignedOffsetMallocDbgFn>(module, "_aligned_offset_malloc_dbg");
+    real.aligned_offset_realloc_dbg =
+        find_export<AlignedOffsetReallocDbgFn>(module, "_aligned_offset_realloc_dbg");
+    real.aligned_offset_recalloc_dbg =
+        find_export<AlignedOffsetRecallocDbgFn>(module, "_aligned_offset_recalloc_dbg");
+    real.strdup_dbg = find_export<DupDbgFn<char>>(module, "_strdup_dbg");
+    real.wcsdup_dbg = find_export<DupDbgFn<wchar_t>>(module, "_wcsdup_dbg");
+    real.mbsdup_dbg = find_export<DupDbgFn<char>>(module, "_mbsdup_dbg");
+    real.dupenv_s_dbg = find_export<DupenvDbgFn<char>>(module, "_dupenv_s_dbg");
+    real.wdupenv_s_dbg = find_export<DupenvDbgFn<wchar_t>>(module, "_wdupenv_s_dbg");
     real.initterm = find_export<InittermFn>(module, "_initterm");
     const Replacement crt_replacements[] = {
         make_replacement(real.malloc, &hooked_malloc<crt>, CrtHook::malloc),
         make_replacement(real.calloc, &hooked_calloc<crt>, CrtHook::calloc),
-        make_replacement(real.realloc, &hooked_realloc<crt>, CrtHook::realloc),
+        make_replacement(real.realloc, &hooked_realloc<crt, &CrtFunctions::realloc>,
+                         CrtHook::realloc),
         make_replacement(real.free, &hooked_free<crt>, CrtHook::free),
         make_replacement(real.aligned_malloc, &hooked_aligned_malloc<crt>, CrtHook::aligned_malloc),
-        make_replacement(real.aligned_free, &hooked_aligned_free<crt>, CrtHook::aligned_free),
+        make_replacement(real.aligned_free, &hooked_aligned_free<crt, &CrtFunctions::aligned_free>,
+                         CrtHook::aligned_free),
         make_replacement(real.msize, &hooked_msize<crt>, CrtHook::msize),
         make_replacement(real.free_dbg, &hooked_free_dbg<crt>, CrtHook::free_dbg),
         make_replacement(real.execute_onexit_table, &hooked_execute_onexit_table<crt>,
@@ -470,6 +691,71 @@ void resolve_crt() {
                          CrtHook::process_end),
         make_replacement(real.quick_exit, &hooked_quick_end<crt, &CrtFunctions::quick_exit>,
                          CrtHook::process_end),
+        make_replacement(real.recalloc, &hooked_recalloc<crt, &CrtFunctions::recalloc>,
+                         CrtHook::realloc),
+        make_replacement(real.expand, &hooked_expand<crt, &CrtFunctions::expand>, CrtHook::realloc),
+        make_replacement(real.aligned_realloc,
+                         &hooked_aligned_realloc<crt, &CrtFunctions::aligned_realloc>,
+                         CrtHook::realloc),
+        make_replacement(real.aligned_recalloc,
+                         &hooked_aligned_recalloc<crt, &CrtFunctions::aligned_recalloc>,
+                         CrtHook::realloc),
+        make_replacement(real.aligned_offset_malloc,
+                         &hooked_aligned_alloc<crt, &CrtFunctions::aligned_offset_malloc>,
+                         CrtHook::aligned_malloc),
+        make_replacement(real.aligned_offset_realloc,
+                         &hooked_aligned_realloc<crt, &CrtFunctions::aligned_offset_realloc>,
+                         CrtHook::realloc),
+        make_replacement(real.aligned_offset_recalloc,
+                         &hooked_aligned_recalloc<crt, &CrtFunctions::aligned_offset_recalloc>,
+                         CrtHook::realloc),
+        make_replacement(real.strdup, &hooked_dup<crt, &CrtFunctions::strdup>, CrtHook::malloc),
+        make_replacement(real.wcsdup, &hooked_dup<crt, &CrtFunctions::wcsdup>, CrtHook::malloc),
+        // Often the same function as _strdup, whose hook then serves both names.
+        make_replacement(real.mbsdup, &hooked_dup<crt, &CrtFunctions::mbsdup>, CrtHook::malloc),
+        make_replacement(real.dupenv_s, &hooked_dupenv<crt, &CrtFunctions::dupenv_s>,
+                         CrtHook::malloc),
+        make_replacement(real.wdupenv_s, &hooked_dupenv<crt, &CrtFunctions::wdupenv_s>,
+                         CrtHook::malloc),
+        make_replacement(real.malloc_dbg, &hooked_malloc_dbg<crt>, CrtHook::malloc),
+        make_replacement(real.calloc_dbg, &hooked_calloc_dbg<crt>, CrtHook::calloc),
+        make_replacement(real.realloc_dbg, &hooked_realloc<crt, &CrtFunctions::realloc_dbg>,
+                         CrtHook::realloc),
+        make_replacement(real.recalloc_dbg, &hooked_recalloc<crt, &CrtFunctions::recalloc_dbg>,
+                         CrtHook::realloc),
+        make_replacement(real.expand_dbg, &hooked_expand<crt, &CrtFunctions::expand_dbg>,
+                         CrtHook::realloc),
+        make_replacement(real.aligned_malloc_dbg,
+                         &hooked_aligned_alloc<crt, &CrtFunctions::aligned_malloc_dbg>,
+                         CrtHook::aligned_malloc),
+        make_replacement(real.aligned_free_dbg,
+                         &hooked_aligned_free<crt, &CrtFunctions::aligned_free_dbg>,
+                         CrtHook::aligned_free),
+        make_replacement(real.aligned_realloc_dbg,
+                         &hooked_aligned_realloc<crt, &CrtFunctions::aligned_realloc_dbg>,
+                         CrtHook::realloc),
+        make_replacement(real.aligned_recalloc_dbg,
+                         &hooked_aligned_recalloc<crt, &CrtFunctions::aligned_recalloc_dbg>,
+                         CrtHook::realloc),
+        make_replacement(real.aligned_offset_malloc_dbg,
+                         &hooked_aligned_alloc<crt, &CrtFunctions::aligned_offset_malloc_dbg>,
+                         CrtHook::aligned_malloc),
+        make_replacement(real.aligned_offset_realloc_dbg,
+                         &hooked_aligned_realloc<crt, &CrtFunctions::aligned_offset_realloc_dbg>,
+                         CrtHook::realloc),
+        make_replacement(real.aligned_offset_recalloc_dbg,
+                         &hooked_aligned_recalloc<crt, &CrtFunctions::aligned_offset_recalloc_dbg>,
+                         CrtHook::realloc),
+        make_replacement(real.strdup_dbg, &hooked_dup<crt, &CrtFunctions::strdup_dbg>,
+                         CrtHook::malloc),
+        make_replacement(real.wcsdup_dbg, &hooked_dup<crt, &CrtFunctions::wcsdup_dbg>,
+                         CrtHook::malloc),
+        make_replacement(real.mbsdup_dbg, &hooked_dup<crt, &CrtFunctions::mbsdup_dbg>,
+                         CrtHook::malloc),
+        make_replacement(real.dupenv_s_dbg, &hooked_dupenv<crt, &CrtFunctions::dupenv_s_dbg>,
+                         CrtHook::malloc),
+        make_replacement(real.wdupenv_s_dbg, &hooked_dupenv<crt, &CrtFunctions::wdupenv_s_dbg>,
+                         CrtHook::malloc),
     };
     static_assert(std::extent_v<decltype(crt_replacements)> == hooks_per_crt);
     add_replacements(crt_replacements, replacements, replacement_count);

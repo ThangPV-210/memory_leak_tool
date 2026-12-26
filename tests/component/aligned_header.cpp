@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "scenario.h"
+#include "unhooked_crt.h"
 
 namespace {
 
@@ -36,9 +37,9 @@ void write_header(void* aligned_block, void* base, unsigned char gap) {
 }  // namespace
 
 int main() {
-    // The header names a live block that does not contain the address.
-    char* const foreign = static_cast<char*>(_recalloc(nullptr, 1, 64));
-    char* const other = static_cast<char*>(_recalloc(nullptr, 1, 256));
+    // The header names a live block that does not contain the address. mlt has no record of either.
+    char* const foreign = static_cast<char*>(mlt::test::unseen_recalloc(nullptr, 1, 64));
+    char* const other = static_cast<char*>(mlt::test::unseen_recalloc(nullptr, 1, 256));
     write_header(other + 64, foreign, gap_byte);
     _aligned_free(hidden(other + 64));
 #ifdef _DEBUG

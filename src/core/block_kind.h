@@ -4,10 +4,12 @@
 
 namespace mlt::core {
 
-// The call a block came from; calloc and realloc count as malloc, HeapReAlloc as HeapAlloc.
+// The call a block came from; calloc, realloc and strdup count as malloc, HeapReAlloc as HeapAlloc.
 enum class BlockKind : std::uint8_t {
     malloc_block,
     aligned_malloc_block,
+    // May also come from the debug operator new that takes a file and line.
+    debug_malloc_block,
     heap_block,
     new_scalar,
     new_array,
@@ -20,6 +22,7 @@ enum class ReleaseForm : std::uint8_t {
     free_call,
     realloc_call,
     aligned_free_call,
+    aligned_realloc_call,
     heap_free_call,
     heap_realloc_call,
     delete_scalar,
