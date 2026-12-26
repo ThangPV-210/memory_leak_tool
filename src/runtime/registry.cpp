@@ -7,6 +7,7 @@
 #include <new>
 
 #include "core/hash.h"
+#include "core/thread_locals.h"
 #include "runtime/exit_gate.h"
 #include "runtime/record_drop.h"
 #include "runtime/shutdown_lock.h"
@@ -34,16 +35,38 @@ ShutdownInProgressFn shutdown_in_progress = nullptr;
 std::atomic<bool> lock_orphaned{false};
 Shard* shards = nullptr;
 core::LiveBytes live_bytes;
-enum class ThreadState : unsigned char { fresh, outside_mlt, inside_mlt };
 thread_local ThreadState thread_state = ThreadState::fresh;
 std::atomic<DWORD> untracked_thread_id{0};
+// For the thread that runs the exit without thread_locals. Only used once process_is_exiting:
+// ntdll sets that after it has killed every other thread, so no two threads share this.
+ThreadState last_thread_state = ThreadState::outside_mlt;
+
+// A thread without thread_locals that is not the last one, such as one created with
+// THREAD_CREATE_FLAGS_SKIP_THREAD_ATTACH, has no place for its state. Its guards count as nested: a
+// free drops the record, nothing else.
+__declspec(noinline) ThreadState* set_mark_without_locals() {
+    if (!process_is_exiting() || last_thread_state == ThreadState::inside_mlt) {
+        return nullptr;
+    }
+    last_thread_state = ThreadState::inside_mlt;
+    return &last_thread_state;
+}
+
+__declspec(noinline) bool leave_guard_without_locals() {
+    if (!process_is_exiting()) {
+        return false;
+    }
+    const bool was_inside = last_thread_state == ThreadState::inside_mlt;
+    last_thread_state = ThreadState::outside_mlt;
+    return was_inside;
+}
 
 // Kept out of the hooks, which nearly always find outside_mlt.
-__declspec(noinline) bool enter_first_or_nested_guard() {
+__declspec(noinline) ThreadState* set_first_or_nested_mark() {
     const bool entered =
         thread_state == ThreadState::fresh && GetCurrentThreadId() != untracked_thread_id;
     thread_state = ThreadState::inside_mlt;
-    return entered;
+    return entered ? &thread_state : nullptr;
 }
 
 void* heap_allocate(std::size_t bytes, void*) { return HeapAlloc(private_heap, 0, bytes); }
@@ -156,25 +179,26 @@ core::RawAllocator heap_allocator() { return {&heap_allocate, &heap_deallocate, 
 
 bool is_private_heap(HANDLE heap) { return heap == private_heap; }
 
-bool enter_reentry_guard() {
-    if (thread_state == ThreadState::outside_mlt) {
-        thread_state = ThreadState::inside_mlt;
-        return true;
+ThreadState* set_reentry_mark() {
+    if (!core::has_thread_locals()) {
+        return set_mark_without_locals();
     }
-    return enter_first_or_nested_guard();
+    ThreadState& state = thread_state;
+    if (state == ThreadState::outside_mlt) {
+        state = ThreadState::inside_mlt;
+        return &state;
+    }
+    return set_first_or_nested_mark();
 }
+
+bool enter_reentry_guard() { return set_reentry_mark() != nullptr; }
 
 void leave_thread_untracked(DWORD thread_id) { untracked_thread_id = thread_id; }
 
-ReentryGuard::ReentryGuard() : entered_(enter_reentry_guard()) {}
-
-ReentryGuard::~ReentryGuard() {
-    if (entered_) {
-        thread_state = ThreadState::outside_mlt;
-    }
-}
-
 bool release_reentry_guard() {
+    if (!core::has_thread_locals()) {
+        return leave_guard_without_locals();
+    }
     const bool was_inside = thread_state == ThreadState::inside_mlt;
     thread_state = ThreadState::outside_mlt;
     return was_inside;

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 
+#include "core/thread_locals.h"
+
 namespace mlt::core {
 
 namespace {
@@ -45,6 +47,9 @@ void BlockCounters::add_to(StatsSnapshot& snapshot) const {
 }
 
 std::size_t LiveBytes::thread_stripe() {
+    if (!has_thread_locals()) {
+        return 0;
+    }
     static std::atomic<std::size_t> thread_count{0};
     // 0 means not assigned yet.
     thread_local std::size_t stripe_number = 0;

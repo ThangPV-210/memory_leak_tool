@@ -119,6 +119,43 @@ so với các bảng trên**.
 Mọi ca chênh không quá 1%. Các số đếm của shard thành biến atomic nhưng vẫn chỉ đọc và ghi thường, không có lệnh khóa bus.
 Phần thêm vào còn lại chỉ chạy khi một khóa đang bị giữ hoặc lúc thoát.
 
+## Trước và sau khi guard kiểm vùng TLS
+
+Đo ngày 25/12/2026. Mỗi lần đọc biến `thread_local`, mlt kiểm trước xem thread còn vùng TLS không, để không crash khi `main`
+gọi `ExitThread`. "Trước" là develop `b47d373`. Mỗi vòng chạy develop, bản sửa rồi develop lần nữa, đổi thứ tự sau mỗi vòng;
+mỗi lượt là một tiến trình riêng, 15.000 cặp mỗi thread, in trung vị của 15 lần đo. Chương trình bị ghim vào 4 nhân (CPU 4 đến
+7), ưu tiên thấp, nên ca 8 và 16 thread có nhiều thread hơn nhân. Đơn vị ns, có mlt. "Nhiễu" là develop so với chính
+nó. Trong ngoặc là khoảng tin cậy 95% của trung vị.
+
+| Ca | Thread | Vòng | Trước (ns) | Sau (ns) | Chênh lệch | Nhiễu |
+|---|---:|---:|---:|---:|---:|---:|
+| Một stack, 16 B | 1 | 60 | 197,2 | 196,8 | -0,49% (-0,78 đến -0,18) | -0,23% |
+| Một stack, 256 B | 1 | 60 | 199,9 | 200,1 | -0,01% (-0,27 đến +0,42) | -0,42% |
+| Một stack, 4096 B | 1 | 60 | 203,3 | 203,5 | -0,06% (-0,27 đến +0,17) | -0,22% |
+| 256 stack, 16 B | 1 | 60 | 275,1 | 277,6 | +0,77% (+0,58 đến +0,99) | +0,18% |
+| Một stack, 16 B | 2 | 40 | 245,1 | 231,4 | -3,24% (-7,56 đến -0,34) | -1,03% |
+| Một stack, 256 B | 2 | 40 | 241,8 | 232,4 | -1,48% (-5,29 đến +1,35) | +0,83% |
+| Một stack, 4096 B | 2 | 40 | 246,2 | 241,4 | -2,90% (-4,58 đến +0,38) | -0,11% |
+| 256 stack, 16 B | 2 | 40 | 347,1 | 341,5 | -0,28% (-1,91 đến +2,27) | -0,33% |
+| Một stack, 16 B | 4 | 20 | 367,1 | 356,1 | -2,50% (-5,23 đến +0,52) | -1,43% |
+| Một stack, 256 B | 4 | 20 | 372,1 | 365,1 | -3,65% (-5,19 đến -1,04) | -1,28% |
+| Một stack, 4096 B | 4 | 20 | 390,8 | 383,3 | -4,26% (-6,46 đến +4,71) | -1,11% |
+| 256 stack, 16 B | 4 | 20 | 527,5 | 533,3 | +0,96% (-0,56 đến +2,37) | -0,03% |
+| Một stack, 16 B | 8 | 20 | 710,3 | 712,8 | +0,04% (-0,38 đến +0,97) | -0,43% |
+| Một stack, 256 B | 8 | 20 | 729,0 | 725,0 | -0,56% (-0,94 đến +0,68) | -0,90% |
+| Một stack, 4096 B | 8 | 20 | 753,5 | 753,1 | -0,22% (-0,41 đến +0,30) | -0,74% |
+| 256 stack, 16 B | 8 | 20 | 970,4 | 983,4 | +0,82% (+0,08 đến +2,31) | -0,38% |
+| Một stack, 16 B | 16 | 20 | 1416,4 | 1422,3 | +0,37% (+0,18 đến +0,62) | -0,26% |
+| Một stack, 256 B | 16 | 20 | 1440,8 | 1445,8 | +0,09% (-0,42 đến +1,03) | +0,45% |
+| Một stack, 4096 B | 16 | 20 | 1484,8 | 1489,0 | +0,18% (-0,28 đến +0,71) | -0,29% |
+| 256 stack, 16 B | 16 | 20 | 1909,1 | 1920,8 | +0,51% (+0,06 đến +1,41) | +0,17% |
+
+- **1 thread:** không quá 0,8%. Lượt 20 vòng trước đó cho ca 256 B +1,03% (+0,06 đến +1,31, nhiễu +0,58%), quá mức 1% đặt ra, nên
+  cả bốn ca 1 thread được đo lại 60 vòng; bảng ghi lượt 60 vòng.
+- **2 và 4 thread: chưa kết luận được.** Khoảng tin cậy rộng tới 11 điểm phần trăm và nhiễu quá 1% ở nhiều ca, nên các số âm
+  không có nghĩa là bản sửa nhanh hơn. Các ca 2 thread đo 20 vòng cho -1,08% đến +1,68%.
+- **8 và 16 thread:** trung vị không quá 0,9%, nhưng riêng 256 stack thì khoảng 95% vẫn chạm tới 2,31% và 1,41%.
+
 ## So với mốc
 
 Mốc là overhead tối đa 6 lần cho malloc/free thuần với `stack_depth=16`. **Bản 0.0.1 chưa đạt mốc này.**

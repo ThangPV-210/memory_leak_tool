@@ -321,13 +321,22 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   - Chương trình thoát trong vài ms có thể in báo cáo tạm kèm leak giả, vì thread này chưa kịp khởi động xong. Đo với
     chương trình có một DLL free khối của nó trong destructor: bản Debug 4 trên 5.000 lượt, bản Release 1 trên 5.000. Báo
     cáo đó luôn có dòng `[mlt] provisional exit report ...`.
-- **Chương trình có `main` gọi `ExitThread` để các thread khác chạy tiếp có thể crash (`0xC0000005`) trong `mlt.dll` lúc
-  thoát.** Lỗi này có từ bản 0.0.1 và sẽ được sửa sau 0.0.2. Chương trình chạy dưới `mlt_watch` không gặp.
-  - Đo bản Release, `main` gọi `ExitThread` trong khi một thread khác còn chạy 300 ms: develop `97b5af2` crash 55 trên 320
-    lượt, `b54ee24` crash 38 trên 320, không có mlt thì 0 trên 320.
-  - `MLT_OPTIONS=enabled=0` không tránh được lỗi này. Hãy join các thread rồi cho `main` return.
-  - Nguyên nhân, suy từ code và địa chỉ lỗi là 8: `write_fallback_report` (`src/runtime/report.cpp`) tạo `ReentryGuard`, và
-    guard đọc biến `thread_local` trong `src/runtime/registry.cpp` sau khi vùng TLS của thread cuối cùng đã được giải phóng.
+- **Chương trình có `main` gọi `ExitThread` để các thread khác chạy tiếp thì báo cáo lúc thoát không có `file(line)`.** CRT không
+  chạy hàm `atexit` nào, nên mlt in báo cáo trong `DLL_PROCESS_DETACH`, bắt đầu bằng dòng
+  `[mlt] process ended without running atexit; report has no symbols`. Muốn có `file(line)` thì join các thread rồi cho `main`
+  return, hoặc gọi `mlt_report()` trước khi thread cuối cùng kết thúc.
+  - Báo cáo vẫn đủ mọi leak, chỉ có địa chỉ `module+0xOFFSET`. Khối mà DLL người dùng free lúc thoát không bị báo leak, trừ
+    DLL `/MT` nạp trước `mlt.dll` (có dòng `... starts before mlt.dll ...`, như mọi kiểu thoát khác). Có module `/MT` thì
+    khối của CRT bên trong nó cũng bị liệt kê ở bản Release, kèm `may belong to the C runtime`.
+  - Hiếm khi không có báo cáo nào: Windows có thể kết thúc process với mã 0 mà không báo cho DLL nào, có vẻ khi
+    thread nạp DLL của Windows kết thúc sau cùng. Không có mlt cũng vậy: 40 trên 640 lượt của một chương trình thử, chạy 16 bản cùng lúc.
+  - Destructor của biến global trong exe không chạy, có mlt hay không, nên khối chúng đang giữ bị báo là leak.
+  - Mã thoát là mã của thread kết thúc sau cùng, như khi không có mlt. Bản 0.0.1 và 0.0.2 có thể crash
+    (`0xC0000005`) trong `mlt.dll` ở đây, kể cả với `MLT_OPTIONS=enabled=0`: khi hai thread kết thúc gần cùng lúc, Windows giải phóng vùng TLS của thread cuối cùng rồi mới
+    chạy phần thoát của process trên chính thread đó, và mlt đọc biến `thread_local` ở đấy.
+- Thread được tạo bằng `NtCreateThreadEx` với cờ `THREAD_CREATE_FLAGS_SKIP_THREAD_ATTACH` không có vùng TLS, nên mlt không ghi
+  khối nó cấp và leak ở đó không được báo. Khối đã được theo dõi mà nó free vẫn được gỡ bản ghi, nên không thành leak giả,
+  nhưng lần free không được kiểm lỗi. Thread tạo bằng `CreateThread`, `_beginthreadex` hay `std::thread` không bị vậy.
 - DLL nằm dưới `C:\Windows` chỉ được gỡ hoặc cập nhật bản ghi khi nó free hay realloc khối của chương trình. Khối do nó
   tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`. mlt thấy `free`, `realloc`,
   `_recalloc`, `_expand`, `_aligned_free`, `_aligned_realloc`, `_free_dbg`, `_realloc_dbg`, `HeapFree`, `HeapReAlloc` và
