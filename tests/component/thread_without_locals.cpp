@@ -29,6 +29,11 @@ DWORD WINAPI free_block(void* block) {
     return 0;
 }
 
+DWORD WINAPI leak_block(void*) {
+    mlt::test::keep(std::malloc(60));
+    return 0;
+}
+
 HANDLE start_without_locals(LPTHREAD_START_ROUTINE function, void* argument) {
     using CreateThreadExFn =
         NTSTATUS(NTAPI*)(HANDLE*, ACCESS_MASK, void*, HANDLE, LPTHREAD_START_ROUTINE, void*, ULONG,
@@ -58,6 +63,7 @@ int main() {
     }
     mlt::test::check(threads_with_locals == 1, "only main has thread_locals");
     mlt::test::keep(std::malloc(24));
+    WaitForSingleObject(start_without_locals(&leak_block, nullptr), INFINITE);
     // A free on such a thread still takes the block out of the report.
     WaitForSingleObject(start_without_locals(&free_block, std::malloc(50)), INFINITE);
     return mlt::test::finish();
