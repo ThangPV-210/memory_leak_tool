@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- Tracks the blocks of `_recalloc`, `_expand`, `_aligned_realloc`, `_aligned_recalloc`, `_aligned_offset_malloc`,
+  `_aligned_offset_realloc`, `_aligned_offset_recalloc`, `_strdup`, `_wcsdup`, `_mbsdup`, `_dupenv_s` and `_wdupenv_s`,
+  and of the `_dbg` functions that a debug build with `_CRTDBG_MAP_ALLOC` calls. `docs/limitations.md` lists the CRT
+  functions that are still not tracked
+
 ### Fixed
 
 - A program whose `main` calls `ExitThread` while other threads run on could crash (`0xc0000005`) in `mlt.dll` when its
@@ -9,6 +16,8 @@
   thread before it runs the exit on it, and mlt read one there. The program now keeps its own exit code and gets
   a report of every leak, without `file(line)`. A thread that never had `thread_local` variables no longer
   crashes in the hooks either; its blocks are not tracked
+- A program without leaks got false ones when it resized a block with `_recalloc`, `_aligned_realloc` or a `_dbg` function
+- A debug build with `_CRTDBG_MAP_ALLOC` got `0 leak groups` in spite of its leaks
 
 ## [0.0.2-beta] - 2026-12-25
 

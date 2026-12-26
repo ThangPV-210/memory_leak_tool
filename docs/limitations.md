@@ -28,6 +28,19 @@ Trang này dành cho bản 0.0.2 Beta. Phần tóm tắt nằm ở [README](../R
 - **Chưa thấy `HeapAlloc` và `HeapFree` lấy qua `GetProcAddress`**, chỉ thấy khi gọi qua bảng import. Khối cấp bằng
   `HeapAlloc` thường rồi trả bằng `HeapFree` lấy kiểu đó, hoặc bằng `LocalFree`, bị báo leak giả. `LocalAlloc`,
   `GlobalAlloc` và `VirtualAlloc` không được theo dõi.
+- **Vài hàm của CRT dùng chung (`/MD`, `/MDd`) tự cấp khối mà mlt chưa hook.** Leak của chúng không được báo; free các
+  khối đó thì vẫn chạy như thường và không bị báo lỗi:
+  - `_fullpath`, `_getcwd`, `_getdcwd`, `_tempnam`, các bản `_w` của chúng (`_wfullpath`...) và các bản `_dbg`;
+  - `_create_locale`, `_wcreate_locale`, `_get_current_locale`;
+  - các hàm nội bộ `_malloc_base`, `_calloc_base`, `_realloc_base`, `_free_base`. Khối cấp bằng `malloc` mà trả bằng
+    `_free_base` hoặc `_realloc_base` còn bị báo leak giả;
+  - mọi hàm cấp phát lấy qua `GetProcAddress`.
+
+  mlt hook `malloc`, `calloc`, `realloc`, `_recalloc`, `_expand`, `_strdup`, `_wcsdup`, `_mbsdup`, `_dupenv_s`,
+  `_wdupenv_s`, `_aligned_malloc`, `_aligned_realloc`, `_aligned_recalloc`, `_aligned_offset_malloc`,
+  `_aligned_offset_realloc`, `_aligned_offset_recalloc`, các hàm free tương ứng, và bản `_dbg` của tất cả các hàm này.
+- **Bản Debug: khối cấp với kiểu `_CRT_BLOCK` không được báo leak**, ví dụ `_malloc_dbg(n, _CRT_BLOCK, ...)`. STL dùng kiểu
+  này cho dữ liệu locale (cả `std::locale::facet` của chương trình), và `_CrtDumpMemoryLeaks` cũng bỏ qua nó.
 - **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
   lại cho một khối `malloc` còn sống, mlt không phân biệt được và để CRT free khối đó, giống khi không có mlt.
 - **`MLT003` báo thiếu khi chương trình từng có DLL người dùng không được hook** (nạp sau `mlt.dll`, hoặc bị bỏ qua với
@@ -146,6 +159,8 @@ Giới hạn:
 
 - Không báo mismatch ở ranh giới với DLL không link `mlt::new`: `new`/`delete` của DLL đó nhìn giống
   `malloc`/`free`. Mismatch `malloc` với `delete` cần call stack, nên không báo khi `stack_depth=0`.
+- Bản Debug: khối từ `_malloc_dbg`, tức cả `malloc` khi bật `_CRTDBG_MAP_ALLOC`, không bị báo mismatch với `delete` hay
+  `delete[]`. `new(_NORMAL_BLOCK, __FILE__, __LINE__)` cũng gọi hàm này, nên mlt không biết khối đến từ `malloc` hay `new`.
 - `new` với `free` và `malloc` với `delete` chỉ được báo khi module gọi thẳng `free` hoặc `malloc` qua
   bảng import. Bản Release có thể gọi bằng tail call hoặc qua thanh ghi, khi đó mlt không chắc ai gọi
   nên im lặng.
