@@ -54,6 +54,7 @@ int main() {
     WideHandle* const handles = new WideHandle[2];
     void* const block = reinterpret_cast<unsigned char*>(handles) - sizeof(WideHandle);
     write_header(handles, read_base(block), gap_byte);
+    mlt::test::check(_aligned_realloc(hidden(handles), 500, 64) == nullptr, "an array element");
     delete hidden(handles);
 
     mlt_report();

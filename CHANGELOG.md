@@ -8,6 +8,9 @@
   `_aligned_offset_realloc`, `_aligned_offset_recalloc`, `_strdup`, `_wcsdup`, `_mbsdup`, `_dupenv_s` and `_wdupenv_s`,
   and of the `_dbg` functions that a debug build with `_CRTDBG_MAP_ALLOC` calls. `docs/limitations.md` lists the CRT
   functions that are still not tracked
+- `_recalloc`, `_aligned_realloc` and the other resizing functions are checked like `realloc`: a wrong call is reported,
+  returns null and leaves the block as it was. That covers `_aligned_realloc` on the first element of an array from an
+  aligned `new[]`, which can corrupt the heap when the CRT gets it
 
 ### Fixed
 

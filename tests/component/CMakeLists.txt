@@ -701,11 +701,62 @@ foreach(line 44 49)
     "MLT004: invalid free of ${address} [(]not a live heap block[)]")
 endforeach()
 expect_error(aligned_header_regex aligned_header.cpp 57
+  "MLT004: invalid free of ${address} [(]not a live heap block[)]")
+expect_error(aligned_header_regex aligned_header.cpp 58
   "MLT003: mismatched free of ${address} [(]96 B from aligned new${array} at aligned_header.cpp[(]54[)], freed with aligned delete[)]")
 add_mlt_scenario(aligned_header SOURCES aligned_header.cpp LIBRARIES mlt::new
-  PASS_REGEX "${aligned_header_regex}\nSummary: [^\n]* 3 errors\n.*SCENARIO OK")
+  PASS_REGEX "${aligned_header_regex}\nSummary: [^\n]* 4 errors\n.*SCENARIO OK")
 add_mlt_scenario(realloc_aligned SOURCES realloc_aligned.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====\n.*error MLT003: mismatched free of ${address} [(]247 B from _aligned_malloc at realloc_aligned.cpp[(]10[)], freed with realloc[)], 200 times\n.* 200 errors\n(crt: [^\n]*\n)?SCENARIO OK.*${clean_header}")
+# Every CRT function that resizes a block, thousands of times each: no record of a freed block may stay
+# behind. Each function lists the block it moved at its own line, by falling size.
+set(resize_header "==== mlt: 20 leak groups, 30 blocks, [0-9,]+ bytes ====")
+set(resize_family_regex "${resize_header}")
+set(static_resize_regex "${resize_header}")
+set(resized_kilobytes 300)
+foreach(line 28 29 "3[23]" "3[67]" 38 40 42 44 "4[78]" "5[12]" "5[56]" "(59|60)")
+  set(resized_line "${location}resize_family.cpp[(]${line}[)]: warning MLT001:")
+  string(APPEND resize_family_regex "${resized_line} ${resized_kilobytes},000 bytes in 1 blocks [^\n]*\n[^\n]*")
+  # From HeapAlloc, whose size counts what the CRT adds.
+  string(APPEND static_resize_regex "${resized_line} [0-9,]+ bytes in 1 blocks [^\n]*\n[^\n]*")
+  math(EXPR resized_kilobytes "${resized_kilobytes} - 1")
+endforeach()
+# A failed resize leaves the old size and stack, and _expand counts as a new call.
+foreach(entry "68;192;8" "112;190;1" "114;170;1" "124;150;1" "68;96;4" "116;32;1" "105;27;1" "103;26;1")
+  list(GET entry 0 line)
+  list(GET entry 1 size)
+  list(GET entry 2 block_count)
+  string(APPEND resize_family_regex
+    "${location}resize_family.cpp[(]${line}[)]: warning MLT001: ${size} bytes in ${block_count} blocks [^\n]*\n[^\n]*")
+endforeach()
+add_mlt_scenario(resize_family SOURCES resize_family.cpp
+  PASS_REGEX "${resize_family_regex}\nSummary: [^\n]*\nSCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+add_mlt_scenario(resize_family_static_crt SOURCES resize_family.cpp STATIC_CRT
+  PASS_REGEX "${static_resize_regex}.*\nSummary: [^\n]*\nSCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+foreach(target scenario_resize_family scenario_resize_family_static_crt)
+  # Folding would give one line to functions that differ only in a _dbg name.
+  target_link_options(${target} PRIVATE $<$<CONFIG:Release>:/OPT:NOICF>)
+endforeach()
+# The same checks as for realloc, and the new record tells later checks how to free the block.
+set(resize_errors_regex "${clean_header}")
+function(expect_resize_mismatch line size kind origin_line form)
+  expect_error(resize_errors_regex resize_errors.cpp ${line}
+    "MLT003: mismatched free of ${address} [(]${size} B from ${kind} at resize_errors.cpp[(]${origin_line}[)], freed with ${form}[)]")
+  set(resize_errors_regex "${resize_errors_regex}" PARENT_SCOPE)
+endfunction()
+expect_resize_mismatch(20 101 _aligned_malloc 19 realloc)
+expect_resize_mismatch(23 102 malloc 22 _aligned_realloc)
+expect_error(resize_errors_regex resize_errors.cpp 28
+  "MLT002: double free of ${address} [(]103 B, allocated at resize_errors.cpp[(]26[)][)]")
+expect_error(resize_errors_regex resize_errors.cpp 31
+  "MLT002: double free of ${address} [(]104 B, allocated at resize_errors.cpp[(]29[)][)]")
+expect_error(resize_errors_regex resize_errors.cpp 35
+  "MLT004: invalid free of ${address} [(]not a live heap block[)]")
+expect_resize_mismatch(40 106 _aligned_malloc 40 free)
+expect_resize_mismatch(41 107 malloc 41 _aligned_free)
+expect_resize_mismatch(42 108 _aligned_malloc 42 free)
+add_mlt_scenario(resize_errors SOURCES resize_errors.cpp
+  PASS_REGEX "${resize_errors_regex}\nSummary: [^\n]* 8 errors\n(crt: [^\n]*\n)?SCENARIO OK")
 add_mlt_scenario(layer_version SOURCES layer_version.cpp
   PASS_REGEX "^[[]mlt[]] mlt_new.cpp and mlt.dll have different versions[;] [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n.*SCENARIO OK"
   FAIL_REGEX "different versions.*different versions" "MLT00[2-9]")
