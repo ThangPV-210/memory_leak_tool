@@ -43,6 +43,11 @@ Trang này dành cho bản 0.0.2 Beta. Phần tóm tắt nằm ở [README](../R
   này cho dữ liệu locale (cả `std::locale::facet` của chương trình), và `_CrtDumpMemoryLeaks` cũng bỏ qua nó.
 - **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
   lại cho một khối `malloc` còn sống, mlt không phân biệt được và để CRT free khối đó, giống khi không có mlt.
+- **Hàm `_aligned_*` nhận một địa chỉ nằm giữa khối `malloc` còn sống có thể làm hỏng heap mà mlt không báo.** Bộ nhớ
+  mới cấp mà chương trình chưa ghi có thể còn header của một khối aligned đã free. Nếu header đó nằm ngay dưới địa chỉ
+  được truyền vào, mlt tưởng đó là khối aligned hợp lệ và để CRT xử lý, giống khi không có mlt. Khi đo bằng một test gọi
+  `_aligned_offset_realloc` vào giữa một khối `malloc(105)` chưa ghi (bản Release), 358 trong 1500 lượt chạy bị đỏ, trong
+  đó 357 lượt dừng với mã `0xc0000374`. Khi khối được xóa về 0 trước, lời gọi luôn bị báo `MLT004`.
 - **`MLT003` báo thiếu khi chương trình từng có DLL người dùng không được hook** (nạp sau `mlt.dll`, hoặc bị bỏ qua với
   `could not hook`), kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy, nên từ lúc đó mlt chỉ
   còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
