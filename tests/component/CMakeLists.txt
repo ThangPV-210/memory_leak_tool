@@ -829,6 +829,12 @@ expect_error(crt_alloc_misuse_regex crt_alloc_misuse.cpp 38
 add_mlt_scenario(crt_alloc_misuse SOURCES crt_alloc_misuse.cpp LIBRARIES mlt::new
   PASS_REGEX "${crt_alloc_misuse_regex}\nSummary: [^\n]* 4 errors\n.*SCENARIO OK")
 set_tests_properties(component.crt_alloc_edges component.crt_alloc_misuse PROPERTIES TIMEOUT 30)
+# A block stays in every report while another thread resizes it with _expand.
+set(expanded_block_header "==== mlt: 1 leak groups, 1 blocks, ")
+add_mlt_scenario(expand_during_report SOURCES expand_during_report.cpp
+  PASS_REGEX "${expanded_block_header}[23]00 bytes ====${location}expand_during_report.cpp[(][0-9]+[)]: warning MLT001: .*SCENARIO OK"
+  FAIL_REGEX "mlt: 0 leak groups" "MLT00[2-9]")
+set_tests_properties(component.expand_during_report PROPERTIES TIMEOUT 60)
 
 # A text for each build type; the commas would split the generator expression.
 function(by_config out debug_text release_text)
@@ -1647,6 +1653,12 @@ set_tests_properties(component.static_crt_busy_allocate_rate PROPERTIES TIMEOUT 
 # Any CRT frees the stream at exit while the thread still prints, with or without mlt.
 set_tests_properties(component.static_crt_busy_printf PROPERTIES
   ENVIRONMENT "REPEAT_EXIT_CRT_CRASHES=1")
+add_test(NAME component.expand_during_exit
+  COMMAND repeat_exit 10 15000 "${expanded_block_header}"
+          $<TARGET_FILE:scenario_expand_during_report> exit)
+set_tests_properties(component.expand_during_exit PROPERTIES TIMEOUT 90
+  PASS_REGULAR_EXPRESSION "REPEAT OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
 # Without the exit object the exe tells mlt of its end only through its own import of ExitProcess.
 # A call that is still counted there would cost one second.
 foreach(scenario static_crt_busy_exit windows_dll_end_process)

@@ -348,13 +348,16 @@ void* __cdecl hooked_recalloc(void* ptr, std::size_t count, std::size_t size, De
 template <std::size_t crt, auto original, class... Debug>
 void* __cdecl hooked_expand(void* ptr, std::size_t size, Debug... debug) {
     const HookGuard guard;
-    core::AllocRecord record{};
-    const bool was_tracked = ptr != nullptr && untrack_block(ptr, &record);
     void* const resized = (real_crt[crt].*original)(ptr, size, debug...);
-    if (was_tracked) {
-        const bool is_new_call = resized != nullptr && guard.entered();
-        track_block(ptr, resized != nullptr ? size : record.size,
-                    is_new_call ? capture_stack() : record.stack_id, record.kind, record.heap_id);
+    if (resized != nullptr) {
+        // Or the record of a block that a Windows DLL freed late could pass for this one.
+        apply_late_drops();
+        core::AllocRecord record{};
+        // Replaced in one step, so no report misses the block.
+        if (find_block(ptr, record)) {
+            track_block(ptr, size, guard.entered() ? capture_stack() : record.stack_id, record.kind,
+                        record.heap_id);
+        }
     }
     return resized;
 }

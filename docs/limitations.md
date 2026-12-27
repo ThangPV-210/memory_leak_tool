@@ -39,6 +39,10 @@ Trang này dành cho bản 0.0.2 Beta. Phần tóm tắt nằm ở [README](../R
   mlt hook `malloc`, `calloc`, `realloc`, `_recalloc`, `_expand`, `_strdup`, `_wcsdup`, `_mbsdup`, `_dupenv_s`,
   `_wdupenv_s`, `_aligned_malloc`, `_aligned_realloc`, `_aligned_recalloc`, `_aligned_offset_malloc`,
   `_aligned_offset_realloc`, `_aligned_offset_recalloc`, các hàm free tương ứng, và bản `_dbg` của tất cả các hàm này.
+- **Báo cáo in ra đúng lúc một thread khác đang đổi cỡ khối có thể thiếu khối đó**, kể cả báo cáo lúc thoát: mlt gỡ bản
+  ghi trước khi gọi hàm thật và chỉ ghi lại sau khi hàm trả về. Điều này đúng với `realloc`, `_recalloc`, các hàm
+  `_aligned_*` đổi cỡ và `HeapReAlloc`. `_expand` của CRT dùng chung không bị, nhưng `_expand` của CRT tĩnh (`/MT`,
+  `/MTd`) và `_expand` do DLL dưới `C:\Windows` gọi thì vẫn bị.
 - **Bản Debug: khối cấp với kiểu `_CRT_BLOCK` không được báo leak**, ví dụ `_malloc_dbg(n, _CRT_BLOCK, ...)`. STL dùng kiểu
   này cho dữ liệu locale (cả `std::locale::facet` của chương trình), và `_CrtDumpMemoryLeaks` cũng bỏ qua nó.
 - **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
