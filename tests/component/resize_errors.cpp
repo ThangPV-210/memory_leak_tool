@@ -1,6 +1,7 @@
 #include <malloc.h>
 
 #include <cstdlib>
+#include <cstring>
 
 #include "scenario.h"
 
@@ -32,6 +33,8 @@ int main() {
                      "a freed aligned block");
 
     char* const block = static_cast<char*>(std::malloc(105));
+    // An old aligned header left in the block would make the address look valid.
+    std::memset(block, 0, 105);
     mlt::test::check(_aligned_offset_realloc(hidden(block + 32), 500, 64, 8) == nullptr,
                      "an address inside a block");
     std::free(block);
