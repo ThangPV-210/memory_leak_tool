@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Known limitations
+
+- An aligned block that a `/MD` module allocates and a `/MT` module frees with `_aligned_free` is reported as a leak.
+  `_aligned_malloc` already had this; it now also applies to `_aligned_realloc`, `_aligned_offset_malloc` and the other
+  aligned functions that are newly tracked. `docs/limitations.md` wrongly said that no such block is reported
+
 ### Added
 
 - Tracks the blocks of `_recalloc`, `_expand`, `_aligned_realloc`, `_aligned_recalloc`, `_aligned_offset_malloc`,

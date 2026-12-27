@@ -257,8 +257,11 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
 - `HeapAlloc` gọi từ một CRT (DLL có export `_initterm`) hoặc từ DLL của Windows (khi `hook_system_modules=1`) không
   được theo dõi: đó là khối nội bộ của chúng, hoặc khối của `malloc` đã được ghi rồi.
 - `malloc` của module link CRT tĩnh (`/MT`, `/MTd`) được thấy qua `HeapAlloc` trong bảng import của chính module đó. Khối
-  của module `/MD` trả ở đó không bị báo leak giả. Riêng ở `/MTd`, khối của `mlt::new` bị trả nhầm bằng
-  `free` vẫn bị liệt kê là leak.
+  thường (`malloc`, `_recalloc`, `_strdup`...) của module `/MD` trả ở đó không bị báo leak giả. Khối aligned của module
+  `/MD` (`_aligned_malloc`, `_aligned_realloc`, `_aligned_offset_malloc`...) trả bằng `_aligned_free` ở đó thì **vẫn bị
+  báo leak giả**: CRT tĩnh trả khối gốc bằng `HeapFree`, còn mlt ghi địa chỉ đã căn lề nằm bên trong khối đó. Hãy trả
+  khối aligned ở chính module đã cấp nó. Riêng ở `/MTd`, khối của `mlt::new` bị trả nhầm bằng `free` vẫn bị liệt kê là
+  leak.
 - Số `peak about ...` ở dòng `Summary` là số gần đúng, thường sai dưới 1 MB: mỗi thread gom thay đổi
   rồi mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Khi có hơn 16 thread, sai số có thể
   vượt 1 MB trong ca rất hiếm: tải thật đo được nhiều nhất 0,66 MB, còn 40 thread xếp thứ tự bằng tay thì được
