@@ -744,17 +744,17 @@ function(expect_resize_mismatch line size kind origin_line form)
     "MLT003: mismatched free of ${address} [(]${size} B from ${kind} at resize_errors.cpp[(]${origin_line}[)], freed with ${form}[)]")
   set(resize_errors_regex "${resize_errors_regex}" PARENT_SCOPE)
 endfunction()
-expect_resize_mismatch(25 101 _aligned_malloc 24 realloc)
-expect_resize_mismatch(28 102 malloc 27 _aligned_realloc)
-expect_error(resize_errors_regex resize_errors.cpp 33
-  "MLT002: double free of ${address} [(]103 B, allocated at resize_errors.cpp[(]31[)][)]")
-expect_error(resize_errors_regex resize_errors.cpp 36
-  "MLT002: double free of ${address} [(]104 B, allocated at resize_errors.cpp[(]34[)][)]")
-expect_error(resize_errors_regex resize_errors.cpp 43
+expect_resize_mismatch(27 101 _aligned_malloc 26 realloc)
+expect_resize_mismatch(30 102 malloc 29 _aligned_realloc)
+expect_error(resize_errors_regex resize_errors.cpp 35
+  "MLT002: double free of ${address} [(]103 B, allocated at resize_errors.cpp[(]33[)][)]")
+expect_error(resize_errors_regex resize_errors.cpp 38
+  "MLT002: double free of ${address} [(]104 B, allocated at resize_errors.cpp[(]36[)][)]")
+expect_error(resize_errors_regex resize_errors.cpp 45
   "MLT004: invalid free of ${address} [(]not a live heap block[)]")
-expect_resize_mismatch(48 106 _aligned_malloc 48 free)
-expect_resize_mismatch(49 107 malloc 49 _aligned_free)
-expect_resize_mismatch(50 108 _aligned_malloc 50 free)
+expect_resize_mismatch(50 106 _aligned_malloc 50 free)
+expect_resize_mismatch(51 107 malloc 51 _aligned_free)
+expect_resize_mismatch(52 108 _aligned_malloc 52 free)
 add_mlt_scenario(resize_errors SOURCES resize_errors.cpp
   PASS_REGEX "${resize_errors_regex}\nSummary: [^\n]* 8 errors\n(crt: [^\n]*\n)?SCENARIO OK")
 set_tests_properties(component.resize_errors PROPERTIES TIMEOUT 30)

@@ -18,8 +18,10 @@ void* hidden(void* block) {
 
 int main() {
     // A call that reached the debug CRT would open a dialog box and wait.
-    _CrtSetReportMode(_CRT_ASSERT, 0);
-    _CrtSetReportMode(_CRT_ERROR, 0);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
     // A refused block stays alive, so the right call can still free it.
     void* const aligned = _aligned_malloc(101, 64);
     mlt::test::check(_recalloc(hidden(aligned), 1, 500) == nullptr, "_recalloc refuses");
