@@ -744,19 +744,20 @@ function(expect_resize_mismatch line size kind origin_line form)
     "MLT003: mismatched free of ${address} [(]${size} B from ${kind} at resize_errors.cpp[(]${origin_line}[)], freed with ${form}[)]")
   set(resize_errors_regex "${resize_errors_regex}" PARENT_SCOPE)
 endfunction()
-expect_resize_mismatch(21 101 _aligned_malloc 20 realloc)
-expect_resize_mismatch(24 102 malloc 23 _aligned_realloc)
-expect_error(resize_errors_regex resize_errors.cpp 29
-  "MLT002: double free of ${address} [(]103 B, allocated at resize_errors.cpp[(]27[)][)]")
-expect_error(resize_errors_regex resize_errors.cpp 32
-  "MLT002: double free of ${address} [(]104 B, allocated at resize_errors.cpp[(]30[)][)]")
-expect_error(resize_errors_regex resize_errors.cpp 38
+expect_resize_mismatch(25 101 _aligned_malloc 24 realloc)
+expect_resize_mismatch(28 102 malloc 27 _aligned_realloc)
+expect_error(resize_errors_regex resize_errors.cpp 33
+  "MLT002: double free of ${address} [(]103 B, allocated at resize_errors.cpp[(]31[)][)]")
+expect_error(resize_errors_regex resize_errors.cpp 36
+  "MLT002: double free of ${address} [(]104 B, allocated at resize_errors.cpp[(]34[)][)]")
+expect_error(resize_errors_regex resize_errors.cpp 43
   "MLT004: invalid free of ${address} [(]not a live heap block[)]")
-expect_resize_mismatch(43 106 _aligned_malloc 43 free)
-expect_resize_mismatch(44 107 malloc 44 _aligned_free)
-expect_resize_mismatch(45 108 _aligned_malloc 45 free)
+expect_resize_mismatch(48 106 _aligned_malloc 48 free)
+expect_resize_mismatch(49 107 malloc 49 _aligned_free)
+expect_resize_mismatch(50 108 _aligned_malloc 50 free)
 add_mlt_scenario(resize_errors SOURCES resize_errors.cpp
   PASS_REGEX "${resize_errors_regex}\nSummary: [^\n]* 8 errors\n(crt: [^\n]*\n)?SCENARIO OK")
+set_tests_properties(component.resize_errors PROPERTIES TIMEOUT 30)
 add_mlt_scenario(layer_version SOURCES layer_version.cpp
   PASS_REGEX "^[[]mlt[]] mlt_new.cpp and mlt.dll have different versions[;] [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n.*SCENARIO OK"
   FAIL_REGEX "different versions.*different versions" "MLT00[2-9]")
@@ -804,7 +805,7 @@ foreach(entry
 endforeach()
 # With _CRTDBG_MAP_ALLOC the debug build calls the _dbg functions for all of them.
 add_executable(scenario_crtdbg_map_alloc crtdbg_map_alloc.cpp)
-target_link_libraries(scenario_crtdbg_map_alloc PRIVATE mlt::mlt mlt_compile_options)
+target_link_libraries(scenario_crtdbg_map_alloc PRIVATE mlt::new mlt::mlt mlt_compile_options)
 keep_pdb(scenario_crtdbg_map_alloc)
 add_test(NAME component.crtdbg_map_alloc
   COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_crtdbg_map_alloc>

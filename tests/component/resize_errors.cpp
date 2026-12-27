@@ -1,3 +1,4 @@
+#include <crtdbg.h>
 #include <malloc.h>
 
 #include <cstdlib>
@@ -16,6 +17,9 @@ void* hidden(void* block) {
 }  // namespace
 
 int main() {
+    // A call that reached the debug CRT would open a dialog box and wait.
+    _CrtSetReportMode(_CRT_ASSERT, 0);
+    _CrtSetReportMode(_CRT_ERROR, 0);
     // A refused block stays alive, so the right call can still free it.
     void* const aligned = _aligned_malloc(101, 64);
     mlt::test::check(_recalloc(hidden(aligned), 1, 500) == nullptr, "_recalloc refuses");
@@ -35,7 +39,8 @@ int main() {
     char* const block = static_cast<char*>(std::malloc(105));
     // An old aligned header left in the block would make the address look valid.
     std::memset(block, 0, 105);
-    mlt::test::check(_aligned_offset_realloc(hidden(block + 32), 500, 64, 8) == nullptr,
+    // No block starts at 8 past a multiple of 16, so this is never the freed block above.
+    mlt::test::check(_aligned_offset_realloc(hidden(block + 40), 500, 64, 8) == nullptr,
                      "an address inside a block");
     std::free(block);
 

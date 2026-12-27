@@ -25,5 +25,10 @@ int main() {
     mlt::test::check(_wdupenv_s(&wide_path, nullptr, L"PATH") == 0 && wide_path != nullptr,
                      "_wdupenv_s");
     free(wide_path);
+#ifdef _DEBUG
+    // The debug operator new calls _malloc_dbg too, so this must not be a mismatch.
+    ::operator delete(malloc(20));
+    ::operator delete[](malloc(30));
+#endif
     return mlt::test::finish();
 }
