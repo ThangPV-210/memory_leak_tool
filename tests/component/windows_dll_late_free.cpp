@@ -110,6 +110,7 @@ void free_copy_at_old_address() {
         found = std::find(std::begin(freed_arrays), std::end(freed_arrays), copy) !=
                 std::end(freed_arrays);
     }
+    mlt::test::check(_expand(copy, 150'000) == copy, "_expand shrinks");
     std::free(copy);
     mlt::test::check(found, "_strdup reuses the address of an array");
 }
