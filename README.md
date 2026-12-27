@@ -10,7 +10,7 @@ C:\demo\main.cpp(4): warning MLT001: 32 bytes in 1 blocks (32 B each)
 Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 ```
 
-> **Trạng thái:** 0.0.2 Beta: API và định dạng báo cáo có thể còn đổi.
+> **Trạng thái:** 0.0.3 Beta: API và định dạng báo cáo có thể còn đổi.
 
 **Mục lục:** [Tính năng](#tính-năng) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Đọc báo cáo](#đọc-báo-cáo) ·
 [Kiểm new và delete](#kiểm-new-và-delete) · [Theo dõi khi đang chạy](#theo-dõi-khi-đang-chạy) · [Tùy chọn](#tùy-chọn) · [Hạn chế](#hạn-chế) ·
@@ -18,7 +18,8 @@ Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 
 ## Tính năng
 
-- **Tìm leak** của `malloc`, `calloc`, `realloc`, `_aligned_malloc`, `new`, và của `HeapAlloc` trên mọi heap.
+- **Tìm leak** của `malloc`, `calloc`, `realloc`, `_recalloc`, nhóm `_aligned_*`, `_strdup`, `_dupenv_s`, `new`, và của
+  `HeapAlloc` trên mọi heap. Bản Debug bật `_CRTDBG_MAP_ALLOC` cũng được theo dõi.
 - **Bắt lỗi free**: free hai lần, free địa chỉ sai, free sai kiểu, trả khối cho heap khác. Chương trình chạy tiếp sau
   khi báo lỗi.
 - **Chỉ đúng dòng code.** Dòng báo cáo theo định dạng của MSBuild, nên bấm vào được trong Visual Studio và VS Code.
@@ -43,7 +44,7 @@ project(app LANGUAGES CXX)
 include(FetchContent)
 FetchContent_Declare(mlt
   GIT_REPOSITORY https://github.com/ThangPV-210/memory_leak_tool.git
-  GIT_TAG v0.0.2)
+  GIT_TAG v0.0.3)
 FetchContent_MakeAvailable(mlt)
 
 add_executable(app main.cpp)
@@ -233,6 +234,8 @@ $env:MLT_OPTIONS = "stack_depth=32:max_groups=20"
 - DLL nạp trong lúc chương trình đang chạy (`LoadLibrary`, plugin) chưa được theo dõi.
 - Module dùng CRT cũ (`msvcrt.dll`, `msvcr120.dll`...) hoặc bị nén (UPX) không được theo dõi, và không có cảnh báo.
 - `LocalAlloc`, `GlobalAlloc`, `VirtualAlloc`, và `HeapAlloc` lấy qua `GetProcAddress` không được theo dõi.
+- Trong module `/MD`, khối do `_fullpath`, `_getcwd`, `_getdcwd`, `_tempnam` (cả bản `_w`) và `_create_locale` trả về không
+  được theo dõi.
 
 **Báo cáo có thể có leak giả**
 

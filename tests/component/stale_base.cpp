@@ -3,6 +3,7 @@
 #include <iterator>
 
 #include "scenario.h"
+#include "unhooked_crt.h"
 
 namespace {
 
@@ -22,14 +23,14 @@ constexpr std::size_t aligned_overhead =
 void* stale_addresses[stale_capacity];
 void* aligned_blocks[1000];
 
-// _recalloc is not hooked, so each moved block leaves its old record behind.
+// mlt does not see this _recalloc, so each moved block leaves its old record behind.
 void make_stale_records(std::size_t size) {
     for (void*& block : stale_addresses) {
         block = std::malloc(size);
     }
     void* moved_blocks[stale_capacity];
     for (std::size_t index = 0; index < stale_capacity; ++index) {
-        moved_blocks[index] = _recalloc(stale_addresses[index], 1, 50000);
+        moved_blocks[index] = mlt::test::unseen_recalloc(stale_addresses[index], 1, 50000);
     }
     for (void* const moved : moved_blocks) {
         // A block that stayed, or landed on a stale address, takes the record with it.
@@ -50,8 +51,8 @@ void* read_base(void* aligned_block) { return static_cast<void**>(aligned_block)
 int free_aligned_blocks(std::size_t size, std::size_t alignment, bool checks_base) {
     int hit_count = 0;
     for (void*& block : aligned_blocks) {
-        // Not hooked either, so the stale record stays.
-        block = _aligned_realloc(nullptr, size, alignment);
+        // Not seen either, so the stale record stays.
+        block = mlt::test::unseen_aligned_realloc(nullptr, size, alignment);
     }
     for (void* const block : aligned_blocks) {
         hit_count += is_stale(checks_base ? read_base(block) : block) ? 1 : 0;

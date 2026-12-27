@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "scenario.h"
+#include "unhooked_crt.h"
 
 namespace {
 
@@ -40,8 +41,8 @@ void reuse_reserve_address() {
         mlt::test::keep(std::malloc(size));
         aligned_reserve = nullptr;
         for (int index = 0; index < 500 && !reused; ++index) {
-            // Not hooked, so a stale record at this address would survive.
-            blocks.push_back(_recalloc(nullptr, 1, 40));
+            // Not seen by mlt, so a stale record at this address would survive.
+            blocks.push_back(mlt::test::unseen_recalloc(nullptr, 1, 40));
             reused = blocks.back() == stale;
         }
     }

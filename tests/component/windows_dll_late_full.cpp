@@ -7,6 +7,7 @@
 
 #include "late_user.h"
 #include "scenario.h"
+#include "unhooked_crt.h"
 #include "windows_plugin.h"
 
 extern "C" __declspec(dllimport) void plugin_leak_block();
@@ -41,7 +42,7 @@ void run_on_exiting_thread() {
     char* copy = nullptr;
     bool found = false;
     for (int count = 0; count < max_copy_count && !found; ++count) {
-        copy = _strdup(text);
+        copy = mlt::test::unseen_strdup(text);
         found = std::find(std::begin(missed_arrays), std::end(missed_arrays), copy) !=
                 std::end(missed_arrays);
     }

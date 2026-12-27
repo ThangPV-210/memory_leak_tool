@@ -11,6 +11,7 @@
 
 #include "core/hash.h"
 #include "scenario.h"
+#include "unhooked_crt.h"
 
 namespace mlt::test {
 
@@ -95,8 +96,8 @@ inline std::size_t shard_of(const void* block) {
 
 inline void fill_shard_blocks() {
     for (void*& block : candidates) {
-        // Not hooked, so realloc skips the freed-block locks that only tracked blocks use.
-        block = _recalloc(nullptr, 1, 16);
+        // Not seen by mlt, so realloc skips the freed-block locks that only tracked blocks use.
+        block = unseen_recalloc(nullptr, 1, 16);
     }
     std::size_t covered_count = 0;
     for (void* block : candidates) {
