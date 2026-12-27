@@ -1367,7 +1367,7 @@ add_mlt_scenario(windows_dll_call_exit SOURCES windows_dll_call_exit.cpp
 set_tests_properties(component.windows_dll_call_exit PROPERTIES TIMEOUT 60)
 # What a thread frees inside a Windows DLL once the exit gate closed is not listed.
 set(late_free_regex "${late_header}7 leak groups, 7 blocks, 800,183 bytes ====")
-foreach(entry "50;300,001" "42;300,000" "0;200,000" "148;51" "44;46" "43;45")
+foreach(entry "50;300,001" "42;300,000" "0;200,000" "149;51" "44;46" "43;45")
   list(GET entry 0 line)
   list(GET entry 1 size)
   set(place "${location}windows_dll_late_free.cpp[(]${line}[)]")
