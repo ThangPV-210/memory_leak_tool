@@ -27,6 +27,9 @@
   crashes in the hooks either; its blocks are not tracked
 - A program without leaks got false ones when it resized a block with `_recalloc`, `_aligned_realloc` or a `_dbg` function
 - A debug build with `_CRTDBG_MAP_ALLOC` got `0 leak groups` in spite of its leaks
+- A report, also the one at exit, could miss a block that another thread was resizing with `_expand` of the shared CRT.
+  Its record now stays, with the old size until `_expand` has succeeded. `realloc` and `_expand` of a static CRT can
+  still have this; see `docs/limitations.md`
 
 ## [0.0.2-beta] - 2026-12-25
 
