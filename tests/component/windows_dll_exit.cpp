@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "scenario.h"
+#include "unhooked_crt.h"
 #include "windows_plugin.h"
 
 extern "C" __declspec(dllimport) void plugin_leak_block();
@@ -65,7 +66,7 @@ struct LateUser {
         // The churn may have filled the log, so the record of the array may still be there.
         char* copy = nullptr;
         for (int count = 0; count < max_copy_count && copy != array_block; ++count) {
-            copy = _strdup(text);
+            copy = mlt::test::unseen_strdup(text);
         }
         mlt::test::check(copy == array_block, "_strdup reuses the address of the array");
         std::free(copy);

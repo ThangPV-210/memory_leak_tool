@@ -642,7 +642,7 @@ add_mlt_scenario(dll_boundary SOURCES dll_boundary.cpp LIBRARIES boundary_plugin
   PASS_REGEX "hooked 2 modules\n${clean_header}\nSummary: [^\n]* 2 allocations\nSCENARIO OK"
   FAIL_REGEX "MLT00")
 
-# Live blocks from calls mlt does not hook are freed as usual, without an error.
+# Live blocks from calls mlt does not see are freed as usual, without an error.
 add_mlt_scenario(untracked_free SOURCES untracked_free.cpp LIBRARIES mlt::new
   PASS_REGEX "${clean_header}\nSummary: [^\n]* 0 allocations\n(crt: [^\n]*\n)?SCENARIO OK"
   FAIL_REGEX "MLT00")
@@ -696,20 +696,139 @@ add_mlt_scenario(generated_code SOURCES generated_code.cpp LIBRARIES mlt::new
   PASS_REGEX "${clean_header}\nSummary: [^\n]* 1 allocations\nSCENARIO OK")
 # Wrong _aligned_free calls with a header that looks valid, then delete on a cookie array.
 set(aligned_header_regex "${clean_header}")
-foreach(line 43 48)
+foreach(line 44 49)
   expect_error(aligned_header_regex aligned_header.cpp ${line}
     "MLT004: invalid free of ${address} [(]not a live heap block[)]")
 endforeach()
-expect_error(aligned_header_regex aligned_header.cpp 56
-  "MLT003: mismatched free of ${address} [(]96 B from aligned new${array} at aligned_header.cpp[(]53[)], freed with aligned delete[)]")
+expect_error(aligned_header_regex aligned_header.cpp 57
+  "MLT004: invalid free of ${address} [(]not a live heap block[)]")
+expect_error(aligned_header_regex aligned_header.cpp 58
+  "MLT003: mismatched free of ${address} [(]96 B from aligned new${array} at aligned_header.cpp[(]54[)], freed with aligned delete[)]")
 add_mlt_scenario(aligned_header SOURCES aligned_header.cpp LIBRARIES mlt::new
-  PASS_REGEX "${aligned_header_regex}\nSummary: [^\n]* 3 errors\n.*SCENARIO OK")
+  PASS_REGEX "${aligned_header_regex}\nSummary: [^\n]* 4 errors\n.*SCENARIO OK")
 add_mlt_scenario(realloc_aligned SOURCES realloc_aligned.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====\n.*error MLT003: mismatched free of ${address} [(]247 B from _aligned_malloc at realloc_aligned.cpp[(]10[)], freed with realloc[)], 200 times\n.* 200 errors\n(crt: [^\n]*\n)?SCENARIO OK.*${clean_header}")
+# Every CRT function that resizes a block, thousands of times each: no record of a freed block may stay
+# behind. Each function lists the block it moved at its own line, by falling size.
+set(resize_header "==== mlt: 20 leak groups, 30 blocks, [0-9,]+ bytes ====")
+set(resize_family_regex "${resize_header}")
+set(static_resize_regex "${resize_header}")
+set(resized_kilobytes 300)
+foreach(line 28 29 "3[23]" "3[67]" 38 40 42 44 "4[78]" "5[12]" "5[56]" "(59|60)")
+  set(resized_line "${location}resize_family.cpp[(]${line}[)]: warning MLT001:")
+  string(APPEND resize_family_regex "${resized_line} ${resized_kilobytes},000 bytes in 1 blocks [^\n]*\n[^\n]*")
+  # From HeapAlloc, whose size counts what the CRT adds.
+  string(APPEND static_resize_regex "${resized_line} [0-9,]+ bytes in 1 blocks [^\n]*\n[^\n]*")
+  math(EXPR resized_kilobytes "${resized_kilobytes} - 1")
+endforeach()
+# A failed resize leaves the old size and stack, and _expand counts as a new call.
+foreach(entry "68;192;8" "112;190;1" "114;170;1" "124;150;1" "68;96;4" "116;32;1" "105;27;1" "103;26;1")
+  list(GET entry 0 line)
+  list(GET entry 1 size)
+  list(GET entry 2 block_count)
+  string(APPEND resize_family_regex
+    "${location}resize_family.cpp[(]${line}[)]: warning MLT001: ${size} bytes in ${block_count} blocks [^\n]*\n[^\n]*")
+endforeach()
+add_mlt_scenario(resize_family SOURCES resize_family.cpp
+  PASS_REGEX "${resize_family_regex}\nSummary: [^\n]*\nSCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+add_mlt_scenario(resize_family_static_crt SOURCES resize_family.cpp STATIC_CRT
+  PASS_REGEX "${static_resize_regex}.*\nSummary: [^\n]*\nSCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+foreach(target scenario_resize_family scenario_resize_family_static_crt)
+  # Folding would give one line to functions that differ only in a _dbg name.
+  target_link_options(${target} PRIVATE $<$<CONFIG:Release>:/OPT:NOICF>)
+endforeach()
+# The same checks as for realloc, and the new record tells later checks how to free the block.
+set(resize_errors_regex "${clean_header}")
+function(expect_resize_mismatch line size kind origin_line form)
+  expect_error(resize_errors_regex resize_errors.cpp ${line}
+    "MLT003: mismatched free of ${address} [(]${size} B from ${kind} at resize_errors.cpp[(]${origin_line}[)], freed with ${form}[)]")
+  set(resize_errors_regex "${resize_errors_regex}" PARENT_SCOPE)
+endfunction()
+expect_resize_mismatch(27 101 _aligned_malloc 26 realloc)
+expect_resize_mismatch(30 102 malloc 29 _aligned_realloc)
+expect_error(resize_errors_regex resize_errors.cpp 35
+  "MLT002: double free of ${address} [(]103 B, allocated at resize_errors.cpp[(]33[)][)]")
+expect_error(resize_errors_regex resize_errors.cpp 38
+  "MLT002: double free of ${address} [(]104 B, allocated at resize_errors.cpp[(]36[)][)]")
+expect_error(resize_errors_regex resize_errors.cpp 45
+  "MLT004: invalid free of ${address} [(]not a live heap block[)]")
+expect_resize_mismatch(50 106 _aligned_malloc 50 free)
+expect_resize_mismatch(51 107 malloc 51 _aligned_free)
+expect_resize_mismatch(52 108 _aligned_malloc 52 free)
+add_mlt_scenario(resize_errors SOURCES resize_errors.cpp
+  PASS_REGEX "${resize_errors_regex}\nSummary: [^\n]* 8 errors\n(crt: [^\n]*\n)?SCENARIO OK")
+set_tests_properties(component.resize_errors PROPERTIES TIMEOUT 30)
 add_mlt_scenario(layer_version SOURCES layer_version.cpp
   PASS_REGEX "^[[]mlt[]] mlt_new.cpp and mlt.dll have different versions[;] [^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n.*SCENARIO OK"
   FAIL_REGEX "different versions.*different versions" "MLT00[2-9]")
 target_include_directories(scenario_layer_version PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
+# The rest of the CRT's allocation functions: one leak each, then the same block freed.
+add_executable(scenario_crt_alloc_family crt_alloc_family.cpp)
+target_link_libraries(scenario_crt_alloc_family PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_crt_alloc_family)
+# name in the scenario, line of the call, bytes; more arguments go to add_test
+function(add_crt_alloc_tests name line size)
+  set(test_name component.crt_alloc_${name})
+  foreach(mode leak free)
+    set(argument ${name})
+    if(mode STREQUAL free)
+      set(argument "${name}$<SEMICOLON>free")
+    endif()
+    add_test(NAME ${test_name}_${mode}
+      COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_crt_alloc_family>
+              "-Dscenario_argument=${argument}" -Dexit_message=active
+              -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake ${ARGN})
+  endforeach()
+  # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
+  set_tests_properties(${test_name}_leak ${test_name}_free PROPERTIES TIMEOUT 30
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[2-9]")
+  set_tests_properties(${test_name}_leak PROPERTIES PASS_REGULAR_EXPRESSION
+    "==== mlt: 1 leak groups, 1 blocks, ${size} bytes ====${location}crt_alloc_family.cpp[(]${line}[)]: warning MLT001: ${size} bytes in 1 blocks [(]${size} B each[)]\n")
+  set_tests_properties(${test_name}_free PROPERTIES
+    PASS_REGULAR_EXPRESSION "${clean_header}\nSummary: ")
+endfunction()
+foreach(entry
+    "recalloc;58;123" "expand;59;101" "aligned_realloc;60;102" "aligned_recalloc;61;105"
+    "aligned_offset_malloc;62;106" "aligned_offset_realloc;64;107" "aligned_offset_recalloc;66;108"
+    "strdup;67;12" "wcsdup;68;24" "mbsdup;69;7" "dupenv_s;33;13" "wdupenv_s;40;26")
+  add_crt_alloc_tests(${entry})
+endforeach()
+# The release CRT has none of these.
+foreach(entry
+    "malloc_dbg;73;201" "calloc_dbg;74;202" "realloc_dbg;75;203" "recalloc_dbg;76;204"
+    "expand_dbg;77;205" "aligned_malloc_dbg;78;206" "aligned_free_dbg;82;207"
+    "aligned_realloc_dbg;86;208" "aligned_recalloc_dbg;88;209" "aligned_offset_malloc_dbg;89;210"
+    "aligned_offset_realloc_dbg;94;211" "aligned_offset_recalloc_dbg;100;212" "strdup_dbg;103;16"
+    "wcsdup_dbg;104;32" "mbsdup_dbg;105;7" "dupenv_s_dbg;46;13" "wdupenv_s_dbg;52;26")
+  add_crt_alloc_tests(${entry} CONFIGURATIONS Debug)
+endforeach()
+# With _CRTDBG_MAP_ALLOC the debug build calls the _dbg functions for all of them.
+add_executable(scenario_crtdbg_map_alloc crtdbg_map_alloc.cpp)
+target_link_libraries(scenario_crtdbg_map_alloc PRIVATE mlt::new mlt::mlt mlt_compile_options)
+keep_pdb(scenario_crtdbg_map_alloc)
+add_test(NAME component.crtdbg_map_alloc
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_crtdbg_map_alloc>
+          -Dexit_message=active -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.crtdbg_map_alloc PROPERTIES TIMEOUT 30
+  PASS_REGULAR_EXPRESSION "==== mlt: 1 leak groups, 1 blocks, 123 bytes ====${location}crtdbg_map_alloc.cpp[(]11[)]: warning MLT001: 123 bytes in 1 blocks [(]123 B each[)]\n"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[2-9]")
+# Calls that fail, free or nest, blocks of the debug operator new, and blocks of type _CRT_BLOCK.
+add_mlt_scenario(crt_alloc_edges SOURCES crt_alloc_edges.cpp LIBRARIES mlt::new
+  PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 93 bytes ====${location}crt_alloc_edges.cpp[(]46[)]: warning MLT001: 32 bytes [^\n]*\n[^\n]*${location}crt_alloc_edges.cpp[(]43[)]: warning MLT001: 31 bytes [^\n]*\n[^\n]*${location}crt_alloc_edges.cpp[(]81[)]: warning MLT001: 30 bytes [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK"
+  FAIL_REGEX "MLT00[2-9]")
+set(crt_alloc_misuse_regex "${clean_header}")
+expect_error(crt_alloc_misuse_regex crt_alloc_misuse.cpp 25
+  "MLT003: mismatched free of ${address} [(]400 B from malloc at crt_alloc_misuse.cpp[(]24[)], freed with _aligned_realloc[)]")
+expect_error(crt_alloc_misuse_regex crt_alloc_misuse.cpp 29
+  "MLT003: mismatched free of ${address} [(]500 B from _aligned_malloc at crt_alloc_misuse.cpp[(]28[)], freed with realloc[)]")
+expect_error(crt_alloc_misuse_regex crt_alloc_misuse.cpp 34
+  "MLT002: double free of ${address} [(]600 B, allocated at crt_alloc_misuse.cpp[(]32[)][)]")
+expect_error(crt_alloc_misuse_regex crt_alloc_misuse.cpp 38
+  "MLT003: mismatched free of ${address} [(]5 B from malloc at crt_alloc_misuse.cpp[(]37[)], freed with delete[)]")
+add_mlt_scenario(crt_alloc_misuse SOURCES crt_alloc_misuse.cpp LIBRARIES mlt::new
+  PASS_REGEX "${crt_alloc_misuse_regex}\nSummary: [^\n]* 4 errors\n.*SCENARIO OK")
+set_tests_properties(component.crt_alloc_edges component.crt_alloc_misuse PROPERTIES TIMEOUT 30)
 
 # A text for each build type; the commas would split the generator expression.
 function(by_config out debug_text release_text)
@@ -1041,13 +1160,13 @@ add_mlt_scenario(heap_exceptions SOURCES heap_exceptions.cpp LIBRARIES global_pl
 add_mlt_scenario(heap_nested_call SOURCES heap_nested_call.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n.*SCENARIO OK")
 add_mlt_scenario(heap_once SOURCES heap_once.cpp LIBRARIES ole32.lib
-  PASS_REGEX "==== mlt: 2 leak groups, 2 blocks, 3,579 bytes ====\n.*heap_once.cpp[(]13[)] main\n.*heap_once.cpp[(]12[)] main\n.*SCENARIO OK")
+  PASS_REGEX "==== mlt: 2 leak groups, 2 blocks, 3,579 bytes ====\n.*heap_once.cpp[(]14[)] main\n.*heap_once.cpp[(]13[)] main\n.*SCENARIO OK")
 # With Windows modules hooked too, malloc reaches the hooks of ucrtbase's own HeapAlloc import.
 add_test(NAME component.heap_once_system COMMAND scenario_heap_once)
 set_tests_properties(component.heap_once_system PROPERTIES TIMEOUT 60
   ENVIRONMENT "MLT_OPTIONS=hook_system_modules=1:max_groups=0"
-  PASS_REGULAR_EXPRESSION "heap_once.cpp[(]13[)]: warning MLT001: 2,345 bytes in 1 blocks .*heap_once.cpp[(]12[)]: warning MLT001: 1,234 bytes in 1 blocks .*SCENARIO OK"
-  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;could not hook;error MLT;heap_once.cpp[(]1[79][)];1,234 bytes[^=]*1,234 bytes")
+  PASS_REGULAR_EXPRESSION "heap_once.cpp[(]14[)]: warning MLT001: 2,345 bytes in 1 blocks .*heap_once.cpp[(]13[)]: warning MLT001: 1,234 bytes in 1 blocks .*SCENARIO OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;could not hook;error MLT;heap_once.cpp[(](18|20)[)];1,234 bytes[^=]*1,234 bytes")
 add_mlt_scenario(heap_threads SOURCES heap_threads.cpp
   PASS_REGEX "==== mlt: 2 leak groups, 1,200 blocks, 41,600 bytes ====${location}heap_threads.cpp[(]39[)]: warning MLT001: 32,000 bytes in 800 blocks .*${location}heap_threads.cpp[(]29[)]: warning MLT001: 9,600 bytes in 400 blocks .*SCENARIO OK")
 add_library(release_only_plugin SHARED release_only_plugin.cpp)
@@ -1180,8 +1299,8 @@ set_tests_properties(component.loader_lock_exit component.exit_in_crt_callback
 
 # Windows DLLs only keep the records right. This one frees the table of a std::ctype.
 set(msvcp_free_regex "hooked 1 modules\n${clean_header}")
-expect_error(msvcp_free_regex msvcp_free.cpp 38
-  "MLT003: mismatched free of ${address} [(]24 B from new${array} at msvcp_free.cpp[(]37[)], freed with free[)]")
+expect_error(msvcp_free_regex msvcp_free.cpp 39
+  "MLT003: mismatched free of ${address} [(]24 B from new${array} at msvcp_free.cpp[(]38[)], freed with free[)]")
 add_mlt_scenario(msvcp_free SOURCES msvcp_free.cpp LIBRARIES mlt::new
   PASS_REGEX "${msvcp_free_regex}\nSummary: [^\n]* 1 errors\nSCENARIO OK")
 # mlt takes this DLL for one below the Windows directory.
@@ -1219,7 +1338,7 @@ add_mlt_scenario(windows_dll_locked SOURCES windows_dll_locked.cpp
 # The threads inside the DLL run on past the exit gate, and cost neither time nor a false MLT003.
 add_mlt_scenario(windows_dll_exit SOURCES windows_dll_exit.cpp
   LIBRARIES windows_plugin global_plugin mlt::new
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}windows_dll_exit.cpp[(]85[)]: warning MLT001: 24 bytes in 1 blocks "
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}windows_dll_exit.cpp[(]86[)]: warning MLT001: 24 bytes in 1 blocks "
   FAIL_REGEX "MLT00[2-9]" "printing a snapshot" "exit report skipped")
 set_tests_properties(component.windows_dll_exit PROPERTIES TIMEOUT 60)
 # Another thread reuses the address of a destroyed heap before mlt drops its records.
@@ -1242,7 +1361,7 @@ add_mlt_scenario(windows_dll_call_exit SOURCES windows_dll_call_exit.cpp
 set_tests_properties(component.windows_dll_call_exit PROPERTIES TIMEOUT 60)
 # What a thread frees inside a Windows DLL once the exit gate closed is not listed.
 set(late_free_regex "${late_header}7 leak groups, 7 blocks, 800,183 bytes ====")
-foreach(entry "49;300,001" "41;300,000" "0;200,000" "147;51" "43;46" "42;45")
+foreach(entry "50;300,001" "42;300,000" "0;200,000" "148;51" "44;46" "43;45")
   list(GET entry 0 line)
   list(GET entry 1 size)
   set(place "${location}windows_dll_late_free.cpp[(]${line}[)]")
@@ -1261,7 +1380,7 @@ set_tests_properties(component.windows_dll_late_free PROPERTIES TIMEOUT 60)
 # The free of a copy at the address of one array drops the record of that array.
 add_mlt_scenario(windows_dll_late_full SOURCES windows_dll_late_full.cpp
   LIBRARIES windows_plugin global_plugin mlt::new
-  PASS_REGEX "${late_header}3 leak groups, 17 blocks, 3,000,112 bytes ====${location}windows_dll_late_full.cpp[(]58[)]: warning MLT001: 3,000,000 bytes in 15 blocks [^\n]*\n[^\n]*${location}windows_dll_late_full.cpp[(]56[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*${plugin_leak}[[]mlt[]] other threads freed more than 65,536 blocks while the process was exiting[;] some leaks listed here may be false\nSummary: "
+  PASS_REGEX "${late_header}3 leak groups, 17 blocks, 3,000,112 bytes ====${location}windows_dll_late_full.cpp[(]59[)]: warning MLT001: 3,000,000 bytes in 15 blocks [^\n]*\n[^\n]*${location}windows_dll_late_full.cpp[(]57[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*${plugin_leak}[[]mlt[]] other threads freed more than 65,536 blocks while the process was exiting[;] some leaks listed here may be false\nSummary: "
   FAIL_REGEX ${late_errors})
 set_tests_properties(component.windows_dll_late_full PROPERTIES TIMEOUT 60)
 # A thread is suspended while it holds the lock of the log: the exiting thread goes on without it.

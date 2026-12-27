@@ -3,6 +3,7 @@
 #include <locale>
 
 #include "scenario.h"
+#include "unhooked_crt.h"
 
 namespace {
 
@@ -26,8 +27,8 @@ int main() {
     bool reused = false;
     for (int round = 0; round < max_round_count && !reused; ++round) {
         const void* const table = free_table_in_msvcp();
-        // mlt does not hook _strdup, so only a stale record could tell it about this block.
-        char* const copy = _strdup(text);
+        // mlt does not see this _strdup, so only a stale record could tell it about the block.
+        char* const copy = mlt::test::unseen_strdup(text);
         reused = copy == table;
         std::free(copy);
     }

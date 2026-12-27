@@ -28,8 +28,26 @@ Trang này dành cho bản 0.0.2 Beta. Phần tóm tắt nằm ở [README](../R
 - **Chưa thấy `HeapAlloc` và `HeapFree` lấy qua `GetProcAddress`**, chỉ thấy khi gọi qua bảng import. Khối cấp bằng
   `HeapAlloc` thường rồi trả bằng `HeapFree` lấy kiểu đó, hoặc bằng `LocalFree`, bị báo leak giả. `LocalAlloc`,
   `GlobalAlloc` và `VirtualAlloc` không được theo dõi.
+- **Vài hàm của CRT dùng chung (`/MD`, `/MDd`) tự cấp khối mà mlt chưa hook.** Leak của chúng không được báo; free các
+  khối đó thì vẫn chạy như thường và không bị báo lỗi:
+  - `_fullpath`, `_getcwd`, `_getdcwd`, `_tempnam`, các bản `_w` của chúng (`_wfullpath`...) và các bản `_dbg`;
+  - `_create_locale`, `_wcreate_locale`, `_get_current_locale`;
+  - các hàm nội bộ `_malloc_base`, `_calloc_base`, `_realloc_base`, `_free_base`. Khối cấp bằng `malloc` mà trả bằng
+    `_free_base` hoặc `_realloc_base` còn bị báo leak giả;
+  - mọi hàm cấp phát lấy qua `GetProcAddress`.
+
+  mlt hook `malloc`, `calloc`, `realloc`, `_recalloc`, `_expand`, `_strdup`, `_wcsdup`, `_mbsdup`, `_dupenv_s`,
+  `_wdupenv_s`, `_aligned_malloc`, `_aligned_realloc`, `_aligned_recalloc`, `_aligned_offset_malloc`,
+  `_aligned_offset_realloc`, `_aligned_offset_recalloc`, các hàm free tương ứng, và bản `_dbg` của tất cả các hàm này.
+- **Bản Debug: khối cấp với kiểu `_CRT_BLOCK` không được báo leak**, ví dụ `_malloc_dbg(n, _CRT_BLOCK, ...)`. STL dùng kiểu
+  này cho dữ liệu locale (cả `std::locale::facet` của chương trình), và `_CrtDumpMemoryLeaks` cũng bỏ qua nó.
 - **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
   lại cho một khối `malloc` còn sống, mlt không phân biệt được và để CRT free khối đó, giống khi không có mlt.
+- **Hàm `_aligned_*` nhận một địa chỉ nằm giữa khối `malloc` còn sống có thể làm hỏng heap mà mlt không báo.** Bộ nhớ
+  mới cấp mà chương trình chưa ghi có thể còn header của một khối aligned đã free. Nếu header đó nằm ngay dưới địa chỉ
+  được truyền vào, mlt tưởng đó là khối aligned hợp lệ và để CRT xử lý, giống khi không có mlt. Khi đo bằng một test gọi
+  `_aligned_offset_realloc` vào giữa một khối `malloc(105)` chưa ghi (bản Release), 358 trong 1500 lượt chạy bị đỏ, trong
+  đó 357 lượt dừng với mã `0xc0000374`. Khi khối được xóa về 0 trước, lời gọi luôn bị báo `MLT004`.
 - **`MLT003` báo thiếu khi chương trình từng có DLL người dùng không được hook** (nạp sau `mlt.dll`, hoặc bị bỏ qua với
   `could not hook`), kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy, nên từ lúc đó mlt chỉ
   còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
@@ -146,6 +164,8 @@ Giới hạn:
 
 - Không báo mismatch ở ranh giới với DLL không link `mlt::new`: `new`/`delete` của DLL đó nhìn giống
   `malloc`/`free`. Mismatch `malloc` với `delete` cần call stack, nên không báo khi `stack_depth=0`.
+- Bản Debug: khối từ `_malloc_dbg`, tức cả `malloc` khi bật `_CRTDBG_MAP_ALLOC`, không bị báo mismatch với `delete` hay
+  `delete[]`. `new(_NORMAL_BLOCK, __FILE__, __LINE__)` cũng gọi hàm này, nên mlt không biết khối đến từ `malloc` hay `new`.
 - `new` với `free` và `malloc` với `delete` chỉ được báo khi module gọi thẳng `free` hoặc `malloc` qua
   bảng import. Bản Release có thể gọi bằng tail call hoặc qua thanh ghi, khi đó mlt không chắc ai gọi
   nên im lặng.
@@ -237,8 +257,11 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
 - `HeapAlloc` gọi từ một CRT (DLL có export `_initterm`) hoặc từ DLL của Windows (khi `hook_system_modules=1`) không
   được theo dõi: đó là khối nội bộ của chúng, hoặc khối của `malloc` đã được ghi rồi.
 - `malloc` của module link CRT tĩnh (`/MT`, `/MTd`) được thấy qua `HeapAlloc` trong bảng import của chính module đó. Khối
-  của module `/MD` trả ở đó không bị báo leak giả. Riêng ở `/MTd`, khối của `mlt::new` bị trả nhầm bằng
-  `free` vẫn bị liệt kê là leak.
+  thường (`malloc`, `_recalloc`, `_strdup`...) của module `/MD` trả ở đó không bị báo leak giả. Khối aligned của module
+  `/MD` (`_aligned_malloc`, `_aligned_realloc`, `_aligned_offset_malloc`...) trả bằng `_aligned_free` ở đó thì **vẫn bị
+  báo leak giả**: CRT tĩnh trả khối gốc bằng `HeapFree`, còn mlt ghi địa chỉ đã căn lề nằm bên trong khối đó. Hãy trả
+  khối aligned ở chính module đã cấp nó. Riêng ở `/MTd`, khối của `mlt::new` bị trả nhầm bằng `free` vẫn bị liệt kê là
+  leak.
 - Số `peak about ...` ở dòng `Summary` là số gần đúng, thường sai dưới 1 MB: mỗi thread gom thay đổi
   rồi mới cộng vào tổng chung, để các thread không tranh nhau một biến đếm. Khi có hơn 16 thread, sai số có thể
   vượt 1 MB trong ca rất hiếm: tải thật đo được nhiều nhất 0,66 MB, còn 40 thread xếp thứ tự bằng tay thì được
@@ -328,7 +351,7 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   - Báo cáo vẫn đủ mọi leak, chỉ có địa chỉ `module+0xOFFSET`. Khối mà DLL người dùng free lúc thoát không bị báo leak, trừ
     DLL `/MT` nạp trước `mlt.dll` (có dòng `... starts before mlt.dll ...`, như mọi kiểu thoát khác). Có module `/MT` thì
     khối của CRT bên trong nó cũng bị liệt kê ở bản Release, kèm `may belong to the C runtime`.
-  - Hiếm khi không có báo cáo nào: Windows có thể kết thúc process mà không báo cho DLL nào. Mã thoát khi đó có thể là 0,
+  - Đôi khi không có báo cáo nào: Windows có thể kết thúc process mà không báo cho DLL nào. Mã thoát khi đó có thể là 0,
     có vẻ khi thread nạp DLL của Windows kết thúc sau cùng, hoặc là mã của thread cuối cùng của chương trình. Nhiều thread
     kết thúc cùng lúc thì gặp nhiều hơn. Không có mlt cũng vậy: một chương trình thử với một DLL không dùng mlt, chạy 960
     lượt, DLL đó không được báo trong 122 lượt có mã của thread cuối cùng và 29 lượt có mã 0.

@@ -330,8 +330,11 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     }
     // Before the aligned check: a cookie's unused bytes may hold the header of an old block.
     void* const cookie_block = find_cookie_block(ptr, form);
-    // delete[] on the array itself passes the start of the block, so here ptr is just wrong.
-    const bool is_inside_array = cookie_block != nullptr && is_array_delete(form);
+    // delete[] on the array itself passes the start of the block, so here ptr is just wrong. No
+    // resize can start at an element either.
+    const bool is_inside_array =
+        cookie_block != nullptr &&
+        (is_array_delete(form) || form == core::ReleaseForm::aligned_realloc_call);
     if (cookie_block != nullptr && !is_inside_array && untrack_block(cookie_block, &record)) {
         // Certain even with a stale record: no live block that fits the call starts at ptr.
         return finish_tracked(cookie_block, record, form, caller, stack_id, true);

@@ -8,6 +8,7 @@
 #include "late_user.h"
 #include "runtime/record_drop.h"
 #include "scenario.h"
+#include "unhooked_crt.h"
 #include "windows_plugin.h"
 
 extern "C" __declspec(dllimport) void plugin_leak_block();
@@ -87,7 +88,7 @@ void free_copy_at_old_address() {
     char* copy = nullptr;
     bool found = false;
     for (int count = 0; count < 100 && !found; ++count) {
-        copy = _strdup(text);
+        copy = mlt::test::unseen_strdup(text);
         found = std::find(std::begin(missed_arrays), std::end(missed_arrays), copy) !=
                 std::end(missed_arrays);
     }

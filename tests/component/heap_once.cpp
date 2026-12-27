@@ -6,15 +6,16 @@
 #include <vector>
 
 #include "scenario.h"
+#include "unhooked_crt.h"
 
 // malloc takes its block from HeapAlloc, which must not list the block a second time.
 int main() {
     mlt::test::keep(std::malloc(1234));
     mlt::test::keep(HeapAlloc(GetProcessHeap(), 0, 2345));
-    // Not hooked, so only the HeapAlloc inside the CRT could list it.
+    // Not seen, so only the HeapAlloc inside the CRT could list it.
     char text[3456] = {};
     std::memset(text, 'a', sizeof(text) - 1);
-    mlt::test::keep(_strdup(text));
+    mlt::test::keep(mlt::test::unseen_strdup(text));
     // The same for the HeapAlloc inside a Windows DLL.
     mlt::test::keep(CoTaskMemAlloc(4567));
 

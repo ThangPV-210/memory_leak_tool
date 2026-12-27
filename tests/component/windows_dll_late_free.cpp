@@ -8,6 +8,7 @@
 #include "fixed_heap.h"
 #include "late_user.h"
 #include "scenario.h"
+#include "unhooked_crt.h"
 #include "windows_plugin.h"
 
 extern "C" __declspec(dllimport) void plugin_leak_block();
@@ -100,12 +101,12 @@ void run_on_new_thread(LPTHREAD_START_ROUTINE run) {
     WaitForSingleObject(CreateThread(nullptr, 0, run, nullptr, 0, nullptr), INFINITE);
 }
 
-// mlt does not see _strdup, so the free must not find the record of the array.
+// mlt does not see this _strdup, so the free must not find the record of the array.
 void free_copy_at_old_address() {
     char* copy = nullptr;
     bool found = false;
     for (int count = 0; count < max_copy_count && !found; ++count) {
-        copy = _strdup(text);
+        copy = mlt::test::unseen_strdup(text);
         found = std::find(std::begin(freed_arrays), std::end(freed_arrays), copy) !=
                 std::end(freed_arrays);
     }

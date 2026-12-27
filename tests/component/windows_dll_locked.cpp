@@ -4,6 +4,7 @@
 #include <iterator>
 
 #include "scenario.h"
+#include "unhooked_crt.h"
 #include "windows_plugin.h"
 
 namespace {
@@ -28,7 +29,7 @@ int main() {
     char* copy = nullptr;
     bool found = false;
     for (int count = 0; count < max_copy_count && !found; ++count) {
-        copy = _strdup(text);
+        copy = mlt::test::unseen_strdup(text);
         found = std::find(std::begin(arrays), std::end(arrays), copy) != std::end(arrays);
     }
     std::free(copy);

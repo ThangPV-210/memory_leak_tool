@@ -18,7 +18,8 @@ Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 
 ## Tính năng
 
-- **Tìm leak** của `malloc`, `calloc`, `realloc`, `_aligned_malloc`, `new`, và của `HeapAlloc` trên mọi heap.
+- **Tìm leak** của `malloc`, `calloc`, `realloc`, `_recalloc`, nhóm `_aligned_*`, `_strdup`, `_dupenv_s`, `new`, và của
+  `HeapAlloc` trên mọi heap. Bản Debug bật `_CRTDBG_MAP_ALLOC` cũng được theo dõi.
 - **Bắt lỗi free**: free hai lần, free địa chỉ sai, free sai kiểu, trả khối cho heap khác. Chương trình chạy tiếp sau
   khi báo lỗi.
 - **Chỉ đúng dòng code.** Dòng báo cáo theo định dạng của MSBuild, nên bấm vào được trong Visual Studio và VS Code.
@@ -233,6 +234,8 @@ $env:MLT_OPTIONS = "stack_depth=32:max_groups=20"
 - DLL nạp trong lúc chương trình đang chạy (`LoadLibrary`, plugin) chưa được theo dõi.
 - Module dùng CRT cũ (`msvcrt.dll`, `msvcr120.dll`...) hoặc bị nén (UPX) không được theo dõi, và không có cảnh báo.
 - `LocalAlloc`, `GlobalAlloc`, `VirtualAlloc`, và `HeapAlloc` lấy qua `GetProcAddress` không được theo dõi.
+- Trong module `/MD`, khối do `_fullpath`, `_getcwd`, `_getdcwd`, `_tempnam` (cả bản `_w`) và `_create_locale` trả về không
+  được theo dõi.
 
 **Báo cáo có thể có leak giả**
 
