@@ -20,9 +20,10 @@ Thời gian của một cặp `malloc`/`free` khi không có mlt và khi có mlt
     phần này: 3 cặp, từ -1,3% đến +0,7%, trong mức nhiễu.
   - Cũng bản đó, chương trình **được** theo dõi và quét mỗi giây, so với chính nó khi không được theo dõi: trung vị của
     7 cặp là -0,1%, ca chậm nhất +2,2%.
-- Hook thêm `_recalloc`, `_aligned_realloc`, `_strdup`, `_malloc_dbg`... (sau 0.0.2, đo ngày 26/12/2026) so với develop
-  `b47d373`, khối 16 B, 1 thread, 40 lượt xen kẽ, mỗi lượt là trung vị của 15 vòng: một stack 203,3 ns thành 204,1 ns
-  (+0,42%), 256 stack 281,1 ns thành 282,3 ns (+0,41%). Hai bản giống hệt nhau, đo cùng cách, đã lệch tới 0,76%.
+- Hook thêm `_recalloc`, `_aligned_realloc`, `_strdup`, `_malloc_dbg`... (sau 0.0.2, đo ngày 27/12/2026 tại `a20aed1`)
+  so với develop `9275c60`, khối 16 B, 1 thread, 40 lượt xen kẽ, mỗi lượt là trung vị của 15 vòng: một stack 206,8 ns
+  thành 205,7 ns (-0,51%), 256 stack 288,8 ns thành 288,2 ns (-0,19%). Lần đo ngày 26/12 so với `b47d373` cho +0,42% và
+  +0,41%, khi đó hai bản giống hệt nhau đã lệch tới 0,76%. Các chênh lệch này đều nằm trong mức nhiễu.
 - Không có build hay test nào chạy cùng lúc. CPU nền đo ngay trước và sau từng lượt là 1% đến 11%.
 
 ```bash
