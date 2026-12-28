@@ -57,4 +57,4 @@ add_dependencies(mlt_unit_tests mlt)
 target_compile_definitions(small_frame_plugin PRIVATE FRAME_PADDING=256)
 target_compile_definitions(large_frame_plugin PRIVATE FRAME_PADDING=1024)
 
-gtest_discover_tests(mlt_unit_tests)
+gtest_discover_tests(mlt_unit_tests PROPERTIES TIMEOUT 60)

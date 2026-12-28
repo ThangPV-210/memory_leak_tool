@@ -1,6 +1,6 @@
 # Runs an /MT scenario and compares every leak in its report with the marks in its source.
 # mode: debug_heap (/MTd) or release_heap (/MT), then _pdb or _no_pdb.
-execute_process(COMMAND "${scenario}" OUTPUT_QUIET ERROR_VARIABLE output)
+execute_process(COMMAND "${scenario}" RESULT_VARIABLE exit_code OUTPUT_QUIET ERROR_VARIABLE output)
 message("${output}")
 string(REGEX REPLACE "\r" "" output "${output}")
 # A list would split at these.
@@ -16,6 +16,9 @@ endforeach()
 set(note ", may belong to the C runtime$")
 set(problems "")
 
+if(NOT exit_code STREQUAL "0")
+  string(APPEND problems "the scenario exited with '${exit_code}'\n")
+endif()
 if(NOT output MATCHES "Summary: [^;]* allocations")
   string(APPEND problems "there is no whole report\n")
 endif()
