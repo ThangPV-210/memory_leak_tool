@@ -110,6 +110,54 @@ TEST(Registry, ReplacedRecordAndFreeLeaveTheTotals) {
     EXPECT_EQ(released.live_bytes, 0u);
 }
 
+TEST(Registry, RemembersOnlyFreedBlocks) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    const int dropped = 0;
+    const int freed = 0;
+    mlt::core::FreedBlock found{};
+    AllocRecord removed{};
+    ASSERT_TRUE(track_block(&dropped, 10, 1));
+    ASSERT_TRUE(untrack_block(&dropped));
+    EXPECT_FALSE(mlt::runtime::find_freed_block(&dropped, found));
+    EXPECT_FALSE(mlt::runtime::untrack_freed_block(&freed, 3, removed));
+    EXPECT_FALSE(mlt::runtime::find_freed_block(&freed, found));
+
+    ASSERT_TRUE(track_block(&freed, 20, 2));
+    ASSERT_TRUE(mlt::runtime::untrack_freed_block(&freed, 3, removed));
+    EXPECT_EQ(removed.size, 20u);
+    ASSERT_TRUE(mlt::runtime::find_freed_block(&freed, found));
+    EXPECT_EQ(found.size, 20u);
+    EXPECT_EQ(found.alloc_stack_id, 2u);
+    EXPECT_EQ(found.free_stack_id, 3u);
+    mlt::runtime::forget_freed_block(&freed);
+    EXPECT_FALSE(mlt::runtime::find_freed_block(&freed, found));
+}
+
+// A thread killed at exit may hold the lock forever, so the search must end without it.
+TEST(Registry, FreedBlockSearchGivesUpOnAHeldShard) {
+    const auto count_found = [] {
+        std::size_t found_count = 0;
+        for (std::size_t index = 0; index < block_count; ++index) {
+            mlt::core::FreedBlock found{};
+            found_count += mlt::runtime::find_freed_block(block_at(index), found) ? 1 : 0;
+        }
+        return found_count;
+    };
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    track_all_blocks();
+    for (std::size_t index = 0; index < block_count; ++index) {
+        AllocRecord removed{};
+        ASSERT_TRUE(mlt::runtime::untrack_freed_block(block_at(index), 0, removed));
+    }
+    const std::size_t remembered_count = count_found();
+    track_all_blocks();
+    ShardHolder holder;
+    const std::size_t reachable_count = count_found();
+    EXPECT_GT(reachable_count, 0u);
+    EXPECT_LT(reachable_count, remembered_count);
+    holder.release();
+}
+
 // One thread keeps a shard for longer than the limit, but its records change all the time.
 TEST(Registry, ShardLockWhoseRecordsChangeIsNotStuck) {
     struct SlowSweep {
