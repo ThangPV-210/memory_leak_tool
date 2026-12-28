@@ -1,8 +1,9 @@
 #include <windows.h>
 
 #include <cstdlib>
-#include <cstring>
+#include <string_view>
 
+#include "replace_import.h"
 #include "scenario.h"
 
 namespace {
@@ -15,17 +16,16 @@ DWORD WINAPI end_during_report(void*) {
     ExitProcess(0);
 }
 
-// mlt sends every line to the debugger too, which raises this exception.
-LONG CALLBACK stop_in_report(EXCEPTION_POINTERS* info) {
-    constexpr DWORD debug_print = 0x40010006;
-    const EXCEPTION_RECORD& record = *info->ExceptionRecord;
-    if (record.ExceptionCode == debug_print &&
-        std::strstr(reinterpret_cast<const char*>(record.ExceptionInformation[1]), "====") !=
-            nullptr) {
+// Takes the place of WriteFile in mlt.dll and stops after the header of the report.
+BOOL WINAPI stop_in_report(HANDLE file, const void* data, DWORD size, DWORD* written,
+                           OVERLAPPED* overlapped) {
+    const BOOL is_written = WriteFile(file, data, size, written, overlapped);
+    const std::string_view text(static_cast<const char*>(data), size);
+    if (text.find("====") != std::string_view::npos) {
         SetEvent(report_started);
         Sleep(INFINITE);
     }
-    return EXCEPTION_CONTINUE_SEARCH;
+    return is_written;
 }
 
 }  // namespace
@@ -41,7 +41,8 @@ int main() {
     reinterpret_cast<void (*)(CRITICAL_SECTION*, HANDLE)>(prepare)(&lock, nullptr);
     mlt::test::keep(std::malloc(24));
     report_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    AddVectoredExceptionHandler(1, &stop_in_report);
+    mlt::test::check(mlt::test::replace_mlt_import("WriteFile", &stop_in_report),
+                     "mlt.dll writes through the test");
     CreateThread(nullptr, 0, &end_during_report, nullptr, 0, nullptr);
     return mlt::test::finish();
 }
