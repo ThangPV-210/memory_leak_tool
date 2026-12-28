@@ -13,7 +13,9 @@ namespace {
 constexpr std::size_t initial_frame_chunk = 1024;
 constexpr std::size_t initial_bucket_capacity = 256;
 
-static_assert(initial_frame_chunk >= max_stack_depth);
+constexpr std::size_t steps_per_frame_slot = sizeof(const void*) / sizeof(std::uint16_t);
+
+static_assert(initial_frame_chunk >= max_stack_depth * 2);
 
 // Two independent lanes let the CPU run the multiplies in parallel; mix64 spreads the result.
 std::uint64_t hash_frames(const void* const* frames, std::uint32_t depth) {
@@ -138,8 +140,8 @@ bool StackDepot::grow_buckets() {
     return true;
 }
 
-const void** StackDepot::reserve_frames(std::uint32_t depth) {
-    if (free_frame_count_ < depth) {
+const void** StackDepot::reserve_frames(std::size_t count) {
+    if (free_frame_count_ < count) {
         const std::size_t chunk_size =
             next_frame_chunk_ == 0 ? initial_frame_chunk : next_frame_chunk_;
         const void** chunk = allocate_items<const void*>(chunk_size);
@@ -153,7 +155,8 @@ const void** StackDepot::reserve_frames(std::uint32_t depth) {
     return free_frames_;
 }
 
-std::uint32_t StackDepot::intern(const void* const* frames, std::uint32_t depth) {
+std::uint32_t StackDepot::intern(const void* const* frames, std::uint32_t depth,
+                                 const std::uint16_t* steps) {
     if (!is_valid_stack(frames, depth)) {
         return invalid_stack_id;
     }
@@ -182,14 +185,20 @@ std::uint32_t StackDepot::intern(const void* const* frames, std::uint32_t depth)
         }
         chunk.store(entries, std::memory_order_release);
     }
-    const void** stored_frames = reserve_frames(depth);
+    const std::size_t step_slot_count =
+        steps == nullptr ? 0 : (depth + steps_per_frame_slot - 1) / steps_per_frame_slot;
+    const void** stored_frames = reserve_frames(depth + step_slot_count);
     if (stored_frames == nullptr) {
         return invalid_stack_id;
     }
     std::memcpy(stored_frames, frames, depth * sizeof(const void*));
-    free_frames_ += depth;
-    free_frame_count_ -= depth;
-    chunk.load(std::memory_order_relaxed)[position.offset] = {hash, stored_frames, depth};
+    if (steps != nullptr) {
+        std::memcpy(stored_frames + depth, steps, depth * sizeof(std::uint16_t));
+    }
+    free_frames_ += depth + step_slot_count;
+    free_frame_count_ -= depth + step_slot_count;
+    chunk.load(std::memory_order_relaxed)[position.offset] = {hash, stored_frames, depth,
+                                                              steps != nullptr};
     entry_count_.store(id, std::memory_order_release);
     table = buckets_.load(std::memory_order_relaxed);
     place_id(table->ids, table->capacity, hash, id);
@@ -201,7 +210,8 @@ StackView StackDepot::get(std::uint32_t id) const {
         return {nullptr, 0};
     }
     const Entry& entry = entry_of(id);
-    return {entry.frames, entry.depth};
+    const auto* const steps = reinterpret_cast<const std::uint16_t*>(entry.frames + entry.depth);
+    return {entry.frames, entry.depth, entry.has_steps ? steps : nullptr};
 }
 
 }  // namespace mlt::core

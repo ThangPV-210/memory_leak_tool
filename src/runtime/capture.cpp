@@ -2,6 +2,10 @@
 
 #include <psapi.h>
 
+#include <intrin.h>
+
+#include <algorithm>
+#include <atomic>
 #include <new>
 
 #include "core/stack_depot.h"
@@ -18,11 +22,66 @@ core::StackDepot* depot = nullptr;
 std::uint32_t capture_depth = 0;
 CodeRange self_code{};
 
+// Guesses the stack of an allocation from where it starts. The high half of an entry is the
+// generation in which the steps of the stack were right, the low half the stack id. A wrong guess
+// only costs time, so threads share the entries without a lock.
+constexpr unsigned recent_stack_bits = 14;
+std::atomic<std::uint64_t> recent_stacks[std::size_t{1} << recent_stack_bits];
+
+// The slot tells apart paths that reach the same call, such as the one in operator new.
+std::atomic<std::uint64_t>& recent_stack_at(const std::uintptr_t* return_slot) {
+    constexpr std::uint64_t multiplier = 0x9e3779b97f4a7c15ULL;
+    const std::uint64_t key =
+        *return_slot ^ _rotl64(reinterpret_cast<std::uintptr_t>(return_slot), 32);
+    return recent_stacks[(key * multiplier) >> (64 - recent_stack_bits)];
+}
+
 LockProgress depot_progress() {
     return {[](const void* stacks) -> std::uint64_t {
                 return static_cast<const core::StackDepot*>(stacks)->size();
             },
             depot};
+}
+
+struct WalkedStack {
+    std::uint32_t id;
+    // True when the depot has the steps of this walk.
+    bool has_steps;
+};
+
+WalkedStack walk_and_store(const void* caller) {
+    // The frames above caller come first, so make room for them.
+    const std::uint32_t walk_depth = capture_depth + (caller != nullptr ? caller_allowance : 0);
+    const void* frames[max_walk_depth];
+    std::uint16_t steps[max_walk_depth];
+    const std::uint32_t walked = walk_stack(self_code, frames, walk_depth, steps);
+    std::uint32_t first = 0;
+    for (std::uint32_t index = 0; caller != nullptr && index < walked; ++index) {
+        if (frames[index] == caller) {
+            first = index;
+            break;
+        }
+    }
+    const std::uint32_t available = walked - first;
+    const std::uint32_t depth = available < capture_depth ? available : capture_depth;
+    if (depth == 0) {
+        return {core::invalid_stack_id, false};
+    }
+    const std::uint16_t* const walked_steps = steps[0] != 0 ? steps + first : nullptr;
+    // Almost every stack is known already, so most calls never take the lock.
+    std::uint32_t stack_id = depot->find(frames + first, depth);
+    if (stack_id == core::invalid_stack_id) {
+        if (!acquire_lock(depot_lock, depot_progress())) {
+            return {core::invalid_stack_id, false};
+        }
+        stack_id = depot->intern(frames + first, depth, walked_steps);
+        ReleaseSRWLockExclusive(&depot_lock);
+    }
+    // They differ when another DLL was loaded at the address of an old one.
+    const std::uint16_t* const stored_steps = depot->get(stack_id).steps;
+    const bool has_steps = walked_steps != nullptr && stored_steps != nullptr &&
+                           std::equal(walked_steps, walked_steps + depth, stored_steps);
+    return {stack_id, has_steps};
 }
 
 }  // namespace
@@ -48,37 +107,29 @@ bool init_capture(HMODULE self_module, std::uint32_t stack_depth) {
     return true;
 }
 
-std::uint32_t capture_stack(const void* caller) {
+// Not inlined, so the search can start from its own return address.
+__declspec(noinline) std::uint32_t capture_stack(const void* caller) {
     if (capture_depth == 0) {
         return core::invalid_stack_id;
     }
-    // The frames above caller come first, so make room for them.
-    const std::uint32_t walk_depth = capture_depth + (caller != nullptr ? caller_allowance : 0);
-    const void* frames[max_walk_depth];
-    const std::uint32_t walked = walk_stack(self_code, frames, walk_depth);
-    std::uint32_t first = 0;
-    for (std::uint32_t index = 0; caller != nullptr && index < walked; ++index) {
-        if (frames[index] == caller) {
-            first = index;
-            break;
-        }
+    const std::uint32_t generation = stack_walk_generation();
+    const std::uintptr_t* const return_slot = find_stack_start(
+        static_cast<const std::uintptr_t*>(_AddressOfReturnAddress()), self_code, caller);
+    if (return_slot == nullptr) {
+        return walk_and_store(caller).id;
     }
-    const std::uint32_t available = walked - first;
-    const std::uint32_t depth = available < capture_depth ? available : capture_depth;
-    if (depth == 0) {
-        return core::invalid_stack_id;
+    std::atomic<std::uint64_t>& recent_stack = recent_stack_at(return_slot);
+    const std::uint64_t recent = recent_stack.load(std::memory_order_relaxed);
+    const auto recent_id = static_cast<std::uint32_t>(recent);
+    if (recent >> 32 == generation &&
+        has_frames(return_slot, depot->get(recent_id), capture_depth)) {
+        return recent_id;
     }
-    // Almost every stack is known already, so most calls never take the lock.
-    const std::uint32_t known_id = depot->find(frames + first, depth);
-    if (known_id != core::invalid_stack_id) {
-        return known_id;
+    const WalkedStack walked = walk_and_store(caller);
+    if (walked.has_steps) {
+        recent_stack.store(std::uint64_t{generation} << 32 | walked.id, std::memory_order_relaxed);
     }
-    if (!acquire_lock(depot_lock, depot_progress())) {
-        return core::invalid_stack_id;
-    }
-    const std::uint32_t stack_id = depot->intern(frames + first, depth);
-    ReleaseSRWLockExclusive(&depot_lock);
-    return stack_id;
+    return walked.id;
 }
 
 std::uint32_t stack_count() { return depot == nullptr ? 0 : depot->size(); }

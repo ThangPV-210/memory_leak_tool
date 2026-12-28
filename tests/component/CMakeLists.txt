@@ -53,6 +53,8 @@ add_mlt_scenario(single_leak SOURCES single_leak.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}single_leak.cpp[(]5[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n    single_leak.cpp[(]5[)] main\n.*SCENARIO OK")
 add_mlt_scenario(loop_leak SOURCES loop_leak.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 5 blocks, 80 bytes ====${location}loop_leak.cpp[(]5[)]: warning MLT001: 80 bytes in 5 blocks [(]16 B each[)]\n    loop_leak.cpp[(]5[)] main\n.*SCENARIO OK")
+add_mlt_scenario(same_call_other_path SOURCES same_call_other_path.cpp
+  PASS_REGEX "==== mlt: 2 leak groups, 8 blocks, 128 bytes ====[^=]*80 bytes in 5 blocks [(]16 B each[)]\n[^\n]* leak_block <- [^\n]*run_path<1>[^=]*48 bytes in 3 blocks [(]16 B each[)]\n[^\n]* leak_block <- [^\n]*run_path<2>.*SCENARIO OK")
 add_mlt_scenario(realloc_leak SOURCES realloc_leak.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====${location}realloc_leak.cpp[(]7[)]: warning MLT001: 48 bytes in 1 blocks [(]48 B each[)]\n    realloc_leak.cpp[(]7[)] main\n.*SCENARIO OK")
 add_mlt_scenario(calloc_leak SOURCES calloc_leak.cpp

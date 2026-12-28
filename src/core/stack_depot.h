@@ -14,6 +14,8 @@ constexpr std::uint32_t invalid_stack_id = 0;
 struct StackView {
     const void* const* frames;
     std::uint32_t depth;
+    // For each frame how many stack slots away the next one was, or null when that was not given.
+    const std::uint16_t* steps = nullptr;
 };
 
 // Append-only store holding each distinct stack once.
@@ -26,7 +28,9 @@ public:
     StackDepot& operator=(const StackDepot&) = delete;
 
     // Returns invalid_stack_id for an empty or too deep stack, or on allocation failure.
-    std::uint32_t intern(const void* const* frames, std::uint32_t depth);
+    // Steps, one per frame, are only kept with a new stack; a known one keeps its own.
+    std::uint32_t intern(const void* const* frames, std::uint32_t depth,
+                         const std::uint16_t* steps = nullptr);
     // Returns invalid_stack_id when the stack is unknown or was interned a moment ago.
     std::uint32_t find(const void* const* frames, std::uint32_t depth) const;
     // The view stays valid as long as the depot.
@@ -40,8 +44,9 @@ private:
     };
     struct Entry {
         std::uint64_t hash;
-        const void* const* frames;
+        const void* const* frames;  // The steps follow the frames, if there are any.
         std::uint32_t depth;
+        bool has_steps;
     };
     struct BucketTable {
         std::atomic<std::uint32_t>* ids;  // 0 marks an empty bucket, otherwise a stack id.
@@ -65,7 +70,7 @@ private:
     std::uint32_t find_hashed(std::uint64_t hash, const void* const* frames,
                               std::uint32_t depth) const;
     bool grow_buckets();
-    const void** reserve_frames(std::uint32_t depth);
+    const void** reserve_frames(std::size_t count);
 
     RawAllocator allocator_;
     OwnedBlock* owned_blocks_ = nullptr;

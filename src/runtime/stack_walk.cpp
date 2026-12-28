@@ -105,6 +105,10 @@ std::uint64_t frame_step_of(std::uintptr_t return_address, std::uintptr_t stack_
     return step;
 }
 
+std::uintptr_t stack_base() {
+    return static_cast<std::uintptr_t>(__readgsqword(offsetof(NT_TIB, StackBase)));
+}
+
 bool contains(CodeRange range, std::uintptr_t address) {
     return address >= range.begin && address < range.end;
 }
@@ -115,11 +119,11 @@ void init_stack_walk() { cache_enabled = register_dll_notification(&on_dll_chang
 
 // Not inlined, so the walk can start from its own return address.
 __declspec(noinline) std::uint32_t walk_stack(CodeRange skipped, const void** frames,
-                                              std::uint32_t capacity) {
+                                              std::uint32_t capacity, std::uint16_t* steps) {
     bool can_walk = cache_enabled;
     const std::uint64_t generation = frame_cache.generation();
     std::uint32_t count = 0;
-    const auto stack_base = static_cast<std::uintptr_t>(__readgsqword(offsetof(NT_TIB, StackBase)));
+    const std::uintptr_t stack_end = stack_base();
     const auto* return_slot = static_cast<const std::uintptr_t*>(_AddressOfReturnAddress());
     while (can_walk && count < capacity) {
         const std::uintptr_t return_address = *return_slot;
@@ -129,9 +133,12 @@ __declspec(noinline) std::uint32_t walk_stack(CodeRange skipped, const void** fr
         const auto stack_pointer = reinterpret_cast<std::uintptr_t>(return_slot + 1);
         const std::uint64_t step = frame_step_of(return_address, stack_pointer, generation);
         // The next return address must still lie on this stack.
-        can_walk = step != variable_step && step * sizeof(void*) <= stack_base - stack_pointer;
+        can_walk = step != variable_step && step * sizeof(void*) <= stack_end - stack_pointer;
         return_slot += step;
         if (count != 0 || !contains(skipped, return_address)) {
+            if (steps != nullptr) {
+                steps[count] = static_cast<std::uint16_t>(step);
+            }
             frames[count++] = reinterpret_cast<const void*>(return_address);
         }
     }
@@ -139,6 +146,9 @@ __declspec(noinline) std::uint32_t walk_stack(CodeRange skipped, const void** fr
         return count;
     }
 
+    if (steps != nullptr) {
+        steps[0] = 0;
+    }
     void* captured[max_walk_depth + skip_allowance];
     const std::uint32_t wanted = capacity < max_walk_depth ? capacity : max_walk_depth;
     const std::uint32_t captured_count =
@@ -154,6 +164,48 @@ __declspec(noinline) std::uint32_t walk_stack(CodeRange skipped, const void** fr
         ++count;
     }
     return count;
+}
+
+std::uint32_t stack_walk_generation() { return frame_cache.change_count(); }
+
+const std::uintptr_t* find_stack_start(const std::uintptr_t* return_slot, CodeRange skipped,
+                                       const void* caller) {
+    const std::uint64_t generation = frame_cache.generation();
+    const auto* const stack_end = reinterpret_cast<const std::uintptr_t*>(stack_base());
+    for (std::uint32_t index = 0; index < caller_allowance && cache_enabled; ++index) {
+        const std::uintptr_t return_address = *return_slot;
+        const bool is_start = caller != nullptr
+                                  ? return_address == reinterpret_cast<std::uintptr_t>(caller)
+                                  : !contains(skipped, return_address);
+        if (is_start) {
+            return return_slot;
+        }
+        const std::uint64_t step = frame_step_of(
+            return_address, reinterpret_cast<std::uintptr_t>(return_slot + 1), generation);
+        // The next return address must still lie on this stack.
+        if (step == variable_step || step >= static_cast<std::uint64_t>(stack_end - return_slot)) {
+            break;
+        }
+        return_slot += step;
+    }
+    return nullptr;
+}
+
+bool has_frames(const std::uintptr_t* return_slot, const core::StackView& expected,
+                std::uint32_t capacity) {
+    if (expected.steps == nullptr || expected.depth > capacity) {
+        return false;
+    }
+    const auto* const stack_end = reinterpret_cast<const std::uintptr_t*>(stack_base());
+    for (std::uint32_t index = 0; index < expected.depth; ++index) {
+        if (return_slot >= stack_end ||
+            *return_slot != reinterpret_cast<std::uintptr_t>(expected.frames[index])) {
+            return false;
+        }
+        return_slot += expected.steps[index];
+    }
+    // A shorter stack must also end here.
+    return expected.depth == capacity || (return_slot < stack_end && *return_slot == 0);
 }
 
 }  // namespace mlt::runtime
