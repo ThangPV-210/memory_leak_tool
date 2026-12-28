@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- In a process with more than 1,024 modules, mlt skipped the modules past that number without a warning. It now looks at
+  every module that is loaded when `mlt.dll` starts
 - The report at exit could miss a block that another thread was resizing with `realloc`, `_recalloc`, `HeapReAlloc` or a
   resizing `_aligned_*` function. mlt now waits for those calls, for one second at most, also in a program without DLLs
   of its own. A program with a `/MT` module can still miss such a block; see `docs/limitations.md`

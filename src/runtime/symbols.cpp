@@ -19,7 +19,6 @@
 #include "runtime/iat_patch.h"
 #include "runtime/registry.h"
 #include "runtime/shutdown_lock.h"
-#include "runtime/static_modules.h"
 
 namespace mlt::runtime {
 
@@ -445,7 +444,7 @@ FrameCode SymbolSession::code_at(const void* frame) {
     return {kept, count};
 }
 
-bool SymbolSession::has_pdb(StaticModule& module) {
+bool SymbolSession::has_pdb(core::ModuleEntry& module) {
     if (!cache_only_ && symbol_process != nullptr) {
         load_module(reinterpret_cast<const void*>(module.base + 1));
         IMAGEHLP_MODULEW64 info{};
