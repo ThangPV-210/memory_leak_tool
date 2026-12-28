@@ -14,6 +14,7 @@
 #include "runtime/exit_trap.h"
 #include "runtime/hooks_iat.h"
 #include "runtime/leak_lists.h"
+#include "runtime/modules.h"
 #include "runtime/pipe_write.h"
 #include "runtime/record_drop.h"
 #include "runtime/registry.h"
@@ -545,7 +546,7 @@ void write_symbol_notice(const ReportOutput& output, const SymbolSession& symbol
     emit_line(output, line, notice);
 }
 
-std::uint64_t unsure_blocks_of(const LeakLists& lists, const StaticModule& module) {
+std::uint64_t unsure_blocks_of(const LeakLists& lists, const core::ModuleEntry& module) {
     std::uint64_t blocks = 0;
     for (std::size_t index = 0; index < lists.unsure.group_count(); ++index) {
         const core::LeakGroup& group = lists.unsure.group(index);
@@ -560,8 +561,11 @@ std::uint64_t unsure_blocks_of(const LeakLists& lists, const StaticModule& modul
 // One diagnostic per module in every report format, so an empty leak list never looks clean.
 void write_static_crt_warnings(const ReportOutput& output, const LeakLists& lists,
                                SymbolSession* symbols) {
-    for (std::size_t index = 0; index < static_module_count(); ++index) {
-        StaticModule& module = static_module(index);
+    for (std::size_t index = 0; index < module_list().size(); ++index) {
+        core::ModuleEntry& module = module_list().at(index);
+        if (!module.has_static_crt) {
+            continue;
+        }
         std::uint64_t unsure_blocks = 0;
         if (module.is_hooked) {
             const bool has_pdb = symbols != nullptr && symbols->has_pdb(module);
@@ -593,8 +597,8 @@ void write_static_crt_warnings(const ReportOutput& output, const LeakLists& list
 }
 
 void write_detach_order_notices(const ReportOutput& output) {
-    for (std::size_t index = 0; index < static_module_count(); ++index) {
-        const StaticModule& module = static_module(index);
+    for (std::size_t index = 0; index < module_list().size(); ++index) {
+        const core::ModuleEntry& module = module_list().at(index);
         if (!module.is_hooked || !module.outlives_mlt) {
             continue;
         }

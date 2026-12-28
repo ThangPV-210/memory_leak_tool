@@ -15,6 +15,8 @@ add_executable(mlt_unit_tests
   iat_patch_test.cpp
   late_drops_test.cpp
   library_code_test.cpp
+  loaded_modules_test.cpp
+  module_list_test.cpp
   option_parser_test.cpp
   pipe_write_test.cpp
   ptr_table_test.cpp
@@ -37,7 +39,7 @@ add_executable(mlt_unit_tests
   ${PROJECT_SOURCE_DIR}/src/runtime/registry.cpp)
 target_compile_definitions(mlt_unit_tests PRIVATE MLT_EXPECTED_VERSION="${PROJECT_VERSION}")
 target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_exit_gate mlt_iat_patch
-  mlt_pipe_write mlt_report_snapshot mlt_stack_walk mlt_stub_patch mlt_watch_core
+  mlt_loaded_modules mlt_pipe_write mlt_report_snapshot mlt_stack_walk mlt_stub_patch mlt_watch_core
   mlt_compile_options GTest::gtest_main shell32 ws2_32)
 
 # Two DLLs that differ in one frame size and always load at the same address.
@@ -57,4 +59,4 @@ add_dependencies(mlt_unit_tests mlt)
 target_compile_definitions(small_frame_plugin PRIVATE FRAME_PADDING=256)
 target_compile_definitions(large_frame_plugin PRIVATE FRAME_PADDING=1024)
 
-gtest_discover_tests(mlt_unit_tests)
+gtest_discover_tests(mlt_unit_tests PROPERTIES TIMEOUT 60)
