@@ -1,0 +1,16 @@
+# Runs the command after "--" and passes only when it exits with expected_exit_code.
+# The command writes straight to the output of the test, so its pass regex sees nothing else.
+set(command "")
+set(is_command FALSE)
+math(EXPR last_index "${CMAKE_ARGC} - 1")
+foreach(index RANGE ${last_index})
+  if(is_command)
+    list(APPEND command "${CMAKE_ARGV${index}}")
+  elseif(CMAKE_ARGV${index} STREQUAL "--")
+    set(is_command TRUE)
+  endif()
+endforeach()
+execute_process(COMMAND ${command} RESULT_VARIABLE exit_code)
+if(NOT exit_code STREQUAL expected_exit_code)
+  message(FATAL_ERROR "the program exited with '${exit_code}', not '${expected_exit_code}'")
+endif()

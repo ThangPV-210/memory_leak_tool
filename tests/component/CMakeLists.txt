@@ -13,6 +13,21 @@ function(use_static_crt target)
   target_link_options(${target} PRIVATE /IGNORE:4098)
 endfunction()
 
+# Adds a test that runs an exe target and fails unless it exits with 0.
+# Use it in place of add_test, because a pass regex makes CTest ignore the exit code.
+function(add_exe_test)
+  cmake_parse_arguments(PARSE_ARGV 0 test "" "NAME" "COMMAND;CONFIGURATIONS")
+  if(test_CONFIGURATIONS)
+    list(PREPEND test_CONFIGURATIONS CONFIGURATIONS)
+  endif()
+  list(POP_FRONT test_COMMAND target)
+  add_test(NAME ${test_NAME}
+    COMMAND ${CMAKE_COMMAND} -Dexpected_exit_code=0
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_exit_code.cmake
+            -- $<TARGET_FILE:${target}> ${test_COMMAND}
+    ${test_CONFIGURATIONS})
+endfunction()
+
 # Builds a scenario exe linked to mlt and passes when its output matches PASS_REGEX.
 # Write [(] instead of \\( in regexes; \\( does not survive the trip into CTest.
 # Write [;] for a semicolon; a plain one splits the regex and any one part then passes the test.
@@ -30,11 +45,8 @@ function(add_mlt_scenario name)
 
   set(fail_regex "SCENARIO FAIL")
   list(APPEND fail_regex ${scenario_FAIL_REGEX})
-  if(scenario_CONFIGURATIONS)
-    add_test(NAME component.${name} COMMAND ${target} CONFIGURATIONS ${scenario_CONFIGURATIONS})
-  else()
-    add_test(NAME component.${name} COMMAND ${target})
-  endif()
+  add_exe_test(NAME component.${name} COMMAND ${target}
+    CONFIGURATIONS ${scenario_CONFIGURATIONS})
   set_tests_properties(component.${name} PROPERTIES
     PASS_REGULAR_EXPRESSION "${scenario_PASS_REGEX}"
     FAIL_REGULAR_EXPRESSION "${fail_regex}")
@@ -184,7 +196,7 @@ target_link_libraries(scenario_watch_app PRIVATE mlt::mlt mlt_compile_options)
 use_lock_holder(scenario_watch_app)
 keep_pdb(scenario_watch_app)
 function(add_watch_test name app_mode app_ms pass_regex)
-  add_test(NAME component.watch_${name}
+  add_exe_test(NAME component.watch_${name}
     COMMAND watch_host ${name} $<TARGET_FILE:scenario_watch_app> ${app_mode} ${app_ms})
   # A pass regex makes CTest ignore the exit code, but HOST OK comes last and only without a failure.
   set_tests_properties(component.watch_${name} PROPERTIES TIMEOUT 120
@@ -210,7 +222,7 @@ add_watch_test(last_thread_stuck last_thread 1500 "${watch_last_thread_report}")
 add_executable(scenario_watch_no_memory watch_no_memory.cpp)
 target_link_libraries(scenario_watch_no_memory PRIVATE mlt::mlt mlt_compile_options)
 foreach(frame hello scan)
-  add_test(NAME component.watch_no_memory_${frame}
+  add_exe_test(NAME component.watch_no_memory_${frame}
     COMMAND watch_host no_memory_${frame} $<TARGET_FILE:scenario_watch_no_memory> ${frame})
   set_tests_properties(component.watch_no_memory_${frame} PROPERTIES
     PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] active: .* 24 bytes in 1 blocks .*\nSummary: [^\n]*\nHOST OK\n"
@@ -235,7 +247,7 @@ foreach(way return exit ExitThread)
     # Lasts half a minute, see program_threads.h.
     set(round_count 1)
   endif()
-  add_test(NAME component.watch_thread_local_${way}
+  add_exe_test(NAME component.watch_thread_local_${way}
     COMMAND watch_host no_leak_${round_count} $<TARGET_FILE:scenario_watch_thread_local${suffix}> ${way})
   set_tests_properties(component.watch_thread_local_${way} PROPERTIES TIMEOUT 180
     PASS_REGULAR_EXPRESSION "${round_count} runs, 0 without a whole report\nHOST OK\n"
@@ -246,16 +258,16 @@ add_executable(scenario_watch_exit watch_exit.cpp)
 target_link_libraries(scenario_watch_exit PRIVATE global_plugin mlt::mlt mlt_compile_options winmm)
 keep_pdb(scenario_watch_exit)
 foreach(way return exit _exit ExitProcess)
-  add_test(NAME component.watch_exit_by_${way}
+  add_exe_test(NAME component.watch_exit_by_${way}
     COMMAND watch_host 50 $<TARGET_FILE:scenario_watch_exit> ${way})
   set_tests_properties(component.watch_exit_by_${way} PROPERTIES
     PASS_REGULAR_EXPRESSION "50 runs, 0 without a whole report\nHOST OK\n"
     FAIL_REGULAR_EXPRESSION "HOST FAIL")
 endforeach()
-add_test(NAME component.watch_not_requested COMMAND scenario_watch_app unwatched)
+add_exe_test(NAME component.watch_not_requested COMMAND scenario_watch_app unwatched)
 set_tests_properties(component.watch_not_requested PROPERTIES
   PASS_REGULAR_EXPRESSION "^${watch_app_report}$" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
-add_test(NAME component.watch_no_pipe COMMAND scenario_watch_app unwatched)
+add_exe_test(NAME component.watch_no_pipe COMMAND scenario_watch_app unwatched)
 set_tests_properties(component.watch_no_pipe PROPERTIES
   ENVIRONMENT "MLT_WATCH_PIPE=mlt_watch_test_without_pipe"
   PASS_REGULAR_EXPRESSION "^[[]mlt[]] cannot reach mlt_watch, so it does not follow this program\n${watch_app_report}$"
@@ -267,7 +279,7 @@ add_test(NAME component.watch_file_name
 set_tests_properties(component.watch_file_name PROPERTIES
   PASS_REGULAR_EXPRESSION "FILE OK\n$" FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
 # mlt.dll is loaded at runtime here, so nothing starts the thread for mlt_watch.
-add_test(NAME component.watch_late_load COMMAND scenario_dynamic_unload)
+add_exe_test(NAME component.watch_late_load COMMAND scenario_dynamic_unload)
 set_tests_properties(component.watch_late_load PROPERTIES
   ENVIRONMENT "MLT_WATCH_PIPE=mlt_watch_test_without_pipe"
   PASS_REGULAR_EXPRESSION "^[[]mlt[]] mlt_watch cannot follow this program: the exe must link mlt and load mlt.dll when it starts\n(.*\n)?SCENARIO OK\n.*\nSummary: "
@@ -386,9 +398,9 @@ add_mlt_watch_test(bad_option EXIT_CODE 125 COMMAND --interval 0 ${growth_app}
   EXPECTED "[[]mlt watch[]] error: invalid value '0' for --interval\nusage: ")
 add_executable(watch_killer watch_killer.cpp)
 target_link_libraries(watch_killer PRIVATE mlt_compile_options)
-add_test(NAME component.mlt_watch_killed
+add_exe_test(NAME component.mlt_watch_killed
   COMMAND watch_killer kill $<TARGET_FILE:mlt_watch> $<TARGET_FILE:scenario_watch_app>)
-add_test(NAME component.mlt_watch_interrupted
+add_exe_test(NAME component.mlt_watch_interrupted
   COMMAND watch_killer interrupt $<TARGET_FILE:mlt_watch> $<TARGET_FILE:scenario_watch_app>)
 set_tests_properties(component.mlt_watch_killed component.mlt_watch_interrupted PROPERTIES
   PASS_REGULAR_EXPRESSION "KILLER OK" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;KILLER FAIL")
@@ -456,7 +468,7 @@ set_tests_properties(component.large_snapshot_exit PROPERTIES TIMEOUT 60
 
 # The late report is formatted in memory first; it has no size limit and does without the memory.
 foreach(argument large_late_report little_memory)
-  add_test(NAME component.${argument}_exit COMMAND scenario_orphan_lock_exit ${argument})
+  add_exe_test(NAME component.${argument}_exit COMMAND scenario_orphan_lock_exit ${argument})
 endforeach()
 set_tests_properties(component.large_late_report_exit component.little_memory_exit PROPERTIES
   TIMEOUT 60 ENVIRONMENT "MLT_OPTIONS=max_groups=0"
@@ -464,7 +476,7 @@ set_tests_properties(component.large_late_report_exit component.little_memory_ex
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;snapshot;Summary: .*Summary: ")
 # _exit takes a snapshot with every thread alive, but must not wait for a suspended one.
 foreach(lock depot shard)
-  add_test(NAME component.suspended_${lock}_lock_exit
+  add_exe_test(NAME component.suspended_${lock}_lock_exit
     COMMAND scenario_orphan_lock_exit ${lock} _exit)
   set_tests_properties(component.suspended_${lock}_lock_exit PROPERTIES TIMEOUT 60
     PASS_REGULAR_EXPRESSION "[[]mlt[]] exit report skipped: a thread did not release an mlt lock in time\n"
@@ -545,7 +557,7 @@ set_tests_properties(component.stuck_thread_exit PROPERTIES TIMEOUT 30
   PASS_REGULAR_EXPRESSION "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}stuck_thread_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: "
   FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report skipped;$<IF:${is_debug},exit report waits,printing a snapshot;48 B each>")
 # Without leaks the msbuild snapshot is empty, which is not a skipped report.
-add_test(NAME component.stuck_no_leak COMMAND scenario_stuck_thread_exit no_leak)
+add_exe_test(NAME component.stuck_no_leak COMMAND scenario_stuck_thread_exit no_leak)
 set_tests_properties(component.stuck_no_leak PROPERTIES TIMEOUT 30
   ENVIRONMENT "MLT_OPTIONS=report=msbuild"
   PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] $<IF:${is_debug},a thread is still inside a CRT call after 1 second[;] no leaks in the snapshot ,exit report waits for 1 DLL>[^\n]*\n$"
@@ -852,7 +864,7 @@ add_mlt_scenario(static_crt_msbuild SOURCES single_leak.cpp STATIC_CRT
   ENVIRONMENT "MLT_OPTIONS=report=msbuild"
   PASS_REGEX "^${static_crt_leak_lines}(crt: 1 blocks, 32 bytes\n)?SCENARIO OK\n${static_crt_leak_lines}$")
 # With crt_blocks=1 they are listed as notes, which MSBuild does not count.
-add_test(NAME component.static_crt_listed COMMAND scenario_static_crt_leak)
+add_exe_test(NAME component.static_crt_listed COMMAND scenario_static_crt_leak)
 set_tests_properties(component.static_crt_listed PROPERTIES
   ENVIRONMENT "MLT_OPTIONS=crt_blocks=1"
   PASS_REGULAR_EXPRESSION "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}single_leak.cpp[(]5[)]: warning MLT001: 32 bytes [^\n]*\n[^\n]*\n[^\n]*: note: [0-9,]+ bytes in [0-9,]+ blocks [(][^\n]*[)][;] held by the C runtime\n.*\n[[]mlt[]] [0-9,]+ blocks, [0-9,]+ bytes are held by the C runtime[;] listed above as notes\nSummary: 32 bytes leaked"
@@ -950,7 +962,7 @@ add_owners_test(owners_wrong_pdb static_crt_owners.cpp no_pdb
   LINK_OPTIONS /PDBALTPATH:$<TARGET_PDB_FILE:scenario_static_crt_empty>)
 unsure_warning(warning scenario_static_crt_owners_no_pdb.exe "has no matching PDB")
 by_config(warning "" "${warning}")
-add_test(NAME component.static_crt_no_pdb_warning COMMAND scenario_static_crt_owners_no_pdb)
+add_exe_test(NAME component.static_crt_no_pdb_warning COMMAND scenario_static_crt_owners_no_pdb)
 set_tests_properties(component.static_crt_no_pdb_warning PROPERTIES
   PASS_REGULAR_EXPRESSION "active: [^\n]*\n${warning}==== mlt: "
   FAIL_REGULAR_EXPRESSION "incomplete;$<IF:${is_debug},MLT005,MLT005.*MLT005>")
@@ -971,7 +983,7 @@ keep_pdb(scenario_static_crt_debug_flags)
 set(flags_report_untracked "1 leak groups, 1 blocks, 100 bytes ====${location}static_crt_debug_flags.cpp[(]20[)]: ")
 set(flags_report_delayed_free "0 leak groups, 0 blocks, 0 bytes ====\n")
 foreach(flags untracked delayed_free)
-  add_test(NAME component.static_crt_${flags} COMMAND scenario_static_crt_debug_flags ${flags}
+  add_exe_test(NAME component.static_crt_${flags} COMMAND scenario_static_crt_debug_flags ${flags}
     CONFIGURATIONS Debug)
   set_tests_properties(component.static_crt_${flags} PROPERTIES
     PASS_REGULAR_EXPRESSION "SCENARIO OK\n.*==== mlt: ${flags_report_${flags}}"
@@ -987,7 +999,7 @@ target_compile_definitions(scenario_static_crt_acg PRIVATE PLUGIN_NAME=L"static_
 target_link_libraries(scenario_static_crt_acg PRIVATE mlt_compile_options)
 target_include_directories(scenario_static_crt_acg PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_dependencies(scenario_static_crt_acg mlt static_unload_plugin)
-add_test(NAME component.static_crt_acg COMMAND scenario_static_crt_acg)
+add_exe_test(NAME component.static_crt_acg COMMAND scenario_static_crt_acg)
 set_tests_properties(component.static_crt_acg PROPERTIES
   PASS_REGULAR_EXPRESSION "[[]mlt[]] could not hook [^\n]*static_unload_plugin[.]dll\n.*mlt : warning MLT005: [A-Za-z]:[^\n]*[\\/]static_unload_plugin.dll appears to link the C runtime statically [(]/MT or /MTd[)] and could not be hooked[;] its leaks are missing, so this report is incomplete\n==== mlt: [^\n]* bytes [(]incomplete[)] ====\n.*Summary: [^\n]*[;] incomplete: 1 modules not tracked\n$"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
@@ -995,7 +1007,7 @@ set_tests_properties(component.static_crt_acg PROPERTIES
 add_executable(scenario_hidden_imports hidden_imports.cpp)
 target_link_libraries(scenario_hidden_imports PRIVATE mlt_compile_options)
 add_dependencies(scenario_hidden_imports mlt static_crt_leak_plugin)
-add_test(NAME component.static_crt_hidden_imports COMMAND scenario_hidden_imports)
+add_exe_test(NAME component.static_crt_hidden_imports COMMAND scenario_hidden_imports)
 set_tests_properties(component.static_crt_hidden_imports PROPERTIES
   PASS_REGULAR_EXPRESSION "SCENARIO OK\n.*==== mlt: 0 leak groups, 0 blocks, 0 bytes ====\n"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT005;incomplete")
@@ -1041,7 +1053,7 @@ add_custom_command(TARGET scenario_shared_crt_kinds POST_BUILD
           $<TARGET_FILE_DIR:scenario_shared_crt_kinds>/app_local_crt.dll)
 foreach(hook_system_modules 0 1)
   set(test_name component.shared_crt_kinds_system_${hook_system_modules})
-  add_test(NAME ${test_name} COMMAND scenario_shared_crt_kinds)
+  add_exe_test(NAME ${test_name} COMMAND scenario_shared_crt_kinds)
   set_tests_properties(${test_name} PROPERTIES
     ENVIRONMENT "MLT_OPTIONS=hook_system_modules=${hook_system_modules}"
     PASS_REGULAR_EXPRESSION "SCENARIO OK\n.*==== mlt: [^\n]* bytes ====\n(.*\n)?Summary: [^\n]* allocations\n$"
@@ -1052,7 +1064,7 @@ endforeach()
 add_executable(debugger_output debugger_output.cpp)
 target_link_libraries(debugger_output PRIVATE mlt_compile_options)
 function(add_debugger_test name target options pass_regex)
-  add_test(NAME component.${name} COMMAND debugger_output $<TARGET_FILE:${target}>)
+  add_exe_test(NAME component.${name} COMMAND debugger_output $<TARGET_FILE:${target}>)
   set_tests_properties(component.${name} PROPERTIES TIMEOUT 60
     ENVIRONMENT "MLT_OPTIONS=${options}"
     PASS_REGULAR_EXPRESSION "${pass_regex}"
@@ -1083,20 +1095,20 @@ set(certain_errors "active: [^\n]*\n${mismatch_notice}==== mlt: 1 leak groups, 1
 add_mlt_scenario(late_dll SOURCES late_dll.cpp LIBRARIES mlt::new
   PASS_REGEX "${certain_errors}")
 add_dependencies(scenario_late_dll late_plugin)
-add_test(NAME component.late_dll_unloaded COMMAND scenario_late_dll unload)
+add_exe_test(NAME component.late_dll_unloaded COMMAND scenario_late_dll unload)
 # Without stacks the DLL must still be noticed.
-add_test(NAME component.late_dll_no_stack COMMAND scenario_late_dll)
+add_exe_test(NAME component.late_dll_no_stack COMMAND scenario_late_dll)
 set_tests_properties(component.late_dll_no_stack PROPERTIES ENVIRONMENT "MLT_OPTIONS=stack_depth=0")
 set_tests_properties(component.late_dll_unloaded component.late_dll_no_stack PROPERTIES
   PASS_REGULAR_EXPRESSION "${certain_errors}"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
 # The notice is not a diagnostic, but msbuild reports need it as well.
-add_test(NAME component.late_dll_msbuild COMMAND scenario_late_dll)
+add_exe_test(NAME component.late_dll_msbuild COMMAND scenario_late_dll)
 set_tests_properties(component.late_dll_msbuild PROPERTIES ENVIRONMENT "MLT_OPTIONS=report=msbuild"
   PASS_REGULAR_EXPRESSION "\n${mismatch_notice}[A-Za-z]:[^\n]*: warning MLT001: .*SCENARIO OK\n${mismatch_notice}[A-Za-z]:"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;====")
 # The snapshot of a debug build and the late report of a release build carry the notice too.
-add_test(NAME component.stuck_late_dll COMMAND scenario_stuck_thread_exit late_dll)
+add_exe_test(NAME component.stuck_late_dll COMMAND scenario_stuck_thread_exit late_dll)
 add_dependencies(scenario_stuck_thread_exit late_plugin)
 set_tests_properties(component.stuck_late_dll PROPERTIES TIMEOUT 30
   PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] $<IF:${is_debug},a thread is still inside a CRT call after 1 second[;] printing a snapshot,exit report waits for 1 DLL>[^\n]*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}==== mlt: 0 leak groups"
@@ -1129,7 +1141,7 @@ add_mlt_scenario(heap_destroy SOURCES heap_destroy.cpp PASS_REGEX "${heap_destro
 add_mlt_scenario(heap_api_set_destroy SOURCES heap_destroy.cpp LIBRARIES OneCore_apiset.lib
   PASS_REGEX "${heap_destroy_regex}")
 # HeapDestroy then runs the hook of kernelbase inside the hook of the exe.
-add_test(NAME component.heap_destroy_system COMMAND scenario_heap_destroy)
+add_exe_test(NAME component.heap_destroy_system COMMAND scenario_heap_destroy)
 set_tests_properties(component.heap_destroy_system PROPERTIES TIMEOUT 60
   ENVIRONMENT "MLT_OPTIONS=hook_system_modules=1"
   PASS_REGULAR_EXPRESSION "${heap_destroy_regex}"
@@ -1168,7 +1180,7 @@ add_mlt_scenario(heap_nested_call SOURCES heap_nested_call.cpp
 add_mlt_scenario(heap_once SOURCES heap_once.cpp LIBRARIES ole32.lib
   PASS_REGEX "==== mlt: 2 leak groups, 2 blocks, 3,579 bytes ====\n.*heap_once.cpp[(]14[)] main\n.*heap_once.cpp[(]13[)] main\n.*SCENARIO OK")
 # With Windows modules hooked too, malloc reaches the hooks of ucrtbase's own HeapAlloc import.
-add_test(NAME component.heap_once_system COMMAND scenario_heap_once)
+add_exe_test(NAME component.heap_once_system COMMAND scenario_heap_once)
 set_tests_properties(component.heap_once_system PROPERTIES TIMEOUT 60
   ENVIRONMENT "MLT_OPTIONS=hook_system_modules=1:max_groups=0"
   PASS_REGULAR_EXPRESSION "heap_once.cpp[(]14[)]: warning MLT001: 2,345 bytes in 1 blocks .*heap_once.cpp[(]13[)]: warning MLT001: 1,234 bytes in 1 blocks .*SCENARIO OK"
@@ -1196,15 +1208,15 @@ add_mlt_scenario(heap_failed_calls SOURCES heap_failed_calls.cpp
 # The block of a heap whose end mlt missed stays listed; the malloc block shows that hooks still work.
 add_mlt_scenario(heap_destroy_raise SOURCES heap_destroy_raise.cpp LIBRARIES windows_plugin
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n.*SCENARIO OK")
-add_test(NAME component.heap_destroy_raise_dead COMMAND scenario_heap_destroy_raise dead)
+add_exe_test(NAME component.heap_destroy_raise_dead COMMAND scenario_heap_destroy_raise dead)
 set_tests_properties(component.heap_destroy_raise_dead PROPERTIES
   PASS_REGULAR_EXPRESSION "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n.*SCENARIO OK"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
-add_test(NAME component.heap_destroy_raise_unseen COMMAND scenario_heap_destroy_raise unseen)
+add_exe_test(NAME component.heap_destroy_raise_unseen COMMAND scenario_heap_destroy_raise unseen)
 set_tests_properties(component.heap_destroy_raise_unseen PROPERTIES
   PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 72 bytes ====\n.*SCENARIO OK"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
-add_test(NAME component.heap_destroy_raise_windows_dll
+add_exe_test(NAME component.heap_destroy_raise_windows_dll
   COMMAND scenario_heap_destroy_raise unseen windows_dll)
 set_tests_properties(component.heap_destroy_raise_windows_dll PROPERTIES
   PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 72 bytes ====\n.*SCENARIO OK"
@@ -1226,13 +1238,13 @@ set(loader_lock_exit_report "==== mlt: 1 leak groups, 1 blocks, 40 bytes ====${l
 add_mlt_scenario(loader_lock_exit SOURCES loader_lock_exit.cpp
   PASS_REGEX "${loader_lock_exit_report}" FAIL_REGEX "report has no symbols")
 # CRT frames below exit do not mean that the CRT holds its exit lock.
-add_test(NAME component.exit_in_crt_callback COMMAND scenario_loader_lock_exit crt_callbacks)
+add_exe_test(NAME component.exit_in_crt_callback COMMAND scenario_loader_lock_exit crt_callbacks)
 set_tests_properties(component.exit_in_crt_callback PROPERTIES
   PASS_REGULAR_EXPRESSION "${loader_lock_exit_report}"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;report has no symbols")
-add_test(NAME component.unhooked_exit COMMAND scenario_loader_lock_exit unhooked)
+add_exe_test(NAME component.unhooked_exit COMMAND scenario_loader_lock_exit unhooked)
 # The second exit has a hook, but it runs while the CRT holds its exit lock for the first.
-add_test(NAME component.exit_in_atexit COMMAND scenario_loader_lock_exit nested)
+add_exe_test(NAME component.exit_in_atexit COMMAND scenario_loader_lock_exit nested)
 set(loader_lock_raw_report "[[]mlt[]] active: .*\n40 bytes in 1 blocks [(]40 B each[)]\n    scenario_loader_lock_exit.exe[+]0x.*\nSummary: [^\n]*\nSCENARIO OK\n")
 set_tests_properties(component.unhooked_exit PROPERTIES
   PASS_REGULAR_EXPRESSION "^${no_symbols_notice}${loader_lock_raw_report}"
@@ -1248,7 +1260,7 @@ set(exit_handlers_notice_own_table "${in_handler_notice}")
 set(exit_handlers_notice_quick_exit "${in_handler_notice}")
 set(exit_handlers_notice_cexit "${no_symbols_notice}")
 foreach(way own_table quick_exit cexit)
-  add_test(NAME component.exit_handlers_${way} COMMAND scenario_exit_handlers ${way})
+  add_exe_test(NAME component.exit_handlers_${way} COMMAND scenario_exit_handlers ${way})
   set_tests_properties(component.exit_handlers_${way} PROPERTIES TIMEOUT 30
     PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${exit_handlers_notice_${way}}[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [^\n]*\n    scenario_exit_handlers.exe[+]0x[^\n]*\nSummary: [^\n]*\n$")
 endforeach()
@@ -1267,7 +1279,7 @@ add_executable(scenario_module_list_error module_list_error.cpp)
 target_link_libraries(scenario_module_list_error PRIVATE mlt::mlt mlt_compile_options)
 keep_pdb(scenario_module_list_error)
 foreach(failures 19 20)
-  add_test(NAME component.module_list_error_${failures}
+  add_exe_test(NAME component.module_list_error_${failures}
     COMMAND scenario_module_list_error ${failures})
 endforeach()
 set_tests_properties(component.module_list_error_19 PROPERTIES
@@ -1397,7 +1409,8 @@ add_mlt_scenario(windows_dll_late_lock SOURCES windows_dll_late_lock.cpp
   FAIL_REGEX "exit report skipped" "MLT00[2-9]: ")
 use_lock_holder(scenario_windows_dll_late_lock)
 # The same thread runs on afterwards, but its old entries no longer touch the records.
-add_test(NAME component.windows_dll_late_lock_resumed COMMAND scenario_windows_dll_late_lock resume)
+add_exe_test(NAME component.windows_dll_late_lock_resumed
+  COMMAND scenario_windows_dll_late_lock resume)
 set_tests_properties(component.windows_dll_late_lock_resumed PROPERTIES
   PASS_REGULAR_EXPRESSION "resumed\n[[]mlt[]] active: .* 200,000 bytes in 1 blocks .*${late_lock_notice}Summary: "
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;printing a snapshot;MLT00[2-9]: ")
@@ -1418,13 +1431,13 @@ target_link_libraries(scenario_windows_dll_end_no_object PRIVATE windows_plugin 
 keep_pdb(scenario_windows_dll_end_no_object)
 use_lock_holder(scenario_windows_dll_end_no_object)
 foreach(end return exit)
-  add_test(NAME component.windows_dll_end_${end}
+  add_exe_test(NAME component.windows_dll_end_${end}
     COMMAND scenario_windows_dll_end_no_object ${end})
   set_tests_properties(component.windows_dll_end_${end} PROPERTIES TIMEOUT 60
     PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] no exit hook in the exe[;] report has no symbols\n[[]mlt[]] active: .*24 bytes in 1 blocks "
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;printing a snapshot;exit report skipped;provisional")
 endforeach()
-add_test(NAME component.watch_no_exit_object COMMAND scenario_windows_dll_end_no_object return)
+add_exe_test(NAME component.watch_no_exit_object COMMAND scenario_windows_dll_end_no_object return)
 set_tests_properties(component.watch_no_exit_object PROPERTIES TIMEOUT 60
   ENVIRONMENT "MLT_WATCH_PIPE=mlt_watch_test_without_pipe"
   PASS_REGULAR_EXPRESSION "^[[]mlt[]] mlt_watch cannot follow this program: the exe must link mlt and load mlt.dll when it starts\nSCENARIO OK\n"
@@ -1531,9 +1544,9 @@ add_trapped_exit_test(in_report trapped_exit "return$<SEMICOLON>no_lock$<SEMICOL
 set_property(TEST component.trapped_in_report PROPERTY
   FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;Summary: .*Summary: ")
 # A debugger gets the notice too, then the leaks that the DLL was about to free.
-add_test(NAME component.trapped_debugger
+add_exe_test(NAME component.trapped_debugger
   COMMAND debugger_output $<TARGET_FILE:scenario_trapped_exit> return)
-add_test(NAME component.trapped_debugger_cut
+add_exe_test(NAME component.trapped_debugger_cut
   COMMAND debugger_output $<TARGET_FILE:scenario_trapped_exit> return many_leaks)
 set_tests_properties(component.trapped_debugger PROPERTIES
   ENVIRONMENT "MLT_OPTIONS=debugger_output=1"
@@ -1556,7 +1569,7 @@ add_executable(scenario_late_detach_exit late_detach_exit.cpp)
 target_link_libraries(scenario_late_detach_exit PRIVATE late_detach_plugin mlt::mlt global_plugin
   mlt_compile_options)
 foreach(end return ExitProcess)
-  add_test(NAME component.late_detach_${end} COMMAND scenario_late_detach_exit ${end})
+  add_exe_test(NAME component.late_detach_${end} COMMAND scenario_late_detach_exit ${end})
   set_tests_properties(component.late_detach_${end} PROPERTIES TIMEOUT 30
     PASS_REGULAR_EXPRESSION "\nSummary: [^\n]*\nlate plugin waits\n$"
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;provisional;ended the process;Summary: .*Summary: ")
@@ -1619,7 +1632,7 @@ foreach(work setlocale printf allocate)
   if(work STREQUAL "printf")
     set(expected "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====")
   endif()
-  add_test(NAME component.static_crt_busy_${work}
+  add_exe_test(NAME component.static_crt_busy_${work}
     COMMAND repeat_exit 5 1500 "${expected}"
             $<TARGET_FILE:scenario_static_crt_busy_exit> ${work}
     CONFIGURATIONS ${configurations})
@@ -1633,7 +1646,7 @@ foreach(work setlocale printf allocate)
     ENVIRONMENT "MLT_OPTIONS=max_groups=0")
   # The check must still see a leak too many or too few.
   foreach(fault extra_leak no_plugin_leak no_exe_leak)
-    add_test(NAME component.static_crt_busy_${work}_${fault}
+    add_exe_test(NAME component.static_crt_busy_${work}_${fault}
       COMMAND repeat_exit 5 1500 "${expected}"
               $<TARGET_FILE:scenario_static_crt_busy_exit> ${work} ${fault}
       CONFIGURATIONS ${configurations})
@@ -1644,7 +1657,7 @@ foreach(work setlocale printf allocate)
 endforeach()
 # Only the number of reports with a held block tells whether mlt still sees what the thread frees and
 # resizes during the exit. That takes many runs, so their time is left to the test above.
-add_test(NAME component.static_crt_busy_allocate_rate
+add_exe_test(NAME component.static_crt_busy_allocate_rate
   COMMAND repeat_exit 60 15000 busy_rate $<TARGET_FILE:scenario_static_crt_busy_exit> allocate)
 set_tests_properties(component.static_crt_busy_allocate_rate PROPERTIES TIMEOUT 90
   ENVIRONMENT "MLT_OPTIONS=max_groups=0"
@@ -1653,7 +1666,7 @@ set_tests_properties(component.static_crt_busy_allocate_rate PROPERTIES TIMEOUT 
 # Any CRT frees the stream at exit while the thread still prints, with or without mlt.
 set_tests_properties(component.static_crt_busy_printf PROPERTIES
   ENVIRONMENT "REPEAT_EXIT_CRT_CRASHES=1")
-add_test(NAME component.expand_during_exit
+add_exe_test(NAME component.expand_during_exit
   COMMAND repeat_exit 10 15000 "${expanded_block_header}"
           $<TARGET_FILE:scenario_expand_during_report> exit)
 set_tests_properties(component.expand_during_exit PROPERTIES TIMEOUT 90
@@ -1669,7 +1682,7 @@ foreach(scenario static_crt_busy_exit windows_dll_end_process)
   use_static_crt(${target})
   keep_pdb(${target})
 endforeach()
-add_test(NAME component.static_crt_end_busy
+add_exe_test(NAME component.static_crt_end_busy
   COMMAND repeat_exit 5 1000 "24 bytes in 1 blocks (24 B each)"
           $<TARGET_FILE:scenario_static_crt_busy_exit_no_object_mt> allocate)
 set_tests_properties(component.static_crt_end_busy PROPERTIES TIMEOUT 90
@@ -1685,7 +1698,7 @@ add_mlt_scenario(static_crt_closing SOURCES static_crt_closing.cpp LIBRARIES sta
 # The lock holder knows a block by the address that malloc returns, so not in a debug CRT.
 use_lock_holder(scenario_windows_dll_end_process_no_object_mt)
 foreach(end return exit)
-  add_test(NAME component.static_crt_end_${end}
+  add_exe_test(NAME component.static_crt_end_${end}
     COMMAND scenario_windows_dll_end_process_no_object_mt ${end}
     CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
   set_tests_properties(component.static_crt_end_${end} PROPERTIES TIMEOUT 60
@@ -1705,13 +1718,13 @@ foreach(arguments "shard;destructor;malloc" "shard;destructor;free" "shard;destr
         "shard;atexit;malloc" "shard;atexit;free" "shard;atexit;windows_free"
         "shard;loader_lock;free" "depot;destructor;malloc" "shard;destructor;free;resume")
   list(JOIN arguments "_" name)
-  add_test(NAME component.suspended_${name} COMMAND scenario_suspended_lock_exit ${arguments})
+  add_exe_test(NAME component.suspended_${name} COMMAND scenario_suspended_lock_exit ${arguments})
   set_tests_properties(component.suspended_${name} PROPERTIES TIMEOUT 60
     PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${held_lock_snapshot}"
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;MLT00[2-9]: ;Summary: .*Summary: ")
 endforeach()
 foreach(lock shard depot)
-  add_test(NAME component.suspended_${lock}_late_report
+  add_exe_test(NAME component.suspended_${lock}_late_report
     COMMAND scenario_suspended_lock_exit ${lock} destructor report)
   set_tests_properties(component.suspended_${lock}_late_report PROPERTIES TIMEOUT 60
     PASS_REGULAR_EXPRESSION "^[[]mlt[]] report skipped: a thread did not release an mlt lock in time\nSCENARIO OK\n${held_lock_snapshot}"
@@ -1739,7 +1752,7 @@ foreach(arguments "exit;shard;return;malloc" "exit;shard;return;free" "exit;depo
         "no_object;shard;return;free")
   list(POP_FRONT arguments exe)
   list(JOIN arguments "_" name)
-  add_test(NAME component.suspended_${exe}_${name}
+  add_exe_test(NAME component.suspended_${exe}_${name}
     COMMAND scenario_suspended_lock_${exe} ${arguments})
   set_tests_properties(component.suspended_${exe}_${name} PROPERTIES TIMEOUT 60
     PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] exit report skipped: a thread did not release an mlt lock in time\n$"
@@ -1747,14 +1760,14 @@ foreach(arguments "exit;shard;return;malloc" "exit;shard;return;free" "exit;depo
 endforeach()
 # Once mlt has given up, HeapDestroy must not wait for the lock of the heap table either.
 foreach(exe exit no_dll)
-  add_test(NAME component.suspended_${exe}_shard_return_heap
+  add_exe_test(NAME component.suspended_${exe}_shard_return_heap
     COMMAND scenario_suspended_lock_${exe} shard return heap)
   set_tests_properties(component.suspended_${exe}_shard_return_heap PROPERTIES TIMEOUT 60
     PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] exit report skipped: a thread did not release an mlt lock in time\nheap destroyed\n$"
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;Summary: ")
 endforeach()
 # FreeLibrary prints the report that waited for the DLL while the lock is held for good.
-add_test(NAME component.suspended_unload COMMAND scenario_delay_load_exit stuck)
+add_exe_test(NAME component.suspended_unload COMMAND scenario_delay_load_exit stuck)
 set_tests_properties(component.suspended_unload PROPERTIES TIMEOUT 60
   PASS_REGULAR_EXPRESSION "^[[]mlt[]] a thread did not release an mlt lock in time[;] printing a snapshot [^\n]*\n.*${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*\nSummary: [^\n]*\nSCENARIO OK\n$"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;Summary: .*Summary: ")
@@ -1763,7 +1776,7 @@ add_mlt_scenario(busy_threads_exit SOURCES busy_threads_exit.cpp
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: .* 24 bytes in 1 blocks .*\nSummary: "
   FAIL_REGEX "report skipped" "printing a snapshot")
 use_lock_holder(scenario_busy_threads_exit)
-add_test(NAME component.busy_threads_exit_one_stack COMMAND scenario_busy_threads_exit one_stack)
+add_exe_test(NAME component.busy_threads_exit_one_stack COMMAND scenario_busy_threads_exit one_stack)
 set_tests_properties(component.busy_threads_exit_one_stack PROPERTIES
   PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] active: .* 24 bytes in 1 blocks .*\nSummary: "
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;report skipped;printing a snapshot")
@@ -1785,7 +1798,7 @@ foreach(suffix "" _dll)
     if(moment STREQUAL atexit)
       set(argument atexit)
     endif()
-    add_test(NAME ${name} COMMAND scenario_stuck_report_exit${suffix} ${argument})
+    add_exe_test(NAME ${name} COMMAND scenario_stuck_report_exit${suffix} ${argument})
     set_tests_properties(${name} PROPERTIES TIMEOUT 60
       PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] another thread did not finish mlt_report in time${no_symbols_end}([[]mlt[]] exit report waits for 1 DLL[^\n]*\n)?[[]mlt[]] active: .*\n24,000 bytes in 1 blocks [^\n]*\n    scenario_stuck_report_exit${suffix}.exe[+]0x.*\nSummary: "
       FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;printing a snapshot;Summary: .*Summary: ")
@@ -1895,3 +1908,14 @@ set_tests_properties(component.last_thread_in_hook PROPERTIES
 # Such a thread can also run beside others. Its blocks are not tracked, its frees are.
 add_mlt_scenario(thread_without_locals SOURCES thread_without_locals.cpp
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}thread_without_locals.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks ")
+
+# The wrapper scripts report a wrong exit code as a CMake Error, which must fail a test even when its
+# output matches the pass regex. The slowest test without a limit of its own takes 17 seconds.
+get_property(component_tests DIRECTORY PROPERTY TESTS)
+foreach(test IN LISTS component_tests)
+  set_property(TEST ${test} APPEND PROPERTY FAIL_REGULAR_EXPRESSION "CMake Error")
+  get_property(has_timeout TEST ${test} PROPERTY TIMEOUT SET)
+  if(NOT has_timeout)
+    set_tests_properties(${test} PROPERTIES TIMEOUT 120)
+  endif()
+endforeach()
