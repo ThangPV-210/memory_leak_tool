@@ -58,7 +58,7 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
 - **`_aligned_realloc` trong module `/MT` có thể hiện thành hai khối** nếu báo cáo in ra đúng lúc một thread đang gọi nó: khối
   mới đã cấp mà khối cũ chưa free, nên lúc đó cả hai đều đang sống.
 - **DLL của Windows free hoặc đổi cỡ khối của chương trình bằng `_o_free`, `_o_realloc` và các tên `_o_*` khác thì khối đó
-  bị báo leak giả.** Đây là các hàm riêng của `ucrtbase.dll` mà mlt chưa hook. Phần lớn DLL của Windows dùng CRT gọi các tên
+  bị báo leak giả.** Đây là các hàm riêng của `ucrtbase.dll` mà mlt chưa hook. Nhiều DLL của Windows gọi các tên
   này. Khối do chính DLL đó cấp thì không sao, vì mlt không theo dõi.
 - **Bản Debug: khối cấp với kiểu `_CRT_BLOCK` không được báo leak**, ví dụ `_malloc_dbg(n, _CRT_BLOCK, ...)`. STL dùng kiểu
   này cho dữ liệu locale (cả `std::locale::facet` của chương trình), và `_CrtDumpMemoryLeaks` cũng bỏ qua nó.
@@ -310,7 +310,9 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   `/MT` không bị giữ (xem bên dưới). Thread đang giữ loader lock (đang kết thúc, đang nạp hoặc gỡ DLL) được đi
   qua, vì `ExitProcess` cũng cần lock đó. Nếu code thoát phải chờ một thread đang bị giữ, process
   thoát chậm thêm tối đa 2 giây. Không có DLL người dùng, một thread `realloc` liên tục làm lúc thoát chậm thêm trung
-  bình 6 đến 12 ms, và một thread kẹt trong CRT làm chậm thêm 1 giây. Không có thread nào đang chạy thì không chậm thêm.
+  bình 6 đến 12 ms, ở exe `/MT` là khoảng 20 ms (Release) và 40 ms (Debug). Một thread kẹt trong CRT làm chậm thêm 1
+  giây; ở exe `/MT` thì chỉ khi thread kẹt ngay trong hàm heap của Windows. Không có thread nào đang chạy thì không
+  chậm thêm.
 - Vẫn có lock của mlt bị thread đã chết giữ, hoặc với debug CRT (`/MDd`) hết 1 giây mà còn thread kẹt
   trong CRT, thì báo cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng
   `printing a snapshot ...` ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác

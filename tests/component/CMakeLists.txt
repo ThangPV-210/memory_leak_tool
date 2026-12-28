@@ -1743,12 +1743,14 @@ endforeach()
 foreach(function realloc _recalloc _aligned_realloc _expand HeapReAlloc)
   set(expected "${expanded_block_header}")
   if(function STREQUAL "_aligned_realloc")
-    # A static CRT copies into a new block, so both may be alive.
-    set(expected "==== mlt: 1 leak groups, ")
+    # A static CRT copies into a new block, so both may be alive, in one group or in two.
+    set(expected "==== mlt: ")
   endif()
   add_resize_test(resize_during_exit_static_crt_${function} scenario_resize_during_exit_static_crt
     "${expected}" 10 ${function})
 endforeach()
+set_tests_properties(component.resize_during_exit_static_crt__aligned_realloc PROPERTIES
+  ENVIRONMENT "REPEAT_EXIT_REJECTED===== mlt: 0 leak groups")
 # The debug CRT may crash a thread that is inside _expand when it closes its heap, mlt or not.
 set_property(TEST component.resize_during_exit_static_crt__expand APPEND PROPERTY
   ENVIRONMENT "$<$<CONFIG:Debug>:REPEAT_EXIT_CRT_CRASHES=1>")
