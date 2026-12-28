@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "core/ptr_table.h"
+#include "core/stack_depot.h"
 #include "runtime/capture.h"
 #include "runtime/dll_notification.h"
 #include "runtime/exit_gate.h"
@@ -350,14 +351,7 @@ void* __cdecl hooked_expand(void* ptr, std::size_t size, Debug... debug) {
     const HookGuard guard;
     void* const resized = (real_crt[crt].*original)(ptr, size, debug...);
     if (resized != nullptr) {
-        // Or the record of a block that a Windows DLL freed late could pass for this one.
-        apply_late_drops();
-        core::AllocRecord record{};
-        // Replaced in one step, so no report misses the block.
-        if (find_block(ptr, record)) {
-            track_block(ptr, size, guard.entered() ? capture_stack() : record.stack_id, record.kind,
-                        record.heap_id);
-        }
+        update_resized(ptr, size, guard.entered() ? capture_stack() : core::invalid_stack_id);
     }
     return resized;
 }
@@ -569,7 +563,11 @@ void* __cdecl recalloc_moving_record(void* ptr, std::size_t count, std::size_t s
 // Never moves or frees the block, not even for size zero.
 template <std::size_t crt>
 void* __cdecl expand_resizing_record(void* ptr, std::size_t size) {
-    return resize_moving_record(ptr, size, false, [=] { return real_crt[crt].expand(ptr, size); });
+    void* const resized = real_crt[crt].expand(ptr, size);
+    if (resized != nullptr) {
+        note_resized_in_place(ptr, size);
+    }
+    return resized;
 }
 
 template <std::size_t crt>

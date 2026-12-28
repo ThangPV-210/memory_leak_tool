@@ -9,6 +9,7 @@
 
 // Usage: ROUNDS LONGEST_MS EXPECTED PROGRAM [ARGUMENT]. Every run ends in time, with one report and
 // exit code 0. Set REPEAT_EXIT_CRT_CRASHES for a program that its CRT crashes without mlt too.
+// Set REPEAT_EXIT_REJECTED to a text that no run may print.
 // Give "busy" for EXPECTED to check the report of static_crt_busy_exit; see busy_report.h.
 // With "busy_rate" few runs may list blocks of the killed thread.
 namespace {
@@ -45,6 +46,8 @@ int main(int argc, char** argv) {
         // Error reporting holds a crashed thread back, so the process could end before it shows.
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     }
+    char rejected[256] = "";
+    GetEnvironmentVariableA("REPEAT_EXIT_REJECTED", rejected, sizeof(rejected));
     int slow_runs = 0;
     int bad_exits = 0;
     int wrong_runs = 0;
@@ -95,7 +98,8 @@ int main(int argc, char** argv) {
             held_runs += report == mlt::test::BusyReport::with_held_blocks ? 1 : 0;
         }
         if (count(output, "\nSummary: ") != 1 || !is_expected ||
-            output.find("SCENARIO FAIL") != std::string::npos) {
+            output.find("SCENARIO FAIL") != std::string::npos ||
+            (rejected[0] != '\0' && output.find(rejected) != std::string::npos)) {
             ++wrong_runs;
             std::printf("%s\n", output.c_str());
         }

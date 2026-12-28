@@ -8,6 +8,9 @@
 #include <cstring>
 
 #include "scenario.h"
+#ifdef WITH_WINDOWS_PLUGIN
+#include "windows_plugin.h"
+#endif
 
 namespace {
 
@@ -23,6 +26,8 @@ HANDLE handler_entered = nullptr;
 
 void* resize_plain(void* block, std::size_t size) { return std::realloc(block, size); }
 
+void* resize_counted(void* block, std::size_t size) { return _recalloc(block, 1, size); }
+
 void* resize_aligned(void* block, std::size_t size) { return _aligned_realloc(block, size, 64); }
 
 void* resize_heap_block(void* block, std::size_t size) {
@@ -30,11 +35,39 @@ void* resize_heap_block(void* block, std::size_t size) {
     return block == nullptr ? HeapAlloc(heap, 0, size) : HeapReAlloc(heap, 0, block, size);
 }
 
-ResizeFn find_resize(const char* name) {
-    if (std::strcmp(name, "_aligned_realloc") == 0) {
-        return &resize_aligned;
+// Shrinks and grows inside the memory of the first block, which never moves.
+void* resize_in_place(void* block, std::size_t size) {
+    if (block == nullptr) {
+        return std::malloc(large_size);
     }
-    return std::strcmp(name, "HeapReAlloc") == 0 ? &resize_heap_block : &resize_plain;
+    const std::size_t new_size = size / 20;
+#ifdef WITH_WINDOWS_PLUGIN
+    windows_expand(block, new_size);
+#else
+    mlt::test::keep(_expand(block, new_size));
+#endif
+    return block;
+}
+
+struct NamedResize {
+    const char* name;
+    ResizeFn resize;
+};
+
+constexpr NamedResize named_resizes[] = {{"realloc", &resize_plain},
+                                         {"_recalloc", &resize_counted},
+                                         {"_aligned_realloc", &resize_aligned},
+                                         {"HeapReAlloc", &resize_heap_block},
+                                         {"_expand", &resize_in_place}};
+
+ResizeFn find_resize(const char* name) {
+    for (const NamedResize& entry : named_resizes) {
+        if (std::strcmp(name, entry.name) == 0) {
+            return entry.resize;
+        }
+    }
+    mlt::test::check(false, "the function is known");
+    return &resize_plain;
 }
 
 DWORD WINAPI resize_forever(void*) {

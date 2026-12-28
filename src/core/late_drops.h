@@ -49,6 +49,9 @@ public:
         return has_allocs_.load(std::memory_order_relaxed) && take_known_alloc(ptr);
     }
 
+    // True once a block got no record.
+    bool has_allocs() const { return has_allocs_.load(std::memory_order_relaxed); }
+
     // begin_resize returns null when the log is full.
     void add_free(const void* ptr);
     LateDrop* begin_resize(const void* ptr);

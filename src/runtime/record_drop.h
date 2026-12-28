@@ -34,6 +34,8 @@ void drop_record(const void* ptr);
 ResizedBlock begin_resize(const void* ptr);
 void end_resize(const ResizedBlock& old_block, const void* ptr, const void* moved,
                 std::size_t size);
+// Call after a resize that kept the address.
+void note_resized_in_place(const void* ptr, std::size_t size);
 
 // Makes the logged changes; tracked_ptr is the address about to get a new record, or null.
 void apply_open_late_drops(const void* tracked_ptr);

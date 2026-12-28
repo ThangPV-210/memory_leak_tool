@@ -834,7 +834,11 @@ set(expanded_block_header "==== mlt: 1 leak groups, 1 blocks, ")
 add_mlt_scenario(expand_during_report SOURCES expand_during_report.cpp
   PASS_REGEX "${expanded_block_header}[23]00 bytes ====${location}expand_during_report.cpp[(][0-9]+[)]: warning MLT001: .*SCENARIO OK"
   FAIL_REGEX "mlt: 0 leak groups" "MLT00[2-9]")
-set_tests_properties(component.expand_during_report PROPERTIES TIMEOUT 60)
+add_mlt_scenario(expand_during_report_static_crt SOURCES expand_during_report.cpp STATIC_CRT
+  PASS_REGEX "${expanded_block_header}[23]00 bytes ====${location}expand_during_report.cpp[(][0-9]+[)]: warning MLT001: .*SCENARIO OK"
+  FAIL_REGEX "mlt: 0 leak groups" "MLT00[2-9]")
+set_tests_properties(component.expand_during_report component.expand_during_report_static_crt
+  PROPERTIES TIMEOUT 60)
 
 # A text for each build type; the commas would split the generator expression.
 function(by_config out debug_text release_text)
@@ -907,6 +911,10 @@ starts_first_notice(first_notice static_crt_plugin.dll)
 set(false_leak "${location}global_plugin.cpp[(]17[)]: warning MLT001: 48 bytes in 1 blocks [^\n]*\n[^\n]*")
 add_mlt_scenario(static_dll_starts_first SOURCES dll_global_exit.cpp LIBRARIES static_crt_plugin
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 2 modules\n${first_notice}==== mlt: 3 leak groups, 3 blocks, 112 bytes ====${false_leak}${plugin_leak}${exe_leak}\n(${crt_line})?Summary: [^\n]* allocations\n$")
+add_mlt_scenario(static_dll_starts_first_static_crt SOURCES dll_global_exit.cpp
+  LIBRARIES static_crt_plugin STATIC_CRT
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 2 modules\n${first_notice}==== mlt: 3 leak groups, 3 blocks, 112 bytes ====${false_leak}${plugin_leak}${exe_leak}\n(${crt_line})?Summary: [^\n]* allocations\n$")
+set_tests_properties(component.static_dll_starts_first_static_crt PROPERTIES TIMEOUT 60)
 # Another /MT DLL, without a PDB; the option makes an exe import it without calling it.
 add_library(static_crt_leak_plugin SHARED static_crt_leak_plugin.cpp)
 target_link_libraries(static_crt_leak_plugin PRIVATE mlt_compile_options)
@@ -1153,8 +1161,10 @@ foreach(entry "31;40;HeapAlloc;HeapFree"
   expect_error(wrong_heap_regex heap_wrong_heap.cpp ${line}
     "MLT003: mismatched free of ${address} [(]${size} B from ${kind} at heap_wrong_heap.cpp[(]${alloc_line}[)], freed with ${form} on a heap that does not own it[)]")
 endforeach()
+expect_error(wrong_heap_regex heap_wrong_heap.cpp 60
+  "MLT003: mismatched free of ${address} [(]88 B from HeapAlloc at heap_wrong_heap.cpp[(]57[)], freed with HeapReAlloc on a heap that does not own it[)]")
 add_mlt_scenario(heap_wrong_heap SOURCES heap_wrong_heap.cpp
-  PASS_REGEX "${wrong_heap_regex}\nSummary: [^\n]* 7 errors\nSCENARIO OK")
+  PASS_REGEX "${wrong_heap_regex}\nSummary: [^\n]* 8 errors\nSCENARIO OK")
 # The debug CRT puts a header in front of its blocks, so there these pairs are real errors.
 add_mlt_scenario(heap_crt_mix SOURCES heap_crt_mix.cpp CONFIGURATIONS Release
   PASS_REGEX "${clean_header}\nSummary: [^\n]*\nSCENARIO OK" FAIL_REGEX "MLT00")
@@ -1663,20 +1673,63 @@ set_tests_properties(component.expand_during_exit PROPERTIES TIMEOUT 90
 add_executable(scenario_resize_during_exit resize_during_exit.cpp)
 target_link_libraries(scenario_resize_during_exit PRIVATE mlt::mlt mlt_compile_options)
 keep_pdb(scenario_resize_during_exit)
+add_executable(scenario_resize_during_exit_static_crt resize_during_exit.cpp)
+target_link_libraries(scenario_resize_during_exit_static_crt PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_resize_during_exit_static_crt)
+use_static_crt(scenario_resize_during_exit_static_crt)
+add_executable(scenario_resize_during_exit_windows_dll resize_during_exit.cpp)
+target_compile_definitions(scenario_resize_during_exit_windows_dll PRIVATE WITH_WINDOWS_PLUGIN)
+target_link_libraries(scenario_resize_during_exit_windows_dll PRIVATE windows_plugin mlt::mlt
+  mlt_compile_options)
+keep_pdb(scenario_resize_during_exit_windows_dll)
+function(add_resize_test name target expected runs)
+  add_test(NAME component.${name}
+    COMMAND repeat_exit ${runs} 15000 "${expected}" $<TARGET_FILE:${target}> ${ARGN})
+  set_tests_properties(component.${name} PROPERTIES TIMEOUT 90
+    ENVIRONMENT "REPEAT_EXIT_REJECTED=some leaks listed here may be false"
+    PASS_REGULAR_EXPRESSION "REPEAT OK"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
+endfunction()
 foreach(function realloc _aligned_realloc HeapReAlloc)
-  add_test(NAME component.resize_during_exit_${function}
-    COMMAND repeat_exit 10 15000 "${expanded_block_header}"
-            $<TARGET_FILE:scenario_resize_during_exit> ${function})
+  add_resize_test(resize_during_exit_${function} scenario_resize_during_exit
+    "${expanded_block_header}" 10 ${function})
 endforeach()
+foreach(function realloc _recalloc _aligned_realloc _expand HeapReAlloc)
+  set(expected "${expanded_block_header}")
+  if(function STREQUAL "_aligned_realloc")
+    # A static CRT copies into a new block, so both may be alive.
+    set(expected "==== mlt: 1 leak groups, ")
+  endif()
+  add_resize_test(resize_during_exit_static_crt_${function} scenario_resize_during_exit_static_crt
+    "${expected}" 10 ${function})
+endforeach()
+# The debug CRT may crash a thread that is inside _expand when it closes its heap, mlt or not.
+set_property(TEST component.resize_during_exit_static_crt__expand APPEND PROPERTY
+  ENVIRONMENT "$<$<CONFIG:Debug>:REPEAT_EXIT_CRT_CRASHES=1>")
+add_resize_test(resize_during_exit_windows_dll scenario_resize_during_exit_windows_dll
+  "${expanded_block_header}" 10 _expand)
 # A thread stuck in the CRT delays the report by one second, but must not stop it.
-add_test(NAME component.resize_during_exit_stuck
-  COMMAND repeat_exit 3 5000 "${expanded_block_header}"
-          $<TARGET_FILE:scenario_resize_during_exit> realloc stuck)
-set_tests_properties(component.resize_during_exit_realloc
-  component.resize_during_exit__aligned_realloc component.resize_during_exit_HeapReAlloc
-  component.resize_during_exit_stuck PROPERTIES TIMEOUT 90
-  PASS_REGULAR_EXPRESSION "REPEAT OK"
-  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
+add_resize_test(resize_during_exit_stuck scenario_resize_during_exit "${expanded_block_header}" 3
+  realloc stuck)
+add_resize_test(resize_during_exit_static_crt_stuck scenario_resize_during_exit_static_crt
+  "${expanded_block_header}" 3 realloc stuck)
+add_executable(scenario_clean_exit_static_crt clean_exit.cpp)
+target_link_libraries(scenario_clean_exit_static_crt PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_clean_exit_static_crt)
+use_static_crt(scenario_clean_exit_static_crt)
+add_resize_test(clean_exit_static_crt scenario_clean_exit_static_crt
+  "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====" 10)
+# The gate has closed, so mlt_report must say that it does not know the new block.
+set(late_report "Summary: [^\n]*\n[[]mlt[]] active: [^\n]*\n${clean_header}\n")
+set(late_note "[[]mlt[]] the process is exiting[;] this report misses blocks that other threads allocated since then\n")
+add_mlt_scenario(report_after_exit SOURCES report_after_exit.cpp STATIC_CRT
+  PASS_REGEX "${late_report}(${crt_line})?Summary: " FAIL_REGEX "this report misses")
+add_test(NAME component.report_after_exit_leak COMMAND scenario_report_after_exit leak)
+set_tests_properties(component.report_after_exit_leak PROPERTIES
+  PASS_REGULAR_EXPRESSION "${late_report}${late_note}(${crt_line})?Summary: "
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+set_tests_properties(component.report_after_exit component.report_after_exit_leak PROPERTIES
+  TIMEOUT 30)
 # Without the exit object the exe tells mlt of its end only through its own import of ExitProcess.
 # A call that is still counted there would cost one second.
 foreach(scenario static_crt_busy_exit windows_dll_end_process)

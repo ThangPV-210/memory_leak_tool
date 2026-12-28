@@ -8,6 +8,7 @@
 #include "core/crt_owner.h"
 #include "core/stack_depot.h"
 #include "runtime/capture.h"
+#include "runtime/exit_gate.h"
 #include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/static_modules.h"
@@ -198,8 +199,14 @@ LeakLists::LeakLists()
       before_start(heap_allocator()),
       crt(heap_allocator()) {}
 
-bool collect_leaks(LeakLists& lists, SymbolSession* symbols) {
+bool collect_leaks(LeakLists& lists, SymbolSession* symbols, ScanGate gate) {
     apply_late_drops();
+    lists.has_missed_drop = has_missed_drop();
+    if (gate != ScanGate::leave) {
+        // Changes that threads log from here on are not applied: a moved block would lose its old
+        // record, and its new one is never made.
+        close_exit_gate(gate == ScanGate::close_in_hook);
+    }
     // Blocks whose stack is newer than this count were allocated during the report; skip them.
     const std::uint32_t limit = stack_count();
     if (!lists.leaks.reset(limit)) {
@@ -211,6 +218,9 @@ bool collect_leaks(LeakLists& lists, SymbolSession* symbols) {
         return false;
     }
     for_each_block(&add_block, &lists);
+    if (gate == ScanGate::leave) {
+        lists.has_missed_drop = has_missed_drop();
+    }
     sort_out(lists, lists.unsure, symbols);
     sort_out(lists, lists.before_start, symbols);
     for (core::Aggregator* const list :

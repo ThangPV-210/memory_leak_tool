@@ -6,7 +6,12 @@
 
 - The report at exit could miss a block that another thread was resizing with `realloc`, `_recalloc`, `HeapReAlloc` or a
   resizing `_aligned_*` function. mlt now waits for those calls, for one second at most, also in a program without DLLs
-  of its own. A program with a `/MT` module can still miss such a block; see `docs/limitations.md`
+  of its own
+- In a program with a `/MT` module, the report at exit could miss a block that another thread was resizing, also with
+  `_expand`. With DLLs of its own, a `/MT` program can still miss a block during `_aligned_realloc`; see
+  `docs/limitations.md`
+- A report could miss a block that a Windows DLL was resizing with `_expand`
+- `mlt_report` called after the report at exit now says so when it cannot list new blocks of a `/MT` module
 
 ## [0.0.3-beta] - 2026-12-27
 

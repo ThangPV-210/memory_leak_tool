@@ -2,6 +2,7 @@
 
 #include <atomic>
 
+#include "core/stack_depot.h"
 #include "runtime/exit_gate.h"
 #include "runtime/heap_ids.h"
 #include "runtime/registry.h"
@@ -113,6 +114,19 @@ void end_resize(const ResizedBlock& old_block, const void* ptr, const void* move
         return;
     }
     track_block(block, block_size, record.stack_id, record.kind, record.heap_id);
+    leave_record_hook(*slot);
+}
+
+void note_resized_in_place(const void* ptr, std::size_t size) {
+    HookSlot* const slot = try_enter_hook();
+    if (slot == nullptr) {
+        core::LateDrop* const late = late_drops.begin_resize(ptr);
+        if (late != nullptr) {
+            late_drops.end_resize(*late, ptr, size);
+        }
+        return;
+    }
+    update_resized(ptr, size, core::invalid_stack_id);
     leave_record_hook(*slot);
 }
 

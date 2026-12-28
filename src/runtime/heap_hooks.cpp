@@ -8,6 +8,7 @@
 #include <iterator>
 
 #include "core/block_kind.h"
+#include "core/stack_depot.h"
 #include "runtime/capture.h"
 #include "runtime/heap_ids.h"
 #include "runtime/hook_guard.h"
@@ -109,6 +110,9 @@ bool was_destroyed(std::uintptr_t result) {
                                                     : static_cast<BOOL>(result) != FALSE;
 }
 
+// The _expand of a static CRT makes such calls.
+bool keeps_address(DWORD flags) { return (flags & HEAP_REALLOC_IN_PLACE_ONLY) != 0; }
+
 template <std::size_t provider>
 BOOL WINAPI heap_free_dropping_record(HANDLE heap, DWORD flags, void* ptr) {
     // Checked first: mlt frees its own blocks while it holds its locks.
@@ -123,6 +127,13 @@ void* WINAPI heap_realloc_moving_record(HANDLE heap, DWORD flags, void* ptr, SIZ
     const HeapReAllocFn real_realloc = real_heap[provider].reallocate;
     if (is_private_heap(heap)) {
         return real_realloc(heap, flags, ptr, size);
+    }
+    if (keeps_address(flags)) {
+        void* const resized = real_realloc(heap, flags, ptr, size);
+        if (resized != nullptr) {
+            note_resized_in_place(ptr, size);
+        }
+        return resized;
     }
     const ResizedBlock old_block = begin_resize(ptr);
     void* moved = nullptr;
@@ -254,6 +265,20 @@ void track_resized(void* ptr, std::size_t size, const core::AllocRecord& old_rec
                 is_heap_block ? heap_id_of(heap) : core::unknown_heap_id);
 }
 
+template <std::size_t provider>
+void* resize_in_place(const HookCall& call, HANDLE heap, DWORD flags, void* ptr, SIZE_T size,
+                      const void* caller) {
+    if (call.entered && !check_heap_resize(ptr, heap, flags, caller)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return nullptr;
+    }
+    void* const resized = real_heap[provider].reallocate(heap, flags, ptr, size);
+    if (resized != nullptr) {
+        update_resized(ptr, size, call.entered ? capture_stack() : core::invalid_stack_id);
+    }
+    return resized;
+}
+
 template <std::size_t provider, GateMode mode>
 void* WINAPI hooked_heap_realloc(HANDLE heap, DWORD flags, void* ptr, SIZE_T size) {
     if constexpr (mode == GateMode::pass) {
@@ -271,6 +296,10 @@ void* WINAPI hooked_heap_realloc(HANDLE heap, DWORD flags, void* ptr, SIZE_T siz
     ReleaseCheck old_block{};
     void* moved = nullptr;
     __try {
+        if (keeps_address(flags)) {
+            moved = resize_in_place<provider>(call, heap, flags, ptr, size, caller);
+            __leave;
+        }
         // Untrack first: once the old block is freed, another thread may reuse its address.
         old_block = begin_heap_release(call, ptr, core::ReleaseForm::heap_realloc_call, heap, flags,
                                        caller);
