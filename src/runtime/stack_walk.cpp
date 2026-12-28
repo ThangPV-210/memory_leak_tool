@@ -192,14 +192,22 @@ const std::uintptr_t* find_stack_start(const std::uintptr_t* return_slot, CodeRa
 }
 
 bool has_frames(const std::uintptr_t* return_slot, const core::StackView& expected,
-                std::uint32_t capacity) {
+                std::uint32_t capacity, const std::uintptr_t** other_slot) {
+    if (other_slot != nullptr) {
+        *other_slot = nullptr;
+    }
     if (expected.steps == nullptr || expected.depth > capacity) {
         return false;
     }
     const auto* const stack_end = reinterpret_cast<const std::uintptr_t*>(stack_base());
     for (std::uint32_t index = 0; index < expected.depth; ++index) {
-        if (return_slot >= stack_end ||
-            *return_slot != reinterpret_cast<std::uintptr_t>(expected.frames[index])) {
+        if (return_slot >= stack_end) {
+            return false;
+        }
+        if (*return_slot != reinterpret_cast<std::uintptr_t>(expected.frames[index])) {
+            if (other_slot != nullptr) {
+                *other_slot = return_slot;
+            }
             return false;
         }
         return_slot += expected.steps[index];

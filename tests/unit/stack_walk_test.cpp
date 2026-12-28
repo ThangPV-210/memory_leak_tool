@@ -345,15 +345,23 @@ TEST_F(StackWalk, OtherFramesAreNotRecognized) {
         EXPECT_FALSE(has_frames(walk.return_slot, walk.view(3), 4));
         EXPECT_FALSE(has_frames(walk.return_slot, walk.view(4), 3));
         EXPECT_FALSE(has_frames(walk.return_slot, StackView{walk.frames, 3}, 3));
+        const std::uintptr_t* expected_slot = walk.return_slot;
         for (std::uint32_t index = 0; index < walk.depth; ++index) {
             RecordedWalk other = walk;
             other.frames[index] = &comparison_;
-            EXPECT_FALSE(has_frames(walk.return_slot, other.view(walk.depth), walk.depth)) << index;
+            const std::uintptr_t* other_slot = nullptr;
+            EXPECT_FALSE(
+                has_frames(walk.return_slot, other.view(walk.depth), walk.depth, &other_slot))
+                << index;
+            EXPECT_EQ(other_slot, expected_slot) << index;
+            expected_slot += walk.steps[index];
         }
         // Steps that lead past the end of the stack must not be read from.
         RecordedWalk too_far = walk;
         too_far.steps[walk.depth - 2] = UINT16_MAX;
-        EXPECT_FALSE(has_frames(walk.return_slot, too_far.view(walk.depth), walk.depth));
+        const std::uintptr_t* no_slot = walk.return_slot;
+        EXPECT_FALSE(has_frames(walk.return_slot, too_far.view(walk.depth), walk.depth, &no_slot));
+        EXPECT_EQ(no_slot, nullptr);
     });
 }
 

@@ -29,10 +29,13 @@ constexpr unsigned recent_stack_bits = 14;
 std::atomic<std::uint64_t> recent_stacks[std::size_t{1} << recent_stack_bits];
 
 // The slot tells apart paths that reach the same call, such as the one in operator new.
-std::atomic<std::uint64_t>& recent_stack_at(const std::uintptr_t* return_slot) {
+// other_frame does the same for stacks that differ further up.
+std::atomic<std::uint64_t>& recent_stack_at(const std::uintptr_t* return_slot,
+                                            std::uintptr_t other_frame = 0) {
     constexpr std::uint64_t multiplier = 0x9e3779b97f4a7c15ULL;
-    const std::uint64_t key =
-        *return_slot ^ _rotl64(reinterpret_cast<std::uintptr_t>(return_slot), 32);
+    const std::uint64_t key = *return_slot ^
+                              _rotl64(reinterpret_cast<std::uintptr_t>(return_slot), 32) ^
+                              _rotl64(other_frame, 16);
     return recent_stacks[(key * multiplier) >> (64 - recent_stack_bits)];
 }
 
@@ -118,16 +121,25 @@ __declspec(noinline) std::uint32_t capture_stack(const void* caller) {
     if (return_slot == nullptr) {
         return walk_and_store(caller).id;
     }
-    std::atomic<std::uint64_t>& recent_stack = recent_stack_at(return_slot);
-    const std::uint64_t recent = recent_stack.load(std::memory_order_relaxed);
-    const auto recent_id = static_cast<std::uint32_t>(recent);
-    if (recent >> 32 == generation &&
-        has_frames(return_slot, depot->get(recent_id), capture_depth)) {
-        return recent_id;
+    std::atomic<std::uint64_t>* recent_stack = &recent_stack_at(return_slot);
+    // A second guess, so that two stacks in turn do not push each other out.
+    for (int guess = 0; guess < 2; ++guess) {
+        const std::uint64_t recent = recent_stack->load(std::memory_order_relaxed);
+        if (recent >> 32 != generation) {
+            break;
+        }
+        const auto recent_id = static_cast<std::uint32_t>(recent);
+        const std::uintptr_t* other_slot = nullptr;
+        if (has_frames(return_slot, depot->get(recent_id), capture_depth, &other_slot)) {
+            return recent_id;
+        }
+        if (guess == 0 && other_slot != nullptr) {
+            recent_stack = &recent_stack_at(return_slot, *other_slot);
+        }
     }
     const WalkedStack walked = walk_and_store(caller);
     if (walked.has_steps) {
-        recent_stack.store(std::uint64_t{generation} << 32 | walked.id, std::memory_order_relaxed);
+        recent_stack->store(std::uint64_t{generation} << 32 | walked.id, std::memory_order_relaxed);
     }
     return walked.id;
 }
