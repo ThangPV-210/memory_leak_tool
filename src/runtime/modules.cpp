@@ -4,6 +4,11 @@
 
 #include "runtime/registry.h"
 
+// Only a test build of mlt.dll sets another one.
+#ifndef MLT_FIRST_MODULE_CAPACITY
+#define MLT_FIRST_MODULE_CAPACITY 512
+#endif
+
 namespace mlt::runtime {
 
 namespace {
@@ -19,20 +24,21 @@ HMODULE module_at(const void* address) {
 
 }  // namespace
 
-void init_modules() { modules.init(heap_allocator()); }
+bool init_modules(LoadedModules& loaded) {
+    modules.init(heap_allocator());
+    return loaded.reserve(heap_allocator(), MLT_FIRST_MODULE_CAPACITY) &&
+           modules.reserve(loaded.capacity());
+}
 
 const core::ModuleList& module_list() { return modules; }
 
-core::ModuleEntry* add_module(HMODULE module, std::string_view path) {
+core::ModuleEntry& add_module(HMODULE module, std::string_view path,
+                              const core::ModuleFlags& flags) {
     const auto* const base = reinterpret_cast<const unsigned char*>(module);
     const auto* const headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(
         base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
-    core::ModuleEntry* const entry = modules.add(reinterpret_cast<std::uintptr_t>(base),
-                                                 headers->OptionalHeader.SizeOfImage, path);
-    if (entry != nullptr) {
-        entry->is_exe = module == GetModuleHandleW(nullptr);
-    }
-    return entry;
+    return *modules.add(reinterpret_cast<std::uintptr_t>(base), headers->OptionalHeader.SizeOfImage,
+                        path, flags);
 }
 
 bool is_module_loaded(const core::ModuleEntry& entry) {
@@ -58,13 +64,16 @@ bool finish_pending_dll(const void* address) {
     const auto base = reinterpret_cast<std::uintptr_t>(module_at(address));
     const std::size_t listed_count = modules.size();
     bool was_pending = false;
-    std::size_t left_count = 0;
     for (std::size_t index = 0; index < listed_count; ++index) {
         core::ModuleEntry& entry = modules.at(index);
         if (entry.base == base) {
             was_pending = entry.is_pending.exchange(false) || was_pending;
         }
-        left_count += entry.is_pending ? 1 : 0;
+    }
+    // Counted after the own flag is cleared, so of two DLLs that finish at once one is the last.
+    std::size_t left_count = 0;
+    for (std::size_t index = 0; index < listed_count; ++index) {
+        left_count += modules.at(index).is_pending ? 1 : 0;
     }
     return was_pending && left_count == 0;
 }

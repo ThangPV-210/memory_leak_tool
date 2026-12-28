@@ -131,6 +131,67 @@ set_tests_properties(component.dll_global_fallback PROPERTIES
   PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====\n40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.dll[+]0x[0-9a-f]+ <- scenario_dll_global_fallback.exe[+]0x[^\n]*\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_global_fallback.exe[+]0x"
   FAIL_REGULAR_EXPRESSION "CMake Error;48 bytes")
 
+# The report waits for the early loader only, not for the plugin that is gone.
+add_library(silent_unload_plugin SHARED silent_unload_plugin.cpp)
+target_link_libraries(silent_unload_plugin PRIVATE mlt_compile_options)
+target_link_options(silent_unload_plugin PRIVATE /ENTRY:start_without_end)
+add_library(early_loader SHARED early_loader.cpp)
+target_link_libraries(early_loader PRIVATE mlt_compile_options)
+add_mlt_scenario(unseen_unload SOURCES unseen_unload.cpp LIBRARIES early_loader
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}unseen_unload.cpp[(]11[)]: warning MLT001: 32 bytes in 1 blocks ")
+add_dependencies(scenario_unseen_unload silent_unload_plugin)
+set_tests_properties(component.unseen_unload PROPERTIES TIMEOUT 60)
+
+# A mlt.dll in its own directory, built with one more definition.
+get_target_property(mlt_sources mlt SOURCES)
+get_target_property(mlt_source_dir mlt SOURCE_DIR)
+get_target_property(mlt_libraries mlt LINK_LIBRARIES)
+list(TRANSFORM mlt_sources PREPEND ${mlt_source_dir}/)
+function(add_test_mlt name definition)
+  add_library(mlt_${name} SHARED ${mlt_sources})
+  target_include_directories(mlt_${name} PRIVATE ${PROJECT_SOURCE_DIR}/include)
+  target_compile_definitions(mlt_${name} PRIVATE MLT_BUILDING_DLL ${definition})
+  target_link_libraries(mlt_${name} PRIVATE ${mlt_libraries})
+  set(directory ${CMAKE_CURRENT_BINARY_DIR}/${name}/$<CONFIG>)
+  set_target_properties(mlt_${name} PROPERTIES OUTPUT_NAME mlt
+    RUNTIME_OUTPUT_DIRECTORY ${directory} ARCHIVE_OUTPUT_DIRECTORY ${directory}
+    PDB_OUTPUT_DIRECTORY ${directory})
+  set(${name}_dir ${directory} PARENT_SCOPE)
+endfunction()
+
+# Without more room than for one module, mlt would hook the exe only and miss the leak of the DLL.
+add_test_mlt(small_module_buffer MLT_FIRST_MODULE_CAPACITY=1)
+add_library(small_buffer_plugin SHARED global_plugin.cpp)
+target_link_libraries(small_buffer_plugin PRIVATE mlt_compile_options)
+keep_pdb(small_buffer_plugin)
+add_executable(scenario_small_module_buffer dll_global_exit.cpp)
+target_link_libraries(scenario_small_module_buffer PRIVATE small_buffer_plugin mlt::mlt
+  mlt_compile_options)
+set_target_properties(scenario_small_module_buffer small_buffer_plugin PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${small_module_buffer_dir})
+add_dependencies(scenario_small_module_buffer mlt_small_module_buffer)
+add_test(NAME component.small_module_buffer
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_small_module_buffer>
+          "-Dexit_message=exit report waits for 1 DLL"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.small_module_buffer PROPERTIES TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks "
+  FAIL_REGULAR_EXPRESSION "CMake Error;48 bytes")
+
+# Too large to allocate: tracking stays off, and no report looks like one of a clean program.
+add_test_mlt(no_module_memory MLT_FIRST_MODULE_CAPACITY=0x0100000000000000)
+add_executable(scenario_no_module_memory no_module_memory.cpp)
+target_link_libraries(scenario_no_module_memory PRIVATE mlt::mlt mlt_compile_options)
+set_target_properties(scenario_no_module_memory PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${no_module_memory_dir})
+add_dependencies(scenario_no_module_memory mlt_no_module_memory)
+add_test(NAME component.no_module_memory
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_no_module_memory>
+          -Dexpected_exit_code=3 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.no_module_memory PROPERTIES TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "^[[]mlt[]] init failed, leak tracking is off\n[[]mlt[]] inactive, nothing tracked\nSCENARIO OK\n"
+  FAIL_REGULAR_EXPRESSION "CMake Error;leak groups;active:")
+
 # This DLL imports _execute_onexit_table but never runs it, so the exit report must not wait for it.
 add_library(custom_entry_plugin SHARED custom_entry_plugin.cpp)
 # Without the CRT startup nothing pulls in the CRT import libraries, so name them.

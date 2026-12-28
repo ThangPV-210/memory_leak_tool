@@ -9,6 +9,17 @@
 
 namespace mlt::core {
 
+constexpr std::string_view unknown_module = "<unknown module>";
+
+// What is known about a module when it is added; see ModuleEntry.
+struct ModuleFlags {
+    bool is_exe = false;
+    bool is_hooked = false;
+    bool is_pending = false;
+    bool has_static_crt = false;
+    bool outlives_mlt = false;
+};
+
 struct ModuleEntry {
     std::uintptr_t base;
     std::uintptr_t size;
@@ -28,6 +39,8 @@ struct ModuleEntry {
     std::atomic<bool> has_debug_heap;
     // Set by a report with symbols, for a later one that must not call DbgHelp.
     std::atomic<bool> has_pdb;
+    // Links the modules with a static CRT.
+    ModuleEntry* next_static;
 };
 
 // Append-only list without a fixed size. One thread at a time may add; the others may read
@@ -37,8 +50,11 @@ public:
     // Zeroed memory is a valid empty list.
     void init(RawAllocator allocator) { allocator_ = allocator; }
 
-    // Returns nullptr on allocation failure.
-    ModuleEntry* add(std::uintptr_t base, std::uintptr_t size, std::string_view path);
+    // Makes room for that many modules in all, so adding them cannot fail.
+    bool reserve(std::size_t count);
+    // Returns nullptr without room. A path that cannot be copied becomes unknown_module.
+    ModuleEntry* add(std::uintptr_t base, std::uintptr_t size, std::string_view path,
+                     const ModuleFlags& flags = {});
     std::size_t size() const { return entry_count_.load(std::memory_order_acquire); }
     ModuleEntry& at(std::size_t index) const;
 

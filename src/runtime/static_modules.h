@@ -9,8 +9,11 @@
 
 namespace mlt::runtime {
 
-// Notes that a module of the list links the CRT statically (/MT, /MTd). Runs under the loader lock.
-void note_static_module(core::ModuleEntry& entry);
+// True for a DLL that started before mlt.dll, so it detaches after it. Needs the loader lock.
+bool has_started(HMODULE module);
+// Keeps the modules that link the CRT statically (/MT, /MTd) apart, since each block looks for its
+// own among them. For one thread at a time.
+void add_static_module(core::ModuleEntry& entry);
 std::size_t static_module_count();
 // Null when no such module holds the address.
 core::ModuleEntry* find_static_module(const void* address);

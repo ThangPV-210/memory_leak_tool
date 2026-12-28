@@ -22,7 +22,17 @@ EntryPosition position_of(std::size_t index, std::size_t first_chunk_bits) {
 
 }  // namespace
 
-ModuleEntry* ModuleList::add(std::uintptr_t base, std::uintptr_t size, std::string_view path) {
+bool ModuleList::reserve(std::size_t count) {
+    for (std::size_t index = 0; index < count; ++index) {
+        if (reserve_entry(index) == nullptr) {
+            return false;
+        }
+    }
+    return true;
+}
+
+ModuleEntry* ModuleList::add(std::uintptr_t base, std::uintptr_t size, std::string_view path,
+                             const ModuleFlags& flags) {
     const std::size_t index = entry_count_.load(std::memory_order_relaxed);
     ModuleEntry* const entry = reserve_entry(index);
     if (entry == nullptr) {
@@ -30,13 +40,18 @@ ModuleEntry* ModuleList::add(std::uintptr_t base, std::uintptr_t size, std::stri
     }
     auto* const kept_path =
         static_cast<char*>(allocator_.allocate(path.size() + 1, allocator_.context));
-    if (kept_path == nullptr) {
-        return nullptr;
+    entry->path = unknown_module;
+    if (kept_path != nullptr) {
+        std::memcpy(kept_path, path.data(), path.size());
+        entry->path = {kept_path, path.size()};
     }
-    std::memcpy(kept_path, path.data(), path.size());
     entry->base = base;
     entry->size = size;
-    entry->path = {kept_path, path.size()};
+    entry->is_exe = flags.is_exe;
+    entry->is_hooked = flags.is_hooked;
+    entry->is_pending = flags.is_pending;
+    entry->has_static_crt = flags.has_static_crt;
+    entry->outlives_mlt = flags.outlives_mlt;
     entry_count_.store(index + 1, std::memory_order_release);
     return entry;
 }

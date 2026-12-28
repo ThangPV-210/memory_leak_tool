@@ -12,6 +12,8 @@ namespace mlt::runtime {
 
 namespace {
 
+// Linked through next_static; entries are only added.
+std::atomic<core::ModuleEntry*> static_modules{nullptr};
 std::atomic<std::size_t> static_count{0};
 std::atomic<std::uint64_t> start_seq{0};
 
@@ -31,6 +33,18 @@ struct LoaderEntry {
     void* base;
 };
 
+template <class Matches>
+std::size_t count_static_modules(Matches matches) {
+    std::size_t count = 0;
+    for (const core::ModuleEntry* entry = static_modules; entry != nullptr;
+         entry = entry->next_static) {
+        count += matches(*entry) ? 1 : 0;
+    }
+    return count;
+}
+
+}  // namespace
+
 // The loader detaches DLLs in the reverse order of this list.
 bool has_started(HMODULE module) {
     const auto* const loader =
@@ -44,34 +58,18 @@ bool has_started(HMODULE module) {
     return false;
 }
 
-template <class Matches>
-std::size_t count_static_modules(Matches matches) {
-    const std::size_t listed_count = module_list().size();
-    std::size_t count = 0;
-    for (std::size_t index = 0; index < listed_count; ++index) {
-        const core::ModuleEntry& entry = module_list().at(index);
-        count += entry.has_static_crt && matches(entry) ? 1 : 0;
-    }
-    return count;
-}
-
-}  // namespace
-
-void note_static_module(core::ModuleEntry& entry) {
-    entry.outlives_mlt = !entry.is_exe && has_started(reinterpret_cast<HMODULE>(entry.base));
-    entry.has_static_crt = true;
+void add_static_module(core::ModuleEntry& entry) {
+    entry.next_static = static_modules;
+    static_modules = &entry;
     ++static_count;
 }
 
 std::size_t static_module_count() { return static_count; }
 
 core::ModuleEntry* find_static_module(const void* address) {
-    const std::size_t listed_count = module_list().size();
-    for (std::size_t index = 0; index < listed_count; ++index) {
-        core::ModuleEntry& entry = module_list().at(index);
-        if (entry.has_static_crt &&
-            reinterpret_cast<std::uintptr_t>(address) - entry.base < entry.size) {
-            return &entry;
+    for (core::ModuleEntry* entry = static_modules; entry != nullptr; entry = entry->next_static) {
+        if (reinterpret_cast<std::uintptr_t>(address) - entry->base < entry->size) {
+            return entry;
         }
     }
     return nullptr;

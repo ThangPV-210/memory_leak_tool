@@ -22,7 +22,8 @@ struct TestList {
     TestList() { modules.init(mlt::core::malloc_allocator()); }
 
     ModuleEntry* add(std::size_t index) {
-        return modules.add(base_of(index), image_size, std::to_string(index));
+        return modules.add(base_of(index), image_size, std::to_string(index),
+                           {false, false, true, false, false});
     }
 
     ModuleList modules{};
@@ -55,9 +56,9 @@ TEST(ModuleList, CopiesThePath) {
     EXPECT_EQ(entry->path, "plugin.dll");
 }
 
-TEST(ModuleList, NewEntryHasNoFlags) {
+TEST(ModuleList, NewEntryHasNoFlagsByDefault) {
     TestList list;
-    const ModuleEntry* const entry = list.add(0);
+    const ModuleEntry* const entry = list.modules.add(base_of(0), image_size, "plugin.dll");
     ASSERT_NE(entry, nullptr);
     EXPECT_FALSE(entry->is_exe);
     EXPECT_FALSE(entry->is_hooked);
@@ -71,7 +72,6 @@ TEST(ModuleList, NewEntryHasNoFlags) {
 TEST(ModuleList, EntriesStayWhereTheyAre) {
     TestList list;
     ModuleEntry* const first = list.add(0);
-    first->is_pending = true;
     for (std::size_t index = 1; index < 1000; ++index) {
         ASSERT_NE(list.add(index), nullptr);
     }
@@ -91,6 +91,51 @@ TEST(ModuleList, FailsWithoutMemory) {
     EXPECT_EQ(modules.size(), 1u);
 }
 
+TEST(ModuleList, ReserveFailsAtEachAllocation) {
+    constexpr std::size_t module_count = 1000;
+    std::size_t allowed = 0;
+    for (;; ++allowed) {
+        CountingAllocator allocator;
+        allocator.allocation_limit = allowed;
+        ModuleList modules{};
+        modules.init(allocator.raw());
+        if (modules.reserve(module_count)) {
+            break;
+        }
+        EXPECT_EQ(modules.size(), 0u);
+        ASSERT_LT(allowed, module_count);
+    }
+    EXPECT_GT(allowed, 1u);
+}
+
+TEST(ModuleList, KeepsReservedModulesWithoutTheirPaths) {
+    constexpr std::size_t module_count = 1000;
+    CountingAllocator allocator;
+    ModuleList modules{};
+    modules.init(allocator.raw());
+    ASSERT_TRUE(modules.reserve(module_count));
+    allocator.should_fail = true;
+    for (std::size_t index = 0; index < module_count; ++index) {
+        const ModuleEntry* const entry = modules.add(base_of(index), image_size, "plugin.dll");
+        ASSERT_NE(entry, nullptr);
+        ASSERT_EQ(entry->base, base_of(index));
+        ASSERT_EQ(entry->path, "<unknown module>");
+    }
+    EXPECT_EQ(modules.size(), module_count);
+}
+
+TEST(ModuleList, NewEntryTakesTheFlags) {
+    TestList list;
+    const ModuleEntry* const entry =
+        list.modules.add(base_of(0), image_size, "plugin.dll", {false, true, true, true, true});
+    ASSERT_NE(entry, nullptr);
+    EXPECT_FALSE(entry->is_exe);
+    EXPECT_TRUE(entry->is_hooked);
+    EXPECT_TRUE(entry->is_pending);
+    EXPECT_TRUE(entry->has_static_crt);
+    EXPECT_TRUE(entry->outlives_mlt);
+}
+
 TEST(ModuleList, ReadersSeeWholeEntriesWhileAddRuns) {
     constexpr std::size_t module_count = 3000;
     TestList list;
@@ -100,7 +145,7 @@ TEST(ModuleList, ReadersSeeWholeEntriesWhileAddRuns) {
             const std::size_t count = list.modules.size();
             if (count != 0) {
                 const ModuleEntry& last = list.modules.at(count - 1);
-                all_whole = all_whole && last.base == base_of(count - 1) &&
+                all_whole = all_whole && last.is_pending && last.base == base_of(count - 1) &&
                             last.path == std::to_string(count - 1);
             }
         }
