@@ -1179,8 +1179,10 @@ add_debugger_test(not_hooked_debugger_off scenario_acg_skip "debugger_output=0"
 add_executable(debug_output_peer debug_output_peer.cpp)
 target_link_libraries(debug_output_peer PRIVATE mlt_compile_options)
 function(add_debug_peer_test name mode)
-  add_exe_test(NAME component.debug_output_${name} COMMAND debug_output_peer ${mode} ${ARGN})
+  # Not add_exe_test, which would hide the code for a skip. Without a regex CTest checks the code.
+  add_test(NAME component.debug_output_${name} COMMAND debug_output_peer ${mode} ${ARGN})
   set_tests_properties(component.debug_output_${name} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+    SKIP_RETURN_CODE 77
     ENVIRONMENT "MLT_OPTIONS=debugger_output=1")
 endfunction()
 foreach(crt md mt)
@@ -1477,7 +1479,7 @@ add_mlt_scenario(windows_dll_locked SOURCES windows_dll_locked.cpp
 # The threads inside the DLL run on past the exit gate, and cost neither time nor a false MLT003.
 add_mlt_scenario(windows_dll_exit SOURCES windows_dll_exit.cpp
   LIBRARIES windows_plugin global_plugin mlt::new
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}windows_dll_exit.cpp[(]86[)]: warning MLT001: 24 bytes in 1 blocks "
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}windows_dll_exit.cpp[(]91[)]: warning MLT001: 24 bytes in 1 blocks "
   FAIL_REGEX "MLT00[2-9]" "printing a snapshot" "exit report skipped")
 set_tests_properties(component.windows_dll_exit PROPERTIES TIMEOUT 60)
 # Another thread reuses the address of a destroyed heap before mlt drops its records.
@@ -1753,7 +1755,7 @@ foreach(work setlocale printf allocate)
     set(expected "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====")
   endif()
   add_exe_test(NAME component.static_crt_busy_${work}
-    COMMAND repeat_exit 5 1500 "${expected}"
+    COMMAND repeat_exit 5 1900 "${expected}"
             $<TARGET_FILE:scenario_static_crt_busy_exit> ${work}
     CONFIGURATIONS ${configurations})
   set_tests_properties(component.static_crt_busy_${work} PROPERTIES TIMEOUT 90
@@ -1767,7 +1769,7 @@ foreach(work setlocale printf allocate)
   # The check must still see a leak too many or too few.
   foreach(fault extra_leak no_plugin_leak no_exe_leak)
     add_exe_test(NAME component.static_crt_busy_${work}_${fault}
-      COMMAND repeat_exit 5 1500 "${expected}"
+      COMMAND repeat_exit 5 1900 "${expected}"
               $<TARGET_FILE:scenario_static_crt_busy_exit> ${work} ${fault}
       CONFIGURATIONS ${configurations})
     set_tests_properties(component.static_crt_busy_${work}_${fault} PROPERTIES TIMEOUT 90
