@@ -13,12 +13,14 @@ struct CountingAllocator {
     std::size_t live_blocks = 0;
     std::size_t total_allocations = 0;
     bool should_fail = false;
+    // Allocations after this many fail too.
+    std::size_t allocation_limit = SIZE_MAX;
 
     core::RawAllocator raw() { return {&allocate, &deallocate, this}; }
 
     static void* allocate(std::size_t bytes, void* context) {
         auto* self = static_cast<CountingAllocator*>(context);
-        if (self->should_fail) {
+        if (self->should_fail || self->total_allocations >= self->allocation_limit) {
             return nullptr;
         }
         ++self->live_blocks;
