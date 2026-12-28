@@ -10,6 +10,7 @@
 #include "core/formatter.h"
 #include "core/stack_depot.h"
 #include "runtime/capture.h"
+#include "runtime/debug_output.h"
 #include "runtime/exit_gate.h"
 #include "runtime/exit_trap.h"
 #include "runtime/hooks_iat.h"
@@ -75,6 +76,8 @@ struct ReportOutput {
     bool to_debugger;
     // Collects the lines instead of printing them.
     ReportSnapshot* snapshot = nullptr;
+    // Collects the printed lines for the debugger.
+    ReportSnapshot* debugger_copy = nullptr;
 };
 
 // Enables VT colors on a console stderr for one report, then restores the console mode.
@@ -139,9 +142,10 @@ bool wants_debugger_output() {
 }
 
 // The debugger copy drops the escape sequences.
-void send_to_debugger(const ReportOutput& output, const char* line, std::size_t length) {
+void send_to_debugger(DebugOutput& debug, const ReportOutput& output, const char* line,
+                      std::size_t length) {
     if (!output.use_color) {
-        OutputDebugStringA(line);
+        debug.send(line);
         return;
     }
     char plain[line_capacity];
@@ -156,7 +160,7 @@ void send_to_debugger(const ReportOutput& output, const char* line, std::size_t 
         plain[plain_length++] = line[index];
     }
     plain[plain_length] = '\0';
-    OutputDebugStringA(plain);
+    debug.send(plain);
 }
 
 void emit_line(const ReportOutput& output, char* line, const core::Formatter& out) {
@@ -168,8 +172,8 @@ void emit_line(const ReportOutput& output, char* line, const core::Formatter& ou
         return;
     }
     write_stderr({line, length + 1});
-    if (output.to_debugger) {
-        send_to_debugger(output, line, length + 1);
+    if (output.debugger_copy != nullptr) {
+        output.debugger_copy->append({line, length + 1});
     }
 }
 
@@ -867,7 +871,7 @@ bool format_report(const ReportOutput& output, SymbolSession& symbols) {
     return true;
 }
 
-bool write_symbolized_report(SymbolSession& symbols, ReportSnapshot* snapshot = nullptr) {
+bool write_symbolized_report(SymbolSession& symbols, ReportSnapshot* snapshot) {
     const RuntimeState& state = runtime_state();
     const ConsoleColor color(state.options.color);
     return format_report({color.enabled(), state.options.debugger_output, snapshot}, symbols);
@@ -946,15 +950,43 @@ void visit_lines(std::string_view text, Visitor visit) {
     }
 }
 
+void send_lines(const ReportOutput& output, std::string_view text) {
+    DebugOutput debug;
+    visit_lines(text, [&debug, &output](const char* line, std::size_t length) {
+        send_to_debugger(debug, output, line, length);
+    });
+    if (debug.has_lost_lines()) {
+        write_stderr(
+            "[mlt] a program that reads debug output did not respond in time, so it misses lines "
+            "of this report\n");
+    }
+}
+
 // The debugger gets its copy last, since sending it can take locks of Windows.
 void print_lines(const ReportOutput& output, std::string_view text) {
     visit_lines(text, [](const char* line, std::size_t length) { write_stderr({line, length}); });
     exit_report_state = ExitReportState::printed;
     if (output.to_debugger) {
-        visit_lines(text, [&output](const char* line, std::size_t length) {
-            send_to_debugger(output, line, length);
-        });
+        send_lines(output, text);
     }
+}
+
+// Prints line by line; the debugger gets its copy last here, too.
+template <class Format>
+void print_report(ReportOutput output, bool is_exit_report, Format format) {
+    ReportSnapshot copy(heap_allocator(), SIZE_MAX);
+    if (output.to_debugger) {
+        output.debugger_copy = &copy;
+    }
+    format(output);
+    if (is_exit_report) {
+        exit_report_state = ExitReportState::printed;
+    }
+    send_lines(output, copy.text());
+    if (copy.truncated()) {
+        write_stderr("[mlt] out of memory, so the debugger misses lines of this report\n");
+    }
+    copy.release();
 }
 
 // Formats the whole report before the first line is printed, so a process that Windows ends
@@ -964,19 +996,19 @@ void write_late_report(SymbolSession* symbols) {
     const ConsoleColor color(symbols != nullptr ? state.options.color : core::ColorMode::never);
     ReportSnapshot text(heap_allocator(), SIZE_MAX);
     ReportOutput output{color.enabled(), wants_debugger_output(), &text};
-    const auto format = [&output, symbols] {
+    const auto format = [symbols](const ReportOutput& target) {
         if (symbols != nullptr) {
-            format_report(output, *symbols);
+            format_report(target, *symbols);
         } else {
-            format_raw_report(output);
+            format_raw_report(target);
         }
     };
-    format();
+    format(output);
     exit_report_state = ExitReportState::printing;
     output.snapshot = nullptr;
     if (text.truncated()) {
         // Out of memory, so print line by line.
-        format();
+        print_report(output, true, format);
     } else {
         print_lines(output, text.text());
     }
@@ -1137,9 +1169,7 @@ void write_trapped_report() {
     if (wants_debugger_output() && IsDebuggerPresent()) {
         const ReportOutput output{has_color, true};
         for (const std::string_view part : parts) {
-            visit_lines(part, [&output](const char* line, std::size_t length) {
-                send_to_debugger(output, line, length);
-            });
+            send_lines(output, part);
         }
     }
 }
@@ -1173,10 +1203,8 @@ void write_pending_warning(std::size_t pending_count) {
     write_stderr({line, warning.length()});
 }
 
-}  // namespace
-
 // Every entry point holds a guard, so blocks DbgHelp allocates during a report are not tracked.
-void write_report() {
+void write_live_report(bool is_exit_report) {
     const ReentryGuard guard;
     if (!runtime_state().is_active) {
         write_stderr("[mlt] inactive, nothing tracked\n");
@@ -1194,8 +1222,15 @@ void write_report() {
     }
     // Held for the whole report, so concurrent reports never interleave their lines.
     SymbolSession symbols;
-    write_symbolized_report(symbols);
+    const core::Options& options = runtime_state().options;
+    const ConsoleColor color(options.color);
+    print_report({color.enabled(), options.debugger_output}, is_exit_report,
+                 [&symbols](const ReportOutput& output) { format_report(output, symbols); });
 }
+
+}  // namespace
+
+void write_report() { write_live_report(false); }
 
 namespace {
 
@@ -1329,7 +1364,8 @@ void write_exit_report() {
                 return;
             }
             write_fallback_reason();
-            print_exit_report([] { format_raw_report({false, wants_debugger_output()}); });
+            print_exit_report(
+                [] { print_report({false, wants_debugger_output()}, true, &format_raw_report); });
         }
         return;
     }
@@ -1366,7 +1402,7 @@ void write_exit_report() {
     }
     if (!exit_report_done.exchange(true)) {
         if (can_read_records()) {
-            print_exit_report(&write_report);
+            print_exit_report([] { write_live_report(true); });
         } else {
             write_exit_snapshot(held_lock_reason);
         }

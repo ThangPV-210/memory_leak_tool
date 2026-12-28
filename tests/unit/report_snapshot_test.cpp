@@ -77,3 +77,14 @@ TEST_F(ReportSnapshotTest, DropsTheWholeLinePastTheLimitAndEverythingAfter) {
     snapshot.append("short\n");
     EXPECT_EQ(snapshot.text(), kept);
 }
+
+TEST_F(ReportSnapshotTest, StartsAgainAfterRelease) {
+    fill_to_limit();
+    snapshot.append(make_line(line_size));
+    ASSERT_TRUE(snapshot.truncated());
+    snapshot.release();
+    EXPECT_TRUE(snapshot.text().empty());
+    EXPECT_FALSE(snapshot.truncated());
+    snapshot.append("again\n");
+    EXPECT_EQ(snapshot.text(), "again\n");
+}
