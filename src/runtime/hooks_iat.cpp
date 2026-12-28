@@ -17,6 +17,7 @@
 
 #include "core/ptr_table.h"
 #include "runtime/capture.h"
+#include "runtime/debug_output.h"
 #include "runtime/dll_notification.h"
 #include "runtime/exit_gate.h"
 #include "runtime/heap_hooks.h"
@@ -868,7 +869,8 @@ void warn_not_hooked(HMODULE module) {
     line[length] = '\0';
     write_stderr({line, length});
     if (runtime_state().options.debugger_output) {
-        OutputDebugStringA(line);
+        // No wait here, so a busy listener misses the line.
+        DebugOutput(0).send(line);
     }
 }
 

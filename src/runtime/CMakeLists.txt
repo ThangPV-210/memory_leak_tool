@@ -33,6 +33,7 @@ set_target_properties(mlt_exit_trap_asm PROPERTIES COMPILE_OPTIONS "")
 add_library(mlt SHARED
   api.cpp
   capture.cpp
+  debug_output.cpp
   dll_main.cpp
   exit_trap.cpp
   heap_hooks.cpp

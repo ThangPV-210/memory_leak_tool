@@ -29,4 +29,14 @@ void ReportSnapshot::append(std::string_view line) {
     length_ += line.size();
 }
 
+void ReportSnapshot::release() {
+    if (text_ != nullptr) {
+        allocator_.deallocate(text_, allocator_.context);
+    }
+    text_ = nullptr;
+    length_ = 0;
+    capacity_ = 0;
+    truncated_ = false;
+}
+
 }  // namespace mlt::runtime
