@@ -1661,6 +1661,24 @@ add_test(NAME component.expand_during_exit
 set_tests_properties(component.expand_during_exit PROPERTIES TIMEOUT 90
   PASS_REGULAR_EXPRESSION "REPEAT OK"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
+# A block that a thread resizes has no record until the call returns, so the report must wait for it.
+add_executable(scenario_resize_during_exit resize_during_exit.cpp)
+target_link_libraries(scenario_resize_during_exit PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_resize_during_exit)
+foreach(function realloc _aligned_realloc HeapReAlloc)
+  add_test(NAME component.resize_during_exit_${function}
+    COMMAND repeat_exit 10 15000 "${expanded_block_header}"
+            $<TARGET_FILE:scenario_resize_during_exit> ${function})
+endforeach()
+# A thread stuck in the CRT delays the report by one second, but must not stop it.
+add_test(NAME component.resize_during_exit_stuck
+  COMMAND repeat_exit 3 5000 "${expanded_block_header}"
+          $<TARGET_FILE:scenario_resize_during_exit> realloc stuck)
+set_tests_properties(component.resize_during_exit_realloc
+  component.resize_during_exit__aligned_realloc component.resize_during_exit_HeapReAlloc
+  component.resize_during_exit_stuck PROPERTIES TIMEOUT 90
+  PASS_REGULAR_EXPRESSION "REPEAT OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
 # Without the exit object the exe tells mlt of its end only through its own import of ExitProcess.
 # A call that is still counted there would cost one second.
 foreach(scenario static_crt_busy_exit windows_dll_end_process)
