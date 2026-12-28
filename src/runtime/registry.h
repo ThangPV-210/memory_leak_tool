@@ -87,13 +87,14 @@ bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id,
 bool untrack_block(const void* ptr, core::AllocRecord* removed = nullptr);
 bool find_block(const void* ptr, core::AllocRecord& found);
 
-// Updates the record of a block that was resized without moving, in one step, so no report misses
-// the block. The stack is that of the new call, or invalid_stack_id to keep the old one.
-void update_resized(const void* ptr, std::size_t size, std::uint32_t stack_id);
 // The same without the late drops, for the code that applies them.
 bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, core::BlockKind kind,
                    std::uint16_t heap_id);
 bool erase_record(const void* ptr, core::AllocRecord* removed);
+
+// Updates the record of a block that was resized without moving, in one step, so no report misses
+// the block. The stack is that of the new call, or invalid_stack_id to keep the old one.
+void update_resized(const void* ptr, std::size_t size, std::uint32_t stack_id);
 
 using BlockFilter = bool (*)(const core::AllocRecord& record, void* context);
 // Untracks every matching block; holds one shard lock at a time.
