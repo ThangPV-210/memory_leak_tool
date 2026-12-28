@@ -61,8 +61,7 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
   destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
   free và invalid free vẫn được báo. Khi `MLT003` bị tắt một phần như vậy, mỗi báo cáo có một dòng
   `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`. DLL người dùng nằm dưới `C:\Windows` và nạp
-  sau `mlt.dll`, hoặc process có trên 1024 module, thì mlt không nhận ra DLL chưa được hook, nên các cặp này vẫn được
-  báo và có thể là báo giả.
+  sau `mlt.dll` thì mlt không nhận ra DLL chưa được hook, nên các cặp này vẫn được báo và có thể là báo giả.
 - **`MLT003` và leak vẫn có thể là báo giả khi DLL của Windows được nạp sau `mlt.dll`** (`LoadLibrary`, delay-load) và
   free khối của chương trình. Với DLL của Windows đã nạp sẵn lúc `mlt.dll` khởi động, mlt thấy các lần free đó và gỡ
   bản ghi, nên không báo giả.

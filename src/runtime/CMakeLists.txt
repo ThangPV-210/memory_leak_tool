@@ -39,6 +39,7 @@ add_library(mlt SHARED
   heap_ids.cpp
   hooks_iat.cpp
   leak_lists.cpp
+  modules.cpp
   new_layer.cpp
   record_drop.cpp
   registry.cpp

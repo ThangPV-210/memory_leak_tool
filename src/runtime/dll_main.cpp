@@ -6,6 +6,7 @@
 #include "runtime/exit_trap.h"
 #include "runtime/heap_ids.h"
 #include "runtime/hooks_iat.h"
+#include "runtime/modules.h"
 #include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
@@ -72,6 +73,7 @@ void initialize(HMODULE self_module) {
     init_heap_ids();
     init_late_drops();
     prepare_exit_trap();
+    init_modules();
     state.hooked_module_count = install_iat_hooks(self_module, state.options.hook_system_modules);
     state.is_active = true;
 }

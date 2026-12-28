@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- In a process with more than 1,024 modules, mlt skipped the modules past that number without a warning. It now looks at
+  every module that is loaded when `mlt.dll` starts
+
 ## [0.0.3-beta] - 2026-12-27
 
 ### Known limitations

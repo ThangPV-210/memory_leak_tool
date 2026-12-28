@@ -4,10 +4,9 @@
 #include <optional>
 
 #include "core/crt_owner.h"
+#include "core/module_list.h"
 
 namespace mlt::runtime {
-
-struct StaticModule;
 
 // Strings are never freed; an unknown part is an empty string, never nullptr.
 struct ResolvedFrame {
@@ -47,7 +46,7 @@ public:
     ResolvedFrame resolve(const void* frame);
     FrameCode code_at(const void* frame);
     // True when the PDB made with the module is loaded, with its private symbols.
-    bool has_pdb(StaticModule& module);
+    bool has_pdb(core::ModuleEntry& module);
     // Resolves one frame per module; that loads its PDB, so later lookups there load no DLL.
     void load_module(const void* frame);
     // From here on DbgHelp is only asked about modules whose PDB is loaded.

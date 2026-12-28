@@ -22,6 +22,7 @@
 #include "runtime/heap_hooks.h"
 #include "runtime/hook_guard.h"
 #include "runtime/iat_patch.h"
+#include "runtime/modules.h"
 #include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/release_check.h"
@@ -87,7 +88,7 @@ constexpr std::size_t max_replacements = max_crt_replacements + max_heap_replace
 constexpr std::size_t record_drops_per_crt = 8;
 constexpr std::size_t max_record_drops = crt_count * record_drops_per_crt + max_heap_record_drops;
 constexpr std::size_t max_patched_slots = 1024;
-constexpr DWORD max_module_count = 1024;
+constexpr DWORD first_module_capacity = 512;
 constexpr DWORD max_path_length = 1024;
 // UTF-8 takes at most 3 bytes per UTF-16 unit.
 constexpr std::size_t utf8_path_capacity = max_path_length * 3;
@@ -161,7 +162,6 @@ std::size_t static_crt_exe_replacement_count = 0;
 Replacement record_drops[max_record_drops];
 std::size_t record_drop_count = 0;
 std::size_t patched_slot_count = 0;
-HMODULE loaded_modules[max_module_count];
 
 // Written once, before any DLL notification.
 wchar_t windows_dir[MAX_PATH];
@@ -169,49 +169,9 @@ UINT windows_dir_length = 0;
 // Never cleared: such a DLL may have freed tracked blocks before it was unloaded.
 std::atomic<bool> unhooked_dll_seen{false};
 
-// User DLLs whose CRT has not run their global destructors yet.
-SRWLOCK pending_lock = SRWLOCK_INIT;
-HMODULE pending_modules[max_module_count];
-std::size_t pending_count = 0;
-
-void add_pending(HMODULE module) {
-    AcquireSRWLockExclusive(&pending_lock);
-    if (pending_count < max_module_count) {
-        pending_modules[pending_count++] = module;
-    }
-    ReleaseSRWLockExclusive(&pending_lock);
-}
-
-// Returns false when the module was not pending.
-bool remove_pending(HMODULE module, std::size_t& left_count) {
-    AcquireSRWLockExclusive(&pending_lock);
-    bool removed = false;
-    for (std::size_t index = 0; index < pending_count && !removed; ++index) {
-        if (pending_modules[index] == module) {
-            pending_modules[index] = pending_modules[--pending_count];
-            removed = true;
-        }
-    }
-    left_count = pending_count;
-    ReleaseSRWLockExclusive(&pending_lock);
-    return removed;
-}
-
-HMODULE module_at(const void* address) {
-    HMODULE module = nullptr;
-    const DWORD flags =
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
-    if (!GetModuleHandleExW(flags, static_cast<LPCWSTR>(address), &module)) {
-        return nullptr;
-    }
-    return module;
-}
-
 // The table lives in the image of the DLL whose atexit entries just ran.
 void finish_pending(const _onexit_table_t* table) {
-    const HMODULE module = module_at(table);
-    std::size_t left_count = 0;
-    if (module != nullptr && remove_pending(module, left_count) && left_count == 0) {
+    if (finish_pending_dll(table)) {
         on_dll_destructors_done();
     }
 }
@@ -973,6 +933,29 @@ void CALLBACK on_dll_load(ULONG reason, const DllNotificationData* data, void*) 
     }
 }
 
+// Returns the modules of the process in a buffer the caller frees, or nullptr.
+HMODULE* list_loaded_modules(const core::RawAllocator& allocator, DWORD& module_count) {
+    for (DWORD capacity = first_module_capacity;; capacity = module_count * 2) {
+        const auto buffer_bytes = static_cast<DWORD>(capacity * sizeof(HMODULE));
+        auto* const modules =
+            static_cast<HMODULE*>(allocator.allocate(buffer_bytes, allocator.context));
+        if (modules == nullptr) {
+            return nullptr;
+        }
+        DWORD needed_bytes = 0;
+        const bool is_listed =
+            K32EnumProcessModules(GetCurrentProcess(), modules, buffer_bytes, &needed_bytes) != 0;
+        module_count = static_cast<DWORD>(needed_bytes / sizeof(HMODULE));
+        if (is_listed && module_count <= capacity) {
+            return modules;
+        }
+        allocator.deallocate(modules, allocator.context);
+        if (!is_listed) {
+            return nullptr;
+        }
+    }
+}
+
 std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) {
     resolve_crts(std::make_index_sequence<crt_count>{});
     add_heap_replacements();
@@ -984,14 +967,12 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
     if (!register_dll_notification(&on_dll_load)) {
         unhooked_dll_seen = true;
     }
-    DWORD needed_bytes = 0;
-    if (!K32EnumProcessModules(GetCurrentProcess(), loaded_modules, sizeof(loaded_modules),
-                               &needed_bytes)) {
+    const core::RawAllocator allocator = heap_allocator();
+    DWORD module_count = 0;
+    HMODULE* const loaded_modules = list_loaded_modules(allocator, module_count);
+    if (loaded_modules == nullptr) {
         return 0;
     }
-    const auto listed_count = static_cast<DWORD>(needed_bytes / sizeof(HMODULE));
-    const DWORD module_count = listed_count < max_module_count ? listed_count : max_module_count;
-    const HMODULE exe_module = GetModuleHandleW(nullptr);
     std::size_t hooked_count = 0;
     for (DWORD index = 0; index < module_count; ++index) {
         const HMODULE module = loaded_modules[index];
@@ -1009,14 +990,22 @@ std::size_t patch_loaded_modules(HMODULE self_module, bool hook_system_modules) 
         if (is_hooked) {
             ++hooked_count;
         }
-        // The exe runs its atexit table inside exit(), not through this import.
-        if (patched_onexit && module != exe_module && !is_system && runs_crt_dll_startup(module)) {
-            add_pending(module);
+        if (is_system) {
+            continue;
         }
-        if (!is_system && has_static_crt) {
-            add_static_module(module, is_hooked);
+        char path[utf8_path_capacity];
+        core::ModuleEntry* const entry = add_module(module, {path, copy_module_path(module, path)});
+        if (entry == nullptr) {
+            continue;
+        }
+        entry->is_hooked = is_hooked;
+        // The exe runs its atexit table inside exit(), not through this import.
+        entry->is_pending = patched_onexit && !entry->is_exe && runs_crt_dll_startup(module);
+        if (has_static_crt) {
+            note_static_module(*entry);
         }
     }
+    allocator.deallocate(loaded_modules, allocator.context);
     return hooked_count;
 }
 
@@ -1035,24 +1024,6 @@ std::size_t install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
     const std::size_t hooked_count = patch_loaded_modules(self_module, hook_system_modules);
     ReleaseSRWLockExclusive(&patch_lock);
     return hooked_count;
-}
-
-std::size_t pending_dll_count() {
-    HMODULE listed[max_module_count];
-    AcquireSRWLockShared(&pending_lock);
-    const std::size_t listed_count = pending_count;
-    for (std::size_t index = 0; index < listed_count; ++index) {
-        listed[index] = pending_modules[index];
-    }
-    ReleaseSRWLockShared(&pending_lock);
-    // A DLL unloaded without calling the hook must not hold the exit report back.
-    std::size_t left_count = listed_count;
-    for (std::size_t index = 0; index < listed_count; ++index) {
-        if (module_at(listed[index]) != listed[index]) {
-            remove_pending(listed[index], left_count);
-        }
-    }
-    return left_count;
 }
 
 bool module_imports(HMODULE module, const void* function) {
