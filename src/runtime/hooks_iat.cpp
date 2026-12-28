@@ -93,11 +93,9 @@ constexpr std::size_t max_replacements =
     max_crt_replacements + max_heap_replacements + max_win32_replacements;
 constexpr std::size_t record_drops_per_crt = 8;
 constexpr std::size_t max_record_drops = crt_count * record_drops_per_crt + max_heap_record_drops;
-constexpr DWORD first_module_capacity = 512;
 constexpr DWORD max_path_length = 1024;
 // UTF-8 takes at most 3 bytes per UTF-16 unit.
 constexpr std::size_t utf8_path_capacity = max_path_length * 3;
-constexpr std::string_view unknown_module = "<unknown module>";
 
 struct CrtFunctions {
     MallocFn malloc;
@@ -867,7 +865,8 @@ std::string_view to_utf8(std::wstring_view path, char (&buffer)[utf8_path_capaci
             ? 0
             : WideCharToMultiByte(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), buffer,
                                   static_cast<int>(utf8_path_capacity), nullptr, nullptr);
-    return length > 0 ? std::string_view(buffer, static_cast<std::size_t>(length)) : unknown_module;
+    return length > 0 ? std::string_view(buffer, static_cast<std::size_t>(length))
+                      : core::unknown_module;
 }
 
 // May run under the loader lock, so the line is built on the stack.
@@ -963,18 +962,14 @@ bool is_system_path(std::wstring_view path) {
 
 // May run twice for a module that loads while mlt starts; the second run only fills gaps.
 // All flags of an entry are set again before the DLL runs code; its unload cleared is_pending.
-// Readers take no lock, so is_late goes before is_pending, and is_hooked before has_static_crt.
+// Readers take no lock, so those known only after the patch come last: is_hooked, is_pending, and
+// has_static_crt after both.
 void hook_module(HMODULE module, std::wstring_view wide_path, bool is_late) {
     char path_buffer[utf8_path_capacity];
     const std::string_view path = to_utf8(wide_path, path_buffer);
-    core::ModuleEntry* const entry = add_module(module, path, is_late);
     const bool is_system = is_system_path(wide_path);
     const bool is_exe = module == GetModuleHandleW(nullptr);
-    if (entry != nullptr) {
-        entry->is_system = is_system;
-        entry->is_late = is_late;
-        entry->is_exe = is_exe;
-    }
+    core::ModuleEntry* const entry = add_module(module, path, {is_exe, is_system, is_late});
     if (module == mlt_module) {
         return;
     }
@@ -1033,43 +1028,13 @@ void CALLBACK on_dll_event(ULONG reason, const DllNotificationData* data, void*)
     }
 }
 
-// Returns the modules of the process in a buffer the caller frees, or nullptr.
-HMODULE* list_loaded_modules(const core::RawAllocator& allocator, DWORD& module_count) {
-    for (DWORD capacity = first_module_capacity;; capacity = module_count * 2) {
-        const auto buffer_bytes = static_cast<DWORD>(capacity * sizeof(HMODULE));
-        auto* const modules =
-            static_cast<HMODULE*>(allocator.allocate(buffer_bytes, allocator.context));
-        if (modules == nullptr) {
-            return nullptr;
-        }
-        DWORD needed_bytes = 0;
-        const bool is_listed =
-            K32EnumProcessModules(GetCurrentProcess(), modules, buffer_bytes, &needed_bytes) != 0;
-        module_count = static_cast<DWORD>(needed_bytes / sizeof(HMODULE));
-        if (is_listed && module_count <= capacity) {
-            return modules;
-        }
-        allocator.deallocate(modules, allocator.context);
-        if (!is_listed) {
-            return nullptr;
-        }
-    }
-}
-
-void hook_loaded_modules() {
-    const core::RawAllocator allocator = heap_allocator();
-    DWORD module_count = 0;
-    HMODULE* const modules = list_loaded_modules(allocator, module_count);
-    if (modules == nullptr) {
-        return;
-    }
-    for (DWORD index = 0; index < module_count; ++index) {
+void hook_loaded_modules(const LoadedModules& loaded) {
+    for (std::size_t index = 0; index < loaded.size(); ++index) {
         wchar_t path[max_path_length];
         // A path that does not fit is cut, and counts as one outside the Windows directory.
-        const DWORD length = GetModuleFileNameW(modules[index], path, max_path_length);
-        hook_module(modules[index], {path, length < max_path_length ? length : length - 1}, false);
+        const DWORD length = GetModuleFileNameW(loaded[index], path, max_path_length);
+        hook_module(loaded[index], {path, length < max_path_length ? length : length - 1}, false);
     }
-    allocator.deallocate(modules, allocator.context);
 }
 
 const void* function_start(const void* address) {
@@ -1082,7 +1047,7 @@ const void* function_start(const void* address) {
 
 }  // namespace
 
-void install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
+void install_iat_hooks(HMODULE self_module, LoadedModules& loaded, bool hook_system_modules) {
     mlt_module = self_module;
     hooks_system_modules = hook_system_modules;
     resolve_loaded_crts(std::make_index_sequence<crt_count>{});
@@ -1099,7 +1064,11 @@ void install_iat_hooks(HMODULE self_module, bool hook_system_modules) {
     if (!register_dll_notification(&on_dll_event)) {
         unhooked_dll_seen = true;
     }
-    hook_loaded_modules();
+    // Listed after that, so no DLL can load in between.
+    if (!loaded.read()) {
+        unhooked_dll_seen = true;
+    }
+    hook_loaded_modules(loaded);
 }
 
 bool module_imports(HMODULE module, const void* function) {

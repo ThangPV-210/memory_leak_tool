@@ -32,7 +32,7 @@ struct TestList {
     }
 
     ModuleEntry* add(const ModuleIdentity& identity, std::string_view path, bool is_late = true) {
-        return modules.add(identity, path, is_late);
+        return modules.add(identity, path, {false, false, is_late});
     }
 
     ModuleList modules{};
@@ -203,13 +203,61 @@ TEST(ModuleList, FailsWithoutMemory) {
     ModuleList modules{};
     modules.init(allocator.raw());
     allocator.should_fail = true;
-    EXPECT_EQ(modules.add(identity_at(base_of(0)), "plugin.dll", true), nullptr);
+    EXPECT_EQ(modules.add(identity_at(base_of(0)), "plugin.dll", {}), nullptr);
     EXPECT_EQ(modules.size(), 0u);
     // Its frames must not get the name of another module.
     EXPECT_TRUE(modules.needs_tags());
     allocator.should_fail = false;
-    EXPECT_NE(modules.add(identity_at(base_of(0)), "plugin.dll", true), nullptr);
+    EXPECT_NE(modules.add(identity_at(base_of(0)), "plugin.dll", {}), nullptr);
     EXPECT_EQ(modules.size(), 1u);
+}
+
+TEST(ModuleList, ReserveFailsAtEachAllocation) {
+    constexpr std::size_t module_count = 1000;
+    std::size_t allowed = 0;
+    for (;; ++allowed) {
+        CountingAllocator allocator;
+        allocator.allocation_limit = allowed;
+        ModuleList modules{};
+        modules.init(allocator.raw());
+        if (modules.reserve(module_count)) {
+            break;
+        }
+        EXPECT_EQ(modules.size(), 0u);
+        ASSERT_LT(allowed, module_count);
+    }
+    EXPECT_GT(allowed, 1u);
+}
+
+TEST(ModuleList, KeepsReservedModulesWithoutTheirPaths) {
+    constexpr std::size_t module_count = 1000;
+    CountingAllocator allocator;
+    ModuleList modules{};
+    modules.init(allocator.raw());
+    ASSERT_TRUE(modules.reserve(module_count));
+    allocator.should_fail = true;
+    for (std::size_t index = 0; index < module_count; ++index) {
+        const ModuleEntry* const entry = modules.add(identity_at(base_of(index)), "plugin.dll", {});
+        ASSERT_NE(entry, nullptr);
+        ASSERT_EQ(entry->identity.base, base_of(index));
+        ASSERT_EQ(entry->path, "<unknown module>");
+    }
+    EXPECT_EQ(modules.size(), module_count);
+}
+
+TEST(ModuleList, EachLoadSetsTheFlags) {
+    TestList list;
+    ModuleEntry* const entry =
+        list.modules.add(identity_at(base_of(0)), "plugin.dll", {true, true, false});
+    ASSERT_NE(entry, nullptr);
+    EXPECT_TRUE(entry->is_exe);
+    EXPECT_TRUE(entry->is_system);
+    EXPECT_FALSE(entry->is_late);
+    list.modules.mark_unloaded(base_of(0));
+    EXPECT_EQ(list.add(identity_at(base_of(0)), "plugin.dll"), entry);
+    EXPECT_FALSE(entry->is_exe);
+    EXPECT_FALSE(entry->is_system);
+    EXPECT_TRUE(entry->is_late);
 }
 
 TEST(ModuleList, ReadersSeeWholeEntriesWhileAddRuns) {

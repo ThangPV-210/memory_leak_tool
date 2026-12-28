@@ -40,6 +40,15 @@ inline const void* make_frame(std::uintptr_t address, std::uint32_t generation) 
         address | (static_cast<std::uintptr_t>(generation) << generation_shift));
 }
 
+constexpr std::string_view unknown_module = "<unknown module>";
+
+// What is known about a module before it is patched; see ModuleEntry.
+struct ModuleFlags {
+    bool is_exe = false;
+    bool is_system = false;
+    bool is_late = false;
+};
+
 struct ModuleEntry {
     ModuleIdentity identity;
     // UTF-8; lives as long as the entry.
@@ -91,9 +100,13 @@ public:
         limit_ = limit;
     }
 
-    // Returns the existing entry when the same DLL is back at the same address.
-    // Returns nullptr without memory, or for a late module when the list is full.
-    ModuleEntry* add(const ModuleIdentity& identity, std::string_view path, bool is_late);
+    // Makes room for that many modules in all, so adding them cannot fail.
+    bool reserve(std::size_t count);
+    // Returns the existing entry, with the new flags, when the same DLL is back at the same
+    // address. Returns nullptr without room, or for a late module when the list is full. A path
+    // that cannot be copied becomes unknown_module.
+    ModuleEntry* add(const ModuleIdentity& identity, std::string_view path,
+                     const ModuleFlags& flags);
     void mark_unloaded(std::uintptr_t base);
 
     // The loaded module that contains the address, or nullptr.
@@ -120,7 +133,8 @@ private:
     static constexpr unsigned region_shift = 16;
     static constexpr std::size_t region_slot_count = 1024;
 
-    ModuleEntry* append(const ModuleIdentity& identity, std::string_view path);
+    ModuleEntry* append(const ModuleIdentity& identity, std::string_view path,
+                        const ModuleFlags& flags);
     ModuleEntry* reserve_entry(std::size_t index);
     void activate(ModuleEntry& entry);
     // True when a listed module has or had some of the addresses.

@@ -2,11 +2,14 @@
 
 #include <windows.h>
 
+#include "runtime/loaded_modules.h"
+
 namespace mlt::runtime {
 
-// Patches CRT heap imports in every module but mlt.dll, now and when more are loaded.
+// Patches CRT heap imports in every module but mlt.dll, now and when more are loaded. Call after
+// init_modules, with the same loaded.
 // Also patches _execute_onexit_table, to learn when each user DLL has run its destructors.
-void install_iat_hooks(HMODULE self_module, bool hook_system_modules);
+void install_iat_hooks(HMODULE self_module, LoadedModules& loaded, bool hook_system_modules);
 // True when an import slot of the module holds the function's address.
 bool module_imports(HMODULE module, const void* function);
 // True when the module's CRT startup calls exit in a shared CRT DLL, hooked or not.

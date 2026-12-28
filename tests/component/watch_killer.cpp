@@ -32,7 +32,9 @@ int run_in_own_console(int argc, char** argv) {
         return 1;
     }
     WaitForSingleObject(process.hProcess, INFINITE);
-    return 0;
+    DWORD exit_code = 1;
+    GetExitCodeProcess(process.hProcess, &exit_code);
+    return static_cast<int>(exit_code);
 }
 
 }  // namespace

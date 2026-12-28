@@ -9,6 +9,10 @@
 #ifndef MLT_MODULE_LIMIT
 #define MLT_MODULE_LIMIT core::max_listed_modules
 #endif
+// The same.
+#ifndef MLT_FIRST_MODULE_CAPACITY
+#define MLT_FIRST_MODULE_CAPACITY 512
+#endif
 
 namespace mlt::runtime {
 
@@ -47,15 +51,20 @@ bool is_module_present(const core::ModuleEntry& entry) {
     return GetModuleHandleExW(flags, reinterpret_cast<LPCWSTR>(base), &module) && module == base;
 }
 
-void init_modules() { modules.init(heap_allocator(), MLT_MODULE_LIMIT); }
+bool init_modules(LoadedModules& loaded) {
+    modules.init(heap_allocator(), MLT_MODULE_LIMIT);
+    return loaded.reserve(heap_allocator(), MLT_FIRST_MODULE_CAPACITY) &&
+           modules.reserve(loaded.capacity());
+}
 
 const core::ModuleList& module_list() { return modules; }
 
-core::ModuleEntry* add_module(HMODULE module, std::string_view path, bool is_late) {
+core::ModuleEntry* add_module(HMODULE module, std::string_view path,
+                              const core::ModuleFlags& flags) {
     const core::ModuleIdentity identity =
         read_module_identity(reinterpret_cast<const unsigned char*>(module));
     AcquireSRWLockExclusive(&modules_lock);
-    core::ModuleEntry* const entry = modules.add(identity, path, is_late);
+    core::ModuleEntry* const entry = modules.add(identity, path, flags);
     ReleaseSRWLockExclusive(&modules_lock);
     return entry;
 }

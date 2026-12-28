@@ -26,19 +26,36 @@ bool is_same_module(const ModuleIdentity& left, const ModuleIdentity& right) {
            std::memcmp(left.pdb_guid, right.pdb_guid, sizeof(left.pdb_guid)) == 0;
 }
 
+void set_flags(ModuleEntry& entry, const ModuleFlags& flags) {
+    entry.is_exe = flags.is_exe;
+    entry.is_system = flags.is_system;
+    entry.is_late = flags.is_late;
+}
+
 }  // namespace
 
-ModuleEntry* ModuleList::add(const ModuleIdentity& identity, std::string_view path, bool is_late) {
+bool ModuleList::reserve(std::size_t count) {
+    for (std::size_t index = 0; index < count; ++index) {
+        if (reserve_entry(index) == nullptr) {
+            return false;
+        }
+    }
+    return true;
+}
+
+ModuleEntry* ModuleList::add(const ModuleIdentity& identity, std::string_view path,
+                             const ModuleFlags& flags) {
     const std::size_t count = entry_count_.load(std::memory_order_relaxed);
     ModuleEntry* added = nullptr;
     for (std::size_t index = 0; index < count && added == nullptr; ++index) {
         ModuleEntry& entry = at(index);
         if (is_same_module(entry.identity, identity) && entry.path == path) {
             added = &entry;
+            set_flags(entry, flags);
         }
     }
-    if (added == nullptr && (!is_late || count < limit_)) {
-        added = append(identity, path);
+    if (added == nullptr && (!flags.is_late || count < limit_)) {
+        added = append(identity, path, flags);
     }
     if (added != nullptr) {
         activate(*added);
@@ -52,7 +69,8 @@ ModuleEntry* ModuleList::add(const ModuleIdentity& identity, std::string_view pa
     return added;
 }
 
-ModuleEntry* ModuleList::append(const ModuleIdentity& identity, std::string_view path) {
+ModuleEntry* ModuleList::append(const ModuleIdentity& identity, std::string_view path,
+                                const ModuleFlags& flags) {
     const std::size_t count = entry_count_.load(std::memory_order_relaxed);
     ModuleEntry* const entry = reserve_entry(count);
     if (entry == nullptr) {
@@ -60,12 +78,13 @@ ModuleEntry* ModuleList::append(const ModuleIdentity& identity, std::string_view
     }
     auto* const kept_path =
         static_cast<char*>(allocator_.allocate(path.size() + 1, allocator_.context));
-    if (kept_path == nullptr) {
-        return nullptr;
+    entry->path = unknown_module;
+    if (kept_path != nullptr) {
+        std::memcpy(kept_path, path.data(), path.size());
+        entry->path = {kept_path, path.size()};
     }
-    std::memcpy(kept_path, path.data(), path.size());
     entry->identity = identity;
-    entry->path = {kept_path, path.size()};
+    set_flags(*entry, flags);
     entry->shares_addresses = mark_shared_addresses(identity);
     if (entry->shares_addresses) {
         entry->generation = ++generation_count_;

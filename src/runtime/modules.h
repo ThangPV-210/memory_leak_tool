@@ -6,14 +6,17 @@
 #include <string_view>
 
 #include "core/module_list.h"
+#include "runtime/loaded_modules.h"
 
 namespace mlt::runtime {
 
-// Call after init_registry.
-void init_modules();
+// Call after init_registry. Allocates the room for every loaded module, in the list and in loaded,
+// so nothing can fail once the first one is patched. Returns false without memory.
+bool init_modules(LoadedModules& loaded);
 const core::ModuleList& module_list();
 // Lists the module as loaded; the path is UTF-8. See ModuleList::add for a null result.
-core::ModuleEntry* add_module(HMODULE module, std::string_view path, bool is_late);
+core::ModuleEntry* add_module(HMODULE module, std::string_view path,
+                              const core::ModuleFlags& flags);
 // The entry stays, so its leaks keep a name.
 void mark_module_unloaded(HMODULE module);
 // Asks the loader, which may have unloaded the module without telling mlt.

@@ -65,7 +65,9 @@ void initialize(HMODULE self_module) {
     if (!state.options.enabled) {
         return;
     }
-    if (!init_registry() || !init_capture(self_module, state.options.stack_depth)) {
+    LoadedModules loaded;
+    if (!init_registry() || !init_capture(self_module, state.options.stack_depth) ||
+        !init_modules(loaded)) {
         write_stderr("[mlt] init failed, leak tracking is off\n");
         return;
     }
@@ -73,8 +75,7 @@ void initialize(HMODULE self_module) {
     init_heap_ids();
     init_late_drops();
     prepare_exit_trap();
-    init_modules();
-    install_iat_hooks(self_module, state.options.hook_system_modules);
+    install_iat_hooks(self_module, loaded, state.options.hook_system_modules);
     state.is_active = true;
 }
 
