@@ -28,7 +28,7 @@ bool read_debug_block(const void* ptr, std::size_t size, core::DebugBlock& parse
     }
 }
 
-StaticModule* module_of_stack(std::uint32_t stack_id) {
+core::ModuleEntry* module_of_stack(std::uint32_t stack_id) {
     const void* caller = nullptr;
     return copy_stack(stack_id, &caller, 1) == 1 ? find_static_module(caller) : nullptr;
 }
@@ -40,7 +40,7 @@ void add_block(const void* ptr, const core::AllocRecord& record, void* context) 
         lists.leaks.add(ptr, record);
         return;
     }
-    StaticModule* const module = module_of_stack(record.stack_id);
+    core::ModuleEntry* const module = module_of_stack(record.stack_id);
     if (module == nullptr && record.stack_id != core::invalid_stack_id) {
         lists.leaks.add(ptr, record);
         return;
@@ -131,7 +131,7 @@ bool calls_next(SymbolSession& symbols, const void* const* frames, std::uint32_t
             core::origin_of(next) == core::CodeOrigin::allocator);
 }
 
-core::BlockOwner find_owner(SymbolSession& symbols, const StaticModule& module,
+core::BlockOwner find_owner(SymbolSession& symbols, const core::ModuleEntry& module,
                             std::uint32_t stack_id) {
     const void* frames[core::max_stack_depth];
     const std::uint32_t depth = copy_stack(stack_id, frames, core::max_stack_depth);
@@ -162,7 +162,7 @@ void sort_out(LeakLists& lists, core::Aggregator& from, SymbolSession* symbols) 
     // Backwards, as moving a group puts the last one in its place.
     for (std::size_t index = from.group_count(); index-- > 0;) {
         const std::uint32_t stack_id = from.group(index).stack_id;
-        StaticModule* const module = module_of_stack(stack_id);
+        core::ModuleEntry* const module = module_of_stack(stack_id);
         if (module == nullptr) {
             continue;
         }
