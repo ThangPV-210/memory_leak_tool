@@ -336,7 +336,17 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   mlt chờ phần đó tối đa 10 giây, vì đọc PDB lớn có thể lâu thật, rồi in báo cáo chỉ có địa chỉ thô, kèm dòng
   `[mlt] another thread did not finish mlt_report in time ...`. Báo cáo này chỉ ra `stderr`, không gửi cho debugger, vì
   thread đó có thể đang giữ lock của `OutputDebugString`.
-- Vẫn còn sáu ca hiếm mà thread bị treo làm chương trình treo lúc thoát:
+- Khi không gắn debugger, `OutputDebugString` của Windows chờ một mutex dùng chung với mọi chương trình trong phiên đăng
+  nhập (`DBWinMutex`), rồi chờ chương trình đang nghe (như DebugView) đọc xong dòng trước, mỗi lần tối đa 10 giây. mlt in
+  hết báo cáo ra `stderr` trước, rồi tự chờ hai thứ đó: 100 ms mỗi lần, 500 ms cho cả báo cáo. Hết hạn thì mlt bỏ các
+  dòng còn lại của phần gửi này, và in `[mlt] a program that reads debug output did not respond in time ...` nếu có
+  chương trình đang nghe.
+  - Người nghe đọc chậm có thể chỉ nhận được phần đầu báo cáo.
+  - Dòng `[mlt] could not hook <path>` không chờ chút nào, vì mlt đang giữ loader lock. Người nghe chưa đọc xong dòng
+    trước thì mất dòng này, và không có ghi chú nào.
+  - Người nghe không cho chương trình khác đặt lại event `DBWIN_BUFFER_READY` thì mlt không thử trước được. Nếu người
+    nghe đó ngừng đọc thì mỗi dòng vẫn có thể đứng 10 giây. Đặt `MLT_OPTIONS=debugger_output=0` để tránh.
+- Vẫn còn năm ca hiếm mà thread bị treo làm chương trình treo lúc thoát:
   - code thoát chờ một thread khác, mà thread đó đang chờ lock của mlt. Thread giữ loader lock cũng vậy nếu nó đã chờ từ
     trước khi cửa chặn đóng;
   - thread bị treo sau khi `exit` bắt đầu nhưng trước khi cửa chặn đóng (ví dụ do một handler `atexit` treo nó), rồi
@@ -346,8 +356,6 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   - thread bị treo đúng trong khoảng rất ngắn giữa lúc mlt thử các lock và lúc mlt đọc bảng khối. Phần ký hiệu cũng có khe
     như vậy: mlt thử lock, thấy thread khác vừa bắt đầu một báo cáo, rồi mới chờ lấy lock mà không có hạn. Thread đó bị
     treo đúng trong khe này thì chương trình treo;
-  - thread bị treo trong `OutputDebugString` do chính chương trình gọi, không phải trong `mlt_report()`: báo cáo lúc thoát
-    chờ lock của hàm đó, cả khi không gắn debugger. Đặt `MLT_OPTIONS=debugger_output=0` để tránh;
   - thread bị treo trong `mlt_report()` khi đang giữ cả lock của Windows (heap của process hoặc loader lock). Không có mlt
     thì thread bị treo giữ lock đó cũng làm chương trình treo.
 - Chương trình chạy dưới `mlt_watch` (có biến `MLT_WATCH_PIPE`) có thêm một thread của mlt:

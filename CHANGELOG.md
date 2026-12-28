@@ -14,6 +14,10 @@
   `docs/limitations.md`
 - A report could miss a block that a Windows DLL was resizing with `_expand`
 - `mlt_report` called after the report at exit now says so when it cannot list new blocks of a `/MT` module
+- Without a debugger, a program could stand still for up to 10 seconds per report line, at exit or in `mlt_report`, when
+  another program held the mutex of `OutputDebugString` or a listener such as DebugView did not read. The whole report
+  now goes to stderr first, and mlt then waits half a second at most to send it on. A listener that misses lines is
+  named in a `[mlt]` line; see `docs/limitations.md`
 
 ## [0.0.3-beta] - 2026-12-27
 
