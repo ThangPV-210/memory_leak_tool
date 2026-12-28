@@ -34,6 +34,9 @@ ShutdownInProgressFn shutdown_in_progress = nullptr;
 // blocks go unrecorded from then on.
 std::atomic<bool> lock_orphaned{false};
 Shard* shards = nullptr;
+// The lock of a block's shard guards its slot here. Null when there was no memory for it.
+core::FreedBlock* freed_slots = nullptr;
+static_assert(core::freed_slot_bits >= shard_bits, "a freed slot must belong to one shard");
 core::LiveBytes live_bytes;
 thread_local ThreadState thread_state = ThreadState::fresh;
 std::atomic<DWORD> untracked_thread_id{0};
@@ -134,6 +137,10 @@ bool init_registry() {
     for (std::size_t index = 0; index < shard_count; ++index) {
         new (&shards[index]) Shard();
     }
+    // Pages stay untouched until used.
+    freed_slots = static_cast<core::FreedBlock*>(
+        VirtualAlloc(nullptr, core::freed_slot_count * sizeof(core::FreedBlock),
+                     MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
     return true;
 }
 
@@ -215,6 +222,39 @@ bool untrack_block(const void* ptr, core::AllocRecord* removed) {
     return erase_record(ptr, removed);
 }
 
+bool untrack_freed_block(const void* ptr, std::uint32_t free_stack_id, core::AllocRecord& removed) {
+    apply_late_drops();
+    return erase_record(ptr, &removed, &free_stack_id);
+}
+
+void forget_freed_block(const void* ptr) {
+    Shard& shard = shard_of(ptr);
+    if (freed_slots == nullptr || !acquire_lock(shard.lock, progress_of(shard))) {
+        return;
+    }
+    core::FreedTable(freed_slots).forget(ptr);
+    ReleaseSRWLockExclusive(&shard.lock);
+}
+
+bool find_freed_block(const void* ptr, core::FreedBlock& found) {
+    constexpr ULONGLONG longest_wait_ms = 50;
+    Shard& shard = shard_of(ptr);
+    if (freed_slots == nullptr) {
+        return false;
+    }
+    // Never waits for good: at shutdown a killed thread may hold the lock forever. Once that is
+    // known, not even briefly, since a program can free thousands of blocks wrongly while it exits.
+    const bool is_locked = lock_orphaned
+                               ? TryAcquireSRWLockExclusive(&shard.lock) != 0
+                               : try_lock_until(shard.lock, GetTickCount64() + longest_wait_ms);
+    if (!is_locked) {
+        return false;
+    }
+    const bool is_known = core::FreedTable(freed_slots).find(ptr, found);
+    ReleaseSRWLockExclusive(&shard.lock);
+    return is_known;
+}
+
 bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, core::BlockKind kind,
                    std::uint16_t heap_id) {
     // The CPU clock orders blocks across threads without a counter they would fight over.
@@ -243,7 +283,7 @@ bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, co
     return inserted;
 }
 
-bool erase_record(const void* ptr, core::AllocRecord* removed) {
+bool erase_record(const void* ptr, core::AllocRecord* removed, const std::uint32_t* free_stack_id) {
     core::AllocRecord record{};
     Shard& shard = shard_of(ptr);
     if (!acquire_lock(shard.lock, progress_of(shard))) {
@@ -252,6 +292,9 @@ bool erase_record(const void* ptr, core::AllocRecord* removed) {
     const bool erased = shard.table.erase(ptr, &record);
     if (erased) {
         shard.counters.on_free();
+        if (free_stack_id != nullptr && freed_slots != nullptr) {
+            core::FreedTable(freed_slots).remember(ptr, record, *free_stack_id);
+        }
     }
     ReleaseSRWLockExclusive(&shard.lock);
     if (!erased) {

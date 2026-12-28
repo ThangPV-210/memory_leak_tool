@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <iterator>
 #include <thread>
 #include <utility>
@@ -141,15 +142,19 @@ Spread spread_of(double (&samples)[repeat_count]) {
     return {samples[0], samples[repeat_count / 2], samples[repeat_count - 1]};
 }
 
-// Both sides run back to back in every round, so other load on the machine hits them alike.
+// Both sides run back to back and take turns to go first, so other load hits them alike.
 void print_case(const AllocFunctions& plain, const AllocFunctions& tracked, std::size_t size,
                 unsigned thread_count, const Settings& settings, bool use_many_paths) {
     double plain_ns[repeat_count];
     double tracked_ns[repeat_count];
     double ratios[repeat_count];
     for (std::size_t round = 0; round < repeat_count; ++round) {
-        plain_ns[round] = measure(plain, size, thread_count, settings, use_many_paths);
-        tracked_ns[round] = measure(tracked, size, thread_count, settings, use_many_paths);
+        const bool plain_first = round % 2 == 0;
+        for (const bool is_plain : {plain_first, !plain_first}) {
+            const AllocFunctions& functions = is_plain ? plain : tracked;
+            (is_plain ? plain_ns : tracked_ns)[round] =
+                measure(functions, size, thread_count, settings, use_many_paths);
+        }
         ratios[round] = tracked_ns[round] / plain_ns[round];
     }
     const Spread ratio = spread_of(ratios);
