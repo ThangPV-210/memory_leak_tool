@@ -1415,6 +1415,10 @@ void write_exit_report() {
         if (must_wait_for_dlls(false)) {
             return;
         }
+    } else if (static_module_count() == 0) {
+        // A block has no record while a thread resizes it, so let those calls finish first.
+        // Not with /MT modules: the gate would let their threads run on, but hide their new blocks.
+        close_exit_gate(!guard.entered());
     }
     if (!exit_report_done.exchange(true)) {
         if (can_read_records()) {

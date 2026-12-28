@@ -43,9 +43,18 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
   mlt hook `malloc`, `calloc`, `realloc`, `_recalloc`, `_expand`, `_strdup`, `_wcsdup`, `_mbsdup`, `_dupenv_s`,
   `_wdupenv_s`, `_aligned_malloc`, `_aligned_realloc`, `_aligned_recalloc`, `_aligned_offset_malloc`,
   `_aligned_offset_realloc`, `_aligned_offset_recalloc`, các hàm free tương ứng, và bản `_dbg` của tất cả các hàm này.
-- **Báo cáo in ra đúng lúc một thread khác đang đổi cỡ khối có thể thiếu khối đó**, kể cả báo cáo lúc thoát: mlt gỡ bản
-  ghi trước khi gọi hàm thật và chỉ ghi lại sau khi hàm trả về. Điều này đúng với `realloc`, `_recalloc`, các hàm
-  `_aligned_*` đổi cỡ và `HeapReAlloc`. `_expand` của CRT dùng chung không bị, trừ hai trường hợp:
+- **Báo cáo in ra đúng lúc một thread khác đang đổi cỡ khối có thể thiếu khối đó**: mlt gỡ bản ghi trước khi gọi hàm
+  thật và chỉ ghi lại sau khi hàm trả về. Điều này đúng với `realloc`, `_recalloc`, các hàm `_aligned_*` đổi cỡ và
+  `HeapReAlloc`. Báo cáo lúc thoát của chương trình chỉ có module `/MD` không bị: mlt chờ các lời gọi đó xong rồi mới
+  in, tối đa 1 giây. Các báo cáo sau vẫn có thể thiếu khối:
+  - `mlt_report()` gọi giữa chừng;
+  - báo cáo lúc thoát khi chương trình có module `/MT`. Khi một thread gọi `realloc` liên tục trên một khối trong exe
+    `/MT`, 41 đến 50 trên 60 lượt thoát thiếu khối đó;
+  - báo cáo lúc thoát khi chương trình thoát bằng `ExitProcess`, `_exit`, `quick_exit`, khi exe không có object thoát, và
+    khi báo cáo không có ký hiệu vì một trong các lý do ở mục
+    [Theo dõi, báo cáo và lúc thoát](#theo-dõi-báo-cáo-và-lúc-thoát).
+
+  `_expand` của CRT dùng chung không bị, trừ hai trường hợp:
   - `_expand` của CRT tĩnh (`/MT`, `/MTd`), vì nó đổi cỡ bằng `HeapReAlloc`. Khi một thread gọi `_expand` liên tục trên
     một khối (exe `/MT`, bản Release), 26 trong 30 lượt thoát có báo cáo thiếu khối đó. Chương trình thường gọi thưa hơn
     nhiều, nên hiếm gặp hơn;
@@ -324,11 +333,12 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   `module+0xOFFSET`.
 - Chỉ chờ DLL dùng phần khởi động DLL của CRT (có import `_initterm`). DLL có phần đó nhưng đặt
   entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
-- Có DLL người dùng mà còn thread chạy lúc thoát: mlt giữ các thread khác ở cửa hook (tối đa 2 giây)
-  và chờ tối đa 1 giây cho các lời gọi CRT đang dở xong, để `ExitProcess` không giết thread đang giữ
+- Có DLL người dùng, hoặc chương trình chỉ có module `/MD`, mà còn thread chạy lúc thoát: mlt giữ các
+  thread khác ở cửa hook (tối đa 2 giây) và chờ tối đa 1 giây cho các lời gọi CRT đang dở xong, để `ExitProcess` không giết thread đang giữ
   lock của CRT hay của mlt. Thread đang giữ loader lock (đang kết thúc, đang nạp hoặc gỡ DLL) được đi
   qua, vì `ExitProcess` cũng cần lock đó. Nếu code thoát phải chờ một thread đang bị giữ, process
-  thoát chậm thêm tối đa 2 giây.
+  thoát chậm thêm tối đa 2 giây. Không có DLL người dùng, một thread `realloc` liên tục làm lúc thoát chậm thêm trung
+  bình 6 đến 12 ms, và một thread kẹt trong CRT làm chậm thêm 1 giây. Không có thread nào đang chạy thì không chậm thêm.
 - Vẫn có lock của mlt bị thread đã chết giữ, hoặc với debug CRT (`/MDd`) hết 1 giây mà còn thread kẹt
   trong CRT, thì báo cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng
   `printing a snapshot ...` ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác
@@ -357,7 +367,8 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   - code thoát chờ một thread khác, mà thread đó đang chờ lock của mlt. Thread giữ loader lock cũng vậy nếu nó đã chờ từ
     trước khi cửa chặn đóng;
   - thread bị treo sau khi `exit` bắt đầu nhưng trước khi cửa chặn đóng (ví dụ do một handler `atexit` treo nó), rồi
-    một handler hay destructor chạy trước cửa chặn lại cấp phát hoặc free. Cửa chỉ đóng khi chương trình có DLL người dùng;
+    một handler hay destructor chạy trước cửa chặn lại cấp phát hoặc free. Cửa chỉ đóng khi chương trình có DLL người dùng
+    hoặc chỉ có module `/MD`;
   - `HeapCreate` và `HeapDestroy` dùng một lock riêng của mlt. Lock đó chưa có hạn chờ khi cửa chặn chưa đóng và mlt chưa
     thôi theo dõi, ví dụ khi thread bị treo chỉ giữ đúng lock này;
   - thread bị treo đúng trong khoảng rất ngắn giữa lúc mlt thử các lock và lúc mlt đọc bảng khối. Phần ký hiệu cũng có khe
