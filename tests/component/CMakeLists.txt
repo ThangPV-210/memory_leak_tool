@@ -1222,6 +1222,18 @@ target_compile_definitions(second_version_plugin PRIVATE SECOND_VERSION)
 add_checked_scenario(replaced_dll SOURCES replaced_dll.cpp PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}replaced_plugin.cpp[(]14[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n    replaced_plugin.cpp[(]14[)] [^\n]*leak_in_first <- [^\n]*\nSummary: .*SCENARIO OK\n.*==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}replaced_plugin.cpp[(]8[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n    replaced_plugin.cpp[(]8[)] [^\n]*leak_in_second <- [^\n]*${location}replaced_plugin.cpp[(]14[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n    replaced_plugin.cpp[(]14[)] [^\n]*leak_in_first <- [^\n]*\nSummary: ")
 add_dependencies(scenario_replaced_dll first_version_plugin second_version_plugin)
 
+# The leaks of a DLL never count for another one with the same stacks.
+foreach(twin first second)
+  add_library(${twin}_twin_plugin SHARED twin_plugin.cpp)
+  target_link_libraries(${twin}_twin_plugin PRIVATE mlt_compile_options)
+  target_link_options(${twin}_twin_plugin PRIVATE /BASE:0x7ff630000000 /DYNAMICBASE:NO)
+  keep_pdb(${twin}_twin_plugin)
+endforeach()
+set(twin_leak "[A-Za-z]:[^\n]*twin_dlls.cpp[(][0-9]+[)]: warning MLT001: 200 bytes in 5 blocks [(]40 B each[)]\n    ")
+add_checked_scenario(twin_dlls SOURCES twin_dlls.cpp
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 10 blocks, 400 bytes ====\n${twin_leak}(first_twin_plugin.dll[+]0x[^\n]*\n${twin_leak}second|second_twin_plugin.dll[+]0x[^\n]*\n${twin_leak}first)_twin_plugin.dll[+]0x")
+add_dependencies(scenario_twin_dlls first_twin_plugin second_twin_plugin)
+
 # A DLL with one heap import that mlt does not know is skipped whole.
 add_library(foreign_free_plugin SHARED foreign_free_plugin.cpp)
 target_link_libraries(foreign_free_plugin PRIVATE mlt_compile_options)
