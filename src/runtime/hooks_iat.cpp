@@ -962,6 +962,8 @@ bool is_system_path(std::wstring_view path) {
 }
 
 // May run twice for a module that loads while mlt starts; the second run only fills gaps.
+// All flags of an entry are set again before the DLL runs code; its unload cleared is_pending.
+// Readers take no lock, so is_late goes before is_pending, and is_hooked before has_static_crt.
 void hook_module(HMODULE module, std::wstring_view wide_path, bool is_late) {
     char path_buffer[utf8_path_capacity];
     const std::string_view path = to_utf8(wide_path, path_buffer);

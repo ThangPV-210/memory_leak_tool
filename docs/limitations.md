@@ -328,6 +328,9 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   khi mlt không thấy lời gọi `exit` đầu tiên, hoặc khi `exit` được gọi lại từ trong một handler thoát, vì CRT có thể treo
   trước khi DLL đó được gỡ. Báo cáo khi đó in ngay, kèm dòng `[mlt] exit report does not wait for N DLL(s) loaded at run
   time ...`: khối mà destructor của các DLL đó trả sau đó có thể bị báo leak giả.
+- Nếu một thread vẫn đang nạp DLL lúc chương trình thoát, báo cáo lúc thoát bỏ qua mọi khối cấp sau khi cửa chặn đóng, vì
+  DLL đó sẽ tự trả chúng. Khối cũ mà thread đó đổi cỡ đúng lúc này cũng bị bỏ qua. Khi chương trình có module `/MT`, hoặc
+  khi báo cáo không có ký hiệu, mlt không bỏ qua như vậy, nên khối của DLL đang nạp có thể bị báo leak giả.
 - Nếu `FreeLibrary` gỡ DLL cuối cùng đang được chờ đúng lúc thread khác đang trong `mlt_report()`, báo cáo lúc
   thoát bị hoãn tới khi process kết thúc. Khi đó DLL đã được gỡ, nên khối cấp trong destructor của nó chỉ có
   `module+0xOFFSET`.

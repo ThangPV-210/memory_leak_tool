@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <intrin.h>
+
 #include <atomic>
 #include <cstdint>
 #include <optional>
@@ -1389,7 +1391,19 @@ void write_exit_report() {
         }
         return;
     }
-    if (must_wait_for_dlls(exit_is_nested)) {
+    bool waits_for_dlls = must_wait_for_dlls(exit_is_nested);
+    if (static_module_count() == 0 && !waits_for_dlls) {
+        // A block has no record while a thread resizes it, so let those calls finish first.
+        // Not with /MT modules: the gate would let their threads run on, but hide their new blocks.
+        close_exit_gate(!guard.entered());
+        // The gate lets a thread load a DLL. One with blocks from before this is waited for.
+        const std::uint64_t gate_seq = __rdtsc();
+        waits_for_dlls = must_wait_for_dlls(exit_is_nested);
+        if (!waits_for_dlls) {
+            ignore_blocks_after(gate_seq);
+        }
+    }
+    if (waits_for_dlls) {
         if (!can_read_records()) {
             if (!exit_report_done.exchange(true)) {
                 write_exit_snapshot(held_lock_reason);
@@ -1415,10 +1429,6 @@ void write_exit_report() {
         if (must_wait_for_dlls(false)) {
             return;
         }
-    } else if (static_module_count() == 0) {
-        // A block has no record while a thread resizes it, so let those calls finish first.
-        // Not with /MT modules: the gate would let their threads run on, but hide their new blocks.
-        close_exit_gate(!guard.entered());
     }
     if (!exit_report_done.exchange(true)) {
         if (can_read_records()) {
@@ -1435,7 +1445,8 @@ void write_fallback_report() {
     if (exit_report_done || !runtime_state().is_active) {
         return;
     }
-    const std::size_t pending_count = pending_dll_count();
+    // A late DLL that is still pending never started, so its destructors will not run.
+    const std::size_t pending_count = pending_start_dll_count();
     // With an orphaned lock, waiting for the destructors cannot improve the report.
     if (pending_count == 0 || !reclaim_exit_locks(exit_point_passed)) {
         finish_exit_report();
@@ -1465,7 +1476,9 @@ void on_dll_destructors_done() {
         // mlt.dll prints the report when it detaches.
         return;
     }
-    if ((exit_point_passed || detach_passed) && pending_dll_count() == 0) {
+    const std::size_t pending_count =
+        detach_passed ? pending_start_dll_count() : pending_dll_count();
+    if ((exit_point_passed || detach_passed) && pending_count == 0) {
         finish_exit_report();
     }
 }

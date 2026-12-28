@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "core/aggregator.h"
 
 namespace mlt::runtime {
@@ -19,6 +21,9 @@ struct LeakLists {
     // Held by a static CRT.
     core::Aggregator crt;
 };
+
+// Later blocks belong to DLLs that a thread still loads during the exit, not to the leaks.
+void ignore_blocks_after(std::uint64_t seq);
 
 // Null symbols, or a module without its PDB, leave the blocks of a release CRT unsure.
 // Returns false when out of memory.

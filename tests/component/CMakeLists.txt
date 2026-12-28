@@ -1240,6 +1240,38 @@ add_checked_scenario(reload_loop SOURCES reload_loop.cpp
   FAIL_REGEX "MLT00[2-9]")
 add_dependencies(scenario_reload_loop first_version_plugin)
 
+# A mlt.dll of its own directory, built with one more definition.
+get_target_property(mlt_sources mlt SOURCES)
+get_target_property(mlt_source_dir mlt SOURCE_DIR)
+get_target_property(mlt_libraries mlt LINK_LIBRARIES)
+list(TRANSFORM mlt_sources PREPEND ${mlt_source_dir}/)
+function(add_test_mlt name definition)
+  add_library(mlt_${name} SHARED ${mlt_sources})
+  target_include_directories(mlt_${name} PRIVATE ${PROJECT_SOURCE_DIR}/include)
+  target_compile_definitions(mlt_${name} PRIVATE MLT_BUILDING_DLL ${definition})
+  target_link_libraries(mlt_${name} PRIVATE ${mlt_libraries})
+  set(directory ${CMAKE_CURRENT_BINARY_DIR}/${name}/$<CONFIG>)
+  set_target_properties(mlt_${name} PROPERTIES OUTPUT_NAME mlt
+    RUNTIME_OUTPUT_DIRECTORY ${directory} ARCHIVE_OUTPUT_DIRECTORY ${directory}
+    PDB_OUTPUT_DIRECTORY ${directory})
+  set(${name}_dir ${directory} PARENT_SCOPE)
+endfunction()
+
+# The process may end while a thread loads or unloads a DLL.
+add_library(held_block_plugin SHARED held_block_plugin.cpp)
+target_link_libraries(held_block_plugin PRIVATE mlt_compile_options)
+keep_pdb(held_block_plugin)
+add_executable(scenario_late_load_exit late_load_exit.cpp)
+target_link_libraries(scenario_late_load_exit PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_late_load_exit)
+add_dependencies(scenario_late_load_exit held_block_plugin)
+add_test(NAME component.late_load_exit
+  COMMAND repeat_exit 100 5000 "==== mlt: 1 leak groups, 1 blocks, 32 bytes ===="
+          $<TARGET_FILE:scenario_late_load_exit>)
+set_tests_properties(component.late_load_exit PROPERTIES TIMEOUT 90
+  PASS_REGULAR_EXPRESSION "REPEAT OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
+
 # mlt does not track late /MT DLLs, but it must not blame their blocks on the program either.
 foreach(kind static shared)
   add_library(untracked_${kind}_plugin SHARED untracked_plugin.cpp)
@@ -1261,18 +1293,7 @@ expect_untracked_report(untracked_static_dll
   "[[]mlt[]] not tracked: 1 DLL[(]s[)] loaded at run time, because they link the C runtime statically [(]/MT or /MTd[)]\n")
 
 # The same for any DLL once the module list is full. This mlt.dll takes no late module at all.
-get_target_property(mlt_sources mlt SOURCES)
-get_target_property(mlt_source_dir mlt SOURCE_DIR)
-get_target_property(mlt_libraries mlt LINK_LIBRARIES)
-list(TRANSFORM mlt_sources PREPEND ${mlt_source_dir}/)
-add_library(mlt_full_list SHARED ${mlt_sources})
-target_include_directories(mlt_full_list PRIVATE ${PROJECT_SOURCE_DIR}/include)
-target_compile_definitions(mlt_full_list PRIVATE MLT_BUILDING_DLL MLT_MODULE_LIMIT=1)
-target_link_libraries(mlt_full_list PRIVATE ${mlt_libraries})
-set(full_list_dir ${CMAKE_CURRENT_BINARY_DIR}/full_list/$<CONFIG>)
-set_target_properties(mlt_full_list PROPERTIES OUTPUT_NAME mlt
-  RUNTIME_OUTPUT_DIRECTORY ${full_list_dir} ARCHIVE_OUTPUT_DIRECTORY ${full_list_dir}
-  PDB_OUTPUT_DIRECTORY ${full_list_dir})
+add_test_mlt(full_list MLT_MODULE_LIMIT=1)
 add_executable(scenario_full_list untracked_dll.cpp)
 target_link_libraries(scenario_full_list PRIVATE mlt::mlt mlt_compile_options)
 set_target_properties(scenario_full_list PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${full_list_dir})
@@ -1281,6 +1302,26 @@ add_dependencies(scenario_full_list mlt_full_list)
 add_checked_test(full_list scenario_full_list $<TARGET_FILE:untracked_shared_plugin> shared)
 expect_untracked_report(full_list
   "[[]mlt[]] not tracked: [4-9] DLL load[(]s[)] at run time, because mlt already lists [0-9]+ modules, and the limit is 1\n")
+
+# Without notices of loads and unloads, mlt asks the loader whether a DLL is still there.
+add_test_mlt(unseen_unload MLT_DLL_NOTICE_FUNCTION="none")
+add_library(silent_unload_plugin SHARED silent_unload_plugin.cpp)
+target_link_libraries(silent_unload_plugin PRIVATE mlt_compile_options)
+target_link_options(silent_unload_plugin PRIVATE /ENTRY:start_without_end)
+add_library(early_loader SHARED early_loader.cpp)
+target_link_libraries(early_loader PRIVATE mlt_compile_options)
+add_executable(scenario_unseen_unload unseen_unload.cpp)
+# In this order, so the early loader starts before mlt.dll.
+target_link_libraries(scenario_unseen_unload PRIVATE early_loader mlt::mlt mlt_compile_options)
+keep_pdb(scenario_unseen_unload)
+set_target_properties(scenario_unseen_unload early_loader silent_unload_plugin PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${unseen_unload_dir})
+add_dependencies(scenario_unseen_unload mlt_unseen_unload silent_unload_plugin)
+add_checked_test(unseen_unload scenario_unseen_unload $<TARGET_FILE:held_block_plugin>)
+# The report waits for the early loader only, not for the plugin that is gone.
+set_tests_properties(component.unseen_unload PROPERTIES
+  PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n[[]mlt[]] MLT003 is partly off: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}unseen_unload.cpp[(]11[)]: warning MLT001: 32 bytes in 1 blocks "
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
 
 # mlt_watch must not give the leak of a DLL to the one that took its address.
 add_executable(scenario_watch_replaced_dll watch_replaced_dll.cpp)

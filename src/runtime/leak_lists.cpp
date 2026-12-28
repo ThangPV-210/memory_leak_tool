@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -20,6 +21,8 @@ namespace mlt::runtime {
 
 namespace {
 
+std::atomic<std::uint64_t> last_seq{UINT64_MAX};
+
 // The shard lock keeps hooked frees out, but the memory can still go in an unhooked call.
 bool read_debug_block(const void* ptr, std::size_t size, core::DebugBlock& parsed) {
     __try {
@@ -36,6 +39,9 @@ core::ModuleEntry* module_of_stack(std::uint32_t stack_id) {
 
 // Holds a shard lock, so it must not call DbgHelp.
 void add_block(const void* ptr, const core::AllocRecord& record, void* context) {
+    if (record.seq > last_seq) {
+        return;
+    }
     LeakLists& lists = *static_cast<LeakLists*>(context);
     if (record.kind != core::BlockKind::heap_block || static_module_count() == 0) {
         lists.leaks.add(ptr, record);
@@ -204,6 +210,8 @@ LeakLists::LeakLists()
       unsure(heap_allocator()),
       before_start(heap_allocator()),
       crt(heap_allocator()) {}
+
+void ignore_blocks_after(std::uint64_t seq) { last_seq = seq; }
 
 bool collect_leaks(LeakLists& lists, SymbolSession* symbols) {
     apply_late_drops();

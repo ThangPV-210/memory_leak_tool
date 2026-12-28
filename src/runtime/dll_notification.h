@@ -4,6 +4,11 @@
 
 #include <winternl.h>
 
+// Only a test build of mlt.dll sets another one.
+#ifndef MLT_DLL_NOTICE_FUNCTION
+#define MLT_DLL_NOTICE_FUNCTION "LdrRegisterDllNotification"
+#endif
+
 namespace mlt::runtime {
 
 constexpr ULONG dll_loaded = 1;
@@ -27,7 +32,7 @@ inline bool register_dll_notification(DllNotificationFn callback) {
     using RegisterFn =
         LONG(NTAPI*)(ULONG flags, DllNotificationFn callback, void* context, void** cookie);
     const auto register_notification = reinterpret_cast<RegisterFn>(
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification"));
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), MLT_DLL_NOTICE_FUNCTION));
     void* cookie = nullptr;
     return register_notification != nullptr &&
            register_notification(0, callback, nullptr, &cookie) >= 0;
