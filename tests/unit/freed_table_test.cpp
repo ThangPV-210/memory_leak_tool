@@ -49,3 +49,17 @@ TEST_F(FreedTableTest, NewerBlockEvictsOlderOneInTheSameSlot) {
     ASSERT_TRUE(table_.find(fake_ptr(address), found));
     EXPECT_EQ(found.size, 24u);
 }
+
+TEST_F(FreedTableTest, ForgetsOnlyTheGivenBlock) {
+    const void* const block = fake_ptr(0x1000);
+    std::uintptr_t address = 0x1010;
+    while (FreedTable::slot_of(fake_ptr(address)) != FreedTable::slot_of(block)) {
+        address += 0x10;
+    }
+    table_.remember(block, AllocRecord{16, 1, 1}, 0);
+    FreedBlock found{};
+    table_.forget(fake_ptr(address));
+    EXPECT_TRUE(table_.find(block, found));
+    table_.forget(block);
+    EXPECT_FALSE(table_.find(block, found));
+}

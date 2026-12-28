@@ -189,3 +189,48 @@ TEST(StackDepot, FindRunsAlongsideIntern) {
     EXPECT_EQ(mismatch_count, 0);
     EXPECT_EQ(depot.size(), stack_count);
 }
+
+TEST(StackDepot, KeepsTheStepsOfANewStack) {
+    StackDepot depot;
+    const void* frames[] = {fake_ptr(1), fake_ptr(2), fake_ptr(3), fake_ptr(4), fake_ptr(5)};
+    const std::uint16_t steps[] = {10, 20, 30, 40, 0xfffe};
+    const std::uint16_t other_steps[] = {1, 1, 1, 1, 1};
+    const std::uint32_t id = depot.intern(frames, 5, steps);
+    const std::uint32_t plain_id = depot.intern(frames, 4);
+    EXPECT_EQ(depot.intern(frames, 5, other_steps), id);
+    EXPECT_EQ(depot.intern(frames, 4, other_steps), plain_id);
+
+    const StackView view = depot.get(id);
+    ASSERT_NE(view.steps, nullptr);
+    for (std::uint32_t index = 0; index < 5; ++index) {
+        EXPECT_EQ(view.frames[index], frames[index]);
+        EXPECT_EQ(view.steps[index], steps[index]);
+    }
+    EXPECT_EQ(depot.get(plain_id).steps, nullptr);
+}
+
+TEST(StackDepot, StepsNeverOverlapOtherStacks) {
+    constexpr std::uint32_t stack_count = 2000;
+    StackDepot depot;
+    for (std::uint32_t index = 0; index < stack_count; ++index) {
+        const std::uint32_t depth = index % 9 + 1;
+        const void* frames[9];
+        std::uint16_t steps[9];
+        for (std::uint32_t frame = 0; frame < depth; ++frame) {
+            frames[frame] = fake_ptr(index * 9 + frame);
+            steps[frame] = static_cast<std::uint16_t>(index + frame);
+        }
+        ASSERT_EQ(depot.intern(frames, depth, index % 3 == 0 ? nullptr : steps), index + 1);
+    }
+    for (std::uint32_t index = 0; index < stack_count; ++index) {
+        const StackView view = depot.get(index + 1);
+        ASSERT_EQ(view.depth, index % 9 + 1);
+        ASSERT_EQ(view.steps == nullptr, index % 3 == 0);
+        for (std::uint32_t frame = 0; frame < view.depth; ++frame) {
+            ASSERT_EQ(view.frames[frame], fake_ptr(index * 9 + frame));
+            if (view.steps != nullptr) {
+                ASSERT_EQ(view.steps[frame], static_cast<std::uint16_t>(index + frame));
+            }
+        }
+    }
+}

@@ -12,7 +12,7 @@
 
 namespace mlt::runtime {
 
-// Runs in DllMain; without its table, double frees are reported as invalid frees.
+// Runs in DllMain.
 void init_release_check(HMODULE self_module);
 
 // How the block must really be given back; skip means freeing it would corrupt the heap.

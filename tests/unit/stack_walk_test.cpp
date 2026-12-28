@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <intrin.h>
 #include <malloc.h>
 
 #include <algorithm>
@@ -9,8 +10,12 @@
 
 #include "runtime/stack_walk.h"
 
+using mlt::core::StackView;
 using mlt::runtime::CodeRange;
+using mlt::runtime::find_stack_start;
+using mlt::runtime::has_frames;
 using mlt::runtime::init_stack_walk;
+using mlt::runtime::stack_walk_generation;
 using mlt::runtime::walk_stack;
 
 extern "C" int call_with_frame_pointer(std::size_t size, int (*callback)(void*), void* context);
@@ -171,6 +176,34 @@ __declspec(noinline) int run_apc_at_offset(std::size_t size, Comparison& compari
     return block[0];
 }
 
+// A walk of the caller's stack and where it started.
+struct RecordedWalk {
+    const std::uintptr_t* return_slot;
+    const void* frames[frame_capacity];
+    std::uint16_t steps[frame_capacity];
+    std::uint32_t depth;
+
+    StackView view(std::uint32_t view_depth) const { return {frames, view_depth, steps}; }
+};
+
+// Skips itself, so the walk starts at its own return slot. The next call from the caller overwrites
+// that slot, so check must look at it before this returns.
+template <typename Check>
+__declspec(noinline) void with_recorded_walk(const Check& check) {
+    RecordedWalk walk;
+    void* own_frames[1];
+    CodeRange own_code{};
+    walk.return_slot = static_cast<const std::uintptr_t*>(_AddressOfReturnAddress());
+    CaptureStackBackTrace(0, 1, own_frames, nullptr);
+    DWORD64 image_base = 0;
+    const RUNTIME_FUNCTION* const function =
+        RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(own_frames[0]), &image_base, nullptr);
+    own_code.begin = image_base + function->BeginAddress;
+    own_code.end = image_base + function->EndAddress;
+    walk.depth = walk_stack(own_code, walk.frames, frame_capacity, walk.steps);
+    check(walk);
+}
+
 class StackWalk : public testing::Test {
 protected:
     static void SetUpTestSuite() { init_stack_walk(); }
@@ -291,4 +324,78 @@ TEST_F(StackWalk, SkipsLeadingFramesInRange) {
     }
     EXPECT_EQ(walks[1][0], walks[0][1]);
     EXPECT_EQ(walks[1][1], walks[0][2]);
+}
+
+TEST_F(StackWalk, KnownFramesAreRecognized) {
+    with_recorded_walk([](const RecordedWalk& walk) {
+        ASSERT_GT(walk.depth, 4u);
+        ASSERT_LT(walk.depth, frame_capacity);
+        ASSERT_NE(walk.steps[0], 0);
+        EXPECT_TRUE(has_frames(walk.return_slot, walk.view(walk.depth), frame_capacity));
+        EXPECT_TRUE(has_frames(walk.return_slot, walk.view(walk.depth), walk.depth));
+        EXPECT_TRUE(has_frames(walk.return_slot, walk.view(3), 3));
+    });
+}
+
+TEST_F(StackWalk, OtherFramesAreNotRecognized) {
+    with_recorded_walk([this](const RecordedWalk& walk) {
+        ASSERT_GT(walk.depth, 4u);
+        ASSERT_TRUE(has_frames(walk.return_slot, walk.view(walk.depth), walk.depth));
+        // The stack goes on where these frames end, or has more than a walk would give.
+        EXPECT_FALSE(has_frames(walk.return_slot, walk.view(3), 4));
+        EXPECT_FALSE(has_frames(walk.return_slot, walk.view(4), 3));
+        EXPECT_FALSE(has_frames(walk.return_slot, StackView{walk.frames, 3}, 3));
+        const std::uintptr_t* expected_slot = walk.return_slot;
+        for (std::uint32_t index = 0; index < walk.depth; ++index) {
+            RecordedWalk other = walk;
+            other.frames[index] = &comparison_;
+            const std::uintptr_t* other_slot = nullptr;
+            EXPECT_FALSE(
+                has_frames(walk.return_slot, other.view(walk.depth), walk.depth, &other_slot))
+                << index;
+            EXPECT_EQ(other_slot, expected_slot) << index;
+            expected_slot += walk.steps[index];
+        }
+        // Steps that lead past the end of the stack must not be read from.
+        RecordedWalk too_far = walk;
+        too_far.steps[walk.depth - 2] = UINT16_MAX;
+        const std::uintptr_t* no_slot = walk.return_slot;
+        EXPECT_FALSE(has_frames(walk.return_slot, too_far.view(walk.depth), walk.depth, &no_slot));
+        EXPECT_EQ(no_slot, nullptr);
+    });
+}
+
+TEST_F(StackWalk, StackStartIsTheCallerOrTheFirstFrameOutside) {
+    with_recorded_walk([this](const RecordedWalk& walk) {
+        ASSERT_GT(walk.depth, 4u);
+        const auto first_frame = reinterpret_cast<std::uintptr_t>(walk.frames[0]);
+        const CodeRange first_code{first_frame, first_frame + 1};
+        EXPECT_EQ(find_stack_start(walk.return_slot, CodeRange{}, nullptr), walk.return_slot);
+        EXPECT_EQ(find_stack_start(walk.return_slot, first_code, nullptr),
+                  walk.return_slot + walk.steps[0]);
+        EXPECT_EQ(find_stack_start(walk.return_slot, CodeRange{}, walk.frames[2]),
+                  walk.return_slot + walk.steps[0] + walk.steps[1]);
+        EXPECT_EQ(find_stack_start(walk.return_slot, CodeRange{}, &comparison_), nullptr);
+    });
+}
+
+TEST_F(StackWalk, UnknownFrameSizeLeavesNoSteps) {
+    int first_step = -1;
+    const auto walk_without_steps = [](void* context) {
+        with_recorded_walk(
+            [context](const RecordedWalk& walk) { *static_cast<int*>(context) = walk.steps[0]; });
+        return 0;
+    };
+    call_with_frame_pointer(64, walk_without_steps, &first_step);
+    EXPECT_EQ(first_step, 0);
+}
+
+TEST_F(StackWalk, GenerationChangesWithEveryDllLoadAndUnload) {
+    const std::uint32_t before_load = stack_walk_generation();
+    const HMODULE plugin = LoadLibraryW(L"small_frame_plugin.dll");
+    ASSERT_NE(plugin, nullptr);
+    const std::uint32_t after_load = stack_walk_generation();
+    EXPECT_NE(after_load, before_load);
+    FreeLibrary(plugin);
+    EXPECT_NE(stack_walk_generation(), after_load);
 }

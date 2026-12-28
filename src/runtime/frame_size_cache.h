@@ -20,6 +20,9 @@ public:
         return std::uint64_t{generation_.load(std::memory_order_acquire)} << 48;
     }
 
+    // The same with all its bits, for a caller whose entries no sweep clears.
+    std::uint32_t change_count() const { return generation_.load(std::memory_order_acquire); }
+
     // One comparison rejects another address, another generation and an empty entry.
     bool find(std::uint64_t address, std::uint64_t generation, std::uint64_t& step) const {
         const std::uint64_t hash = hash_of(address);
