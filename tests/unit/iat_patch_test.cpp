@@ -7,17 +7,21 @@
 #include <iterator>
 #include <vector>
 
+#include "named_import_image.h"
 #include "runtime/iat_patch.h"
 
 using mlt::runtime::crt_hook_kind;
 using mlt::runtime::CrtHook;
+using mlt::runtime::has_unknown_heap_import;
 using mlt::runtime::HookKind;
+using mlt::runtime::HookTable;
 using mlt::runtime::patch_image;
 using mlt::runtime::PatchResult;
 using mlt::runtime::PatchStatus;
 using mlt::runtime::Replacement;
 using mlt::runtime::SlotWriter;
 using mlt::runtime::writable_protection;
+using mlt::test::NamedImportImage;
 
 namespace {
 
@@ -28,7 +32,6 @@ constexpr CrtHook all_crt_hooks[] = {
     CrtHook::exit,   CrtHook::process_end,
 };
 constexpr std::size_t crt_hook_count = std::size(all_crt_hooks);
-constexpr std::size_t unlimited_slots = 1024;
 
 // Distinct addresses standing in for CRT exports and their hooks.
 char fake_exports[crt_hook_count];
@@ -87,7 +90,9 @@ public:
             iat_offsets_.push_back(iat_offset);
             iat_offset += (imports.size() + 1) * sizeof(void*);
         }
-        storage_.assign(iat_offset / sizeof(std::uint64_t), 0);
+        delay_offset_ = iat_offset;
+        storage_.assign(
+            align(iat_offset + 2 * sizeof(IMAGE_DELAYLOAD_DESCRIPTOR)) / sizeof(std::uint64_t), 0);
 
         auto* dos_header = at<IMAGE_DOS_HEADER>(0);
         dos_header->e_magic = IMAGE_DOS_SIGNATURE;
@@ -112,6 +117,24 @@ public:
 
     unsigned char* base() { return reinterpret_cast<unsigned char*>(storage_.data()); }
 
+    // Turns the last DLL into one that is delay-loaded.
+    void delay_last_dll() {
+        auto* nt_headers = at<IMAGE_NT_HEADERS64>(sizeof(IMAGE_DOS_HEADER));
+        nt_headers->OptionalHeader.SizeOfImage =
+            static_cast<DWORD>(storage_.size() * sizeof(std::uint64_t));
+        const std::size_t descriptors_offset =
+            nt_headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+        auto* imports = at<IMAGE_IMPORT_DESCRIPTOR>(descriptors_offset);
+        auto* delayed = at<IMAGE_DELAYLOAD_DESCRIPTOR>(delay_offset_);
+        const std::size_t last = iat_offsets_.size() - 1;
+        delayed->Attributes.RvaBased = 1;
+        delayed->DllNameRVA = imports[last].Name;
+        delayed->ImportAddressTableRVA = imports[last].FirstThunk;
+        imports[last] = {};
+        nt_headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT]
+            .VirtualAddress = static_cast<DWORD>(delay_offset_);
+    }
+
     void** slot(std::size_t dll, std::size_t index) {
         return at<void*>(iat_offsets_[dll] + index * sizeof(void*));
     }
@@ -130,6 +153,7 @@ private:
 
     std::vector<std::uint64_t> storage_;
     std::vector<std::size_t> iat_offsets_;
+    std::size_t delay_offset_ = 0;
 };
 
 // Writes like the runtime, records each write, and fails the write numbered fail_at.
@@ -158,10 +182,9 @@ private:
     std::vector<void*> written_values_;
 };
 
-PatchResult patch(FakeImage& image, RecordingWriter& writer,
-                  std::size_t slot_budget = unlimited_slots) {
+PatchResult patch(FakeImage& image, RecordingWriter& writer) {
     const std::vector<Replacement> replacements = crt_replacements();
-    return patch_image(image.base(), replacements.data(), replacements.size(), slot_budget,
+    return patch_image(image.base(), {replacements.data(), replacements.size(), true},
                        writer.slot_writer());
 }
 
@@ -278,20 +301,19 @@ TEST(IatPatch, RollbackRestoresAllocatorsFirst) {
     EXPECT_TRUE(group_comes_first(restored_values, &is_allocator));
 }
 
-TEST(IatPatch, SkipsImageOverSlotBudget) {
-    const std::vector<std::vector<void*>> imports = two_dll_imports();
+// The number of patched slots used to be limited to 1024.
+TEST(IatPatch, PatchesImageWithMoreThan1024Slots) {
+    constexpr std::size_t import_count = 3000;
+    const std::vector<std::vector<void*>> imports = {
+        std::vector<void*>(import_count, export_of(CrtHook::free))};
     FakeImage image(imports);
     RecordingWriter writer;
-    const PatchResult result = patch(image, writer, two_dll_crt_slot_count - 1);
-    EXPECT_EQ(result.status, PatchStatus::over_limit);
-    EXPECT_TRUE(writer.written_values().empty());
-    expect_unchanged(image, imports);
-}
-
-TEST(IatPatch, PatchesImageFillingSlotBudget) {
-    FakeImage image(two_dll_imports());
-    RecordingWriter writer;
-    EXPECT_EQ(patch(image, writer, two_dll_crt_slot_count).status, PatchStatus::patched);
+    const PatchResult result = patch(image, writer);
+    EXPECT_EQ(result.status, PatchStatus::patched);
+    EXPECT_EQ(result.slot_count, import_count);
+    for (std::size_t index = 0; index < import_count; ++index) {
+        ASSERT_EQ(*image.slot(0, index), hook_of(CrtHook::free));
+    }
 }
 
 TEST(IatPatch, LeavesImageWithoutCrtImports) {
@@ -309,8 +331,8 @@ TEST(IatPatch, LeavesBufferWithoutPeHeaders) {
     alignas(IMAGE_DOS_HEADER) unsigned char not_an_image[sizeof(IMAGE_DOS_HEADER)] = {};
     const std::vector<Replacement> replacements = crt_replacements();
     RecordingWriter writer;
-    const PatchResult result = patch_image(not_an_image, replacements.data(), replacements.size(),
-                                           unlimited_slots, writer.slot_writer());
+    const PatchResult result = patch_image(
+        not_an_image, {replacements.data(), replacements.size(), true}, writer.slot_writer());
     EXPECT_EQ(result.status, PatchStatus::nothing_to_patch);
     EXPECT_TRUE(writer.written_values().empty());
 }
@@ -335,13 +357,120 @@ TEST(IatPatch, PatchesHeapApiReleasesBeforeHeapAlloc) {
     FakeImage image({{&heap_exports[1], &heap_exports[0]}});
     RecordingWriter writer;
     const PatchResult result =
-        patch_image(image.base(), heap_replacements, 2, unlimited_slots, writer.slot_writer());
+        patch_image(image.base(), {heap_replacements, 2, true}, writer.slot_writer());
     EXPECT_EQ(result.status, PatchStatus::patched);
     EXPECT_EQ(result.slot_count, 2u);
     // A module with only release hooks tracks nothing, so banners must not count it.
     EXPECT_EQ(result.heap_slot_count, 1u);
     const std::vector<void*> expected_writes = {&heap_hooks[0], &heap_hooks[1]};
     EXPECT_EQ(writer.written_values(), expected_writes);
+}
+
+TEST(IatPatch, PatchesDelayLoadSlotsThatAreFilledIn) {
+    FakeImage image({exports_of({CrtHook::malloc}), {export_of(CrtHook::free), &unrelated_export}});
+    image.delay_last_dll();
+    RecordingWriter writer;
+    const PatchResult result = patch(image, writer);
+    EXPECT_EQ(result.status, PatchStatus::patched);
+    EXPECT_EQ(result.slot_count, 2u);
+    EXPECT_EQ(*image.slot(0, 0), hook_of(CrtHook::malloc));
+    EXPECT_EQ(*image.slot(1, 0), hook_of(CrtHook::free));
+    EXPECT_EQ(*image.slot(1, 1), &unrelated_export);
+}
+
+TEST(IatPatch, PicksTheGetProcAddressHookOfTheTable) {
+    char get_proc_address;
+    char full_hook;
+    char release_hook;
+    const Replacement replacements[] = {
+        {&get_proc_address, &full_hook, HookKind::get_proc_address},
+        {&get_proc_address, &release_hook, HookKind::get_proc_address_releases},
+    };
+    for (const bool hooks_heap_alloc : {true, false}) {
+        FakeImage image({{&get_proc_address}});
+        RecordingWriter writer;
+        const PatchResult result =
+            patch_image(image.base(), {replacements, 2, hooks_heap_alloc}, writer.slot_writer());
+        EXPECT_EQ(result.slot_count, 1u);
+        // Looking functions up is no proof that the module uses the shared CRT.
+        EXPECT_EQ(result.heap_slot_count, 0u);
+        EXPECT_EQ(*image.slot(0, 0), hooks_heap_alloc ? &full_hook : &release_hook);
+    }
+}
+
+TEST(IatPatch, LeavesHeapAllocWithoutItsHook) {
+    char heap_exports[2];
+    char heap_hooks[2];
+    const Replacement heap_replacements[] = {
+        {&heap_exports[0], &heap_hooks[0], HookKind::heap_api_release},
+        {&heap_exports[1], &heap_hooks[1], HookKind::heap_api_allocate},
+    };
+    FakeImage image({{&heap_exports[1], &heap_exports[0]}});
+    RecordingWriter writer;
+    const PatchResult result =
+        patch_image(image.base(), {heap_replacements, 2, false, false}, writer.slot_writer());
+    EXPECT_EQ(result.slot_count, 1u);
+    EXPECT_EQ(*image.slot(0, 0), &heap_exports[1]);
+    EXPECT_EQ(*image.slot(0, 1), &heap_hooks[0]);
+}
+
+// The loader promises no order between filling in the imports and telling mlt about the DLL.
+TEST(IatPatch, FindsHeapImportsTheLoaderHasNotFilledIn) {
+    const std::vector<Replacement> replacements = crt_replacements();
+    const HookTable table{replacements.data(), replacements.size(), false, false};
+    NamedImportImage image({"malloc", "puts", "free", ""});
+    image.set_dll("api-ms-win-crt-heap-l1-1-0.dll");
+    image.slot(0) = export_of(CrtHook::malloc);
+    image.slot(1) = &unrelated_export;
+    image.slot(2) = hook_of(CrtHook::free);
+    image.slot(3) = &unrelated_export;
+    EXPECT_FALSE(has_unknown_heap_import(image.base(), table));
+    // An unfilled slot still holds the offset of the name.
+    image.slot(0) = reinterpret_cast<const void*>(std::uintptr_t{0x1234});
+    EXPECT_TRUE(has_unknown_heap_import(image.base(), table));
+    image.set_dll("UCRTBASED.dll");
+    EXPECT_TRUE(has_unknown_heap_import(image.base(), table));
+    // mlt does not track these CRTs, and the README says so.
+    image.set_dll("msvcrt.dll");
+    EXPECT_FALSE(has_unknown_heap_import(image.base(), table));
+}
+
+TEST(IatPatch, KnowsHeapAllocOfModulesWithoutItsHook) {
+    char heap_exports[2];
+    char heap_hooks[2];
+    const Replacement heap_replacements[] = {
+        {&heap_exports[0], &heap_hooks[0], HookKind::heap_api_release},
+        {&heap_exports[1], &heap_hooks[1], HookKind::heap_api_allocate},
+    };
+    const HookTable table{heap_replacements, 2, false, false};
+    NamedImportImage image({"HeapFree", "HeapAlloc"});
+    image.set_dll("KERNEL32.dll");
+    image.slot(0) = &heap_hooks[0];
+    image.slot(1) = &heap_exports[1];
+    EXPECT_FALSE(has_unknown_heap_import(image.base(), table));
+    image.slot(0) = &unrelated_export;
+    EXPECT_TRUE(has_unknown_heap_import(image.base(), table));
+}
+
+TEST(IatPatch, HooksTheClosingCrtOnlyWhereItBelongs) {
+    char exports[2];
+    char hooks[2];
+    const Replacement closing_replacements[] = {
+        {&exports[0], &hooks[0], HookKind::closing_crt},
+        {&exports[1], &hooks[1], HookKind::closing_exe_crt},
+    };
+    const auto count_slots = [&](bool hooks_heap_alloc, bool is_exe) {
+        FakeImage image({{&exports[0], &exports[1]}});
+        RecordingWriter writer;
+        const PatchResult result =
+            patch_image(image.base(), {closing_replacements, 2, hooks_heap_alloc, is_exe},
+                        writer.slot_writer());
+        EXPECT_EQ(result.heap_slot_count, 0u);
+        return result.slot_count;
+    };
+    EXPECT_EQ(count_slots(true, true), 2u);
+    EXPECT_EQ(count_slots(true, false), 1u);
+    EXPECT_EQ(count_slots(false, true), 0u);
 }
 
 TEST(IatPatch, WritableProtectionKeepsExecute) {

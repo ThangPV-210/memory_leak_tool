@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "core/freed_table.h"
+#include "core/module_list.h"
 #include "core/stack_depot.h"
 #include "runtime/capture.h"
 #include "runtime/heap_ids.h"
@@ -167,6 +168,7 @@ bool is_raw_side_certain(const core::AllocRecord& record, const void* caller) {
     if (!core::is_operator_new(record.kind) && copy_stack(record.stack_id, &raw_caller, 1) != 1) {
         return false;
     }
+    raw_caller = reinterpret_cast<const void*>(core::address_of(raw_caller));
     // Checks the module first: only inside an image are the bytes before the address readable.
     return has_new_layer(raw_caller) && is_direct_hook_call(raw_caller);
 }
@@ -233,6 +235,8 @@ void log_error(core::MemoryError error) {
     if (error.stack_id == core::invalid_stack_id) {
         error.stack_id = capture_stack(error.caller);
     }
+    // After the capture, which looks for the plain address.
+    error.caller = tag_frame(error.caller);
     bool is_new = false;
     {
         const BriefLock lock(error_lock);

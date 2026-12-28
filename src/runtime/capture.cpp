@@ -5,6 +5,7 @@
 #include <new>
 
 #include "core/stack_depot.h"
+#include "runtime/modules.h"
 #include "runtime/registry.h"
 #include "runtime/shutdown_lock.h"
 #include "runtime/stack_walk.h"
@@ -68,6 +69,12 @@ std::uint32_t capture_stack(const void* caller) {
     if (depth == 0) {
         return core::invalid_stack_id;
     }
+    const core::ModuleList& modules = module_list();
+    if (modules.needs_tags()) {
+        for (std::uint32_t index = first; index < first + depth; ++index) {
+            frames[index] = modules.tag_frame(frames[index]);
+        }
+    }
     // Almost every stack is known already, so most calls never take the lock.
     const std::uint32_t known_id = depot->find(frames + first, depth);
     if (known_id != core::invalid_stack_id) {
@@ -79,6 +86,11 @@ std::uint32_t capture_stack(const void* caller) {
     const std::uint32_t stack_id = depot->intern(frames + first, depth);
     ReleaseSRWLockExclusive(&depot_lock);
     return stack_id;
+}
+
+const void* tag_frame(const void* frame) {
+    const core::ModuleList& modules = module_list();
+    return modules.needs_tags() ? modules.tag_frame(frame) : frame;
 }
 
 std::uint32_t stack_count() { return depot == nullptr ? 0 : depot->size(); }

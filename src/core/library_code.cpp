@@ -11,11 +11,10 @@ namespace {
 constexpr std::string_view library_source_markers[] = {"\\vctools\\crt\\", "minkernel\\crts\\",
                                                        "vccrt\\vcruntime\\", "\\vc\\tools\\msvc\\",
                                                        "\\windows kits\\"};
-constexpr std::wstring_view crt_module_prefixes[] = {L"ucrtbase", L"vcruntime", L"msvcp",
-                                                     L"concrt"};
+constexpr std::string_view crt_module_prefixes[] = {"ucrtbase", "vcruntime", "msvcp", "concrt"};
 
 template <class Char>
-bool starts_with_lower(std::basic_string_view<Char> text, std::basic_string_view<Char> marker) {
+bool starts_with_lower(std::basic_string_view<Char> text, std::string_view marker) {
     if (text.size() < marker.size()) {
         return false;
     }
@@ -26,6 +25,16 @@ bool starts_with_lower(std::basic_string_view<Char> text, std::basic_string_view
         }
     }
     return true;
+}
+
+template <class Char>
+bool has_crt_prefix(std::basic_string_view<Char> name) {
+    for (const std::string_view prefix : crt_module_prefixes) {
+        if (starts_with_lower(name, prefix)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace
@@ -41,13 +50,8 @@ bool is_library_source(std::string_view file) {
     return false;
 }
 
-bool is_crt_module_name(std::wstring_view name) {
-    for (const std::wstring_view prefix : crt_module_prefixes) {
-        if (starts_with_lower(name, prefix)) {
-            return true;
-        }
-    }
-    return false;
-}
+bool is_crt_module_name(std::string_view name) { return has_crt_prefix(name); }
+
+bool is_crt_module_name(std::wstring_view name) { return has_crt_prefix(name); }
 
 }  // namespace mlt::core

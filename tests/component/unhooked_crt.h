@@ -7,18 +7,20 @@
 #include <cstddef>
 #include <cstring>
 
+#include "raw_export.h"
+
 namespace mlt::test {
 
-// Looks the function up past the import table, so mlt does not see its calls.
+// Looks the function up past the import table and GetProcAddress, so mlt does not see its calls.
 template <class Function>
 Function unhooked_crt([[maybe_unused]] Function imported, [[maybe_unused]] const char* name) {
 #ifndef _DLL
     // A static CRT has no imports that mlt could hook.
     return imported;
 #elif defined(_DEBUG)
-    return reinterpret_cast<Function>(GetProcAddress(GetModuleHandleW(L"ucrtbased.dll"), name));
+    return raw_export<Function>(L"ucrtbased.dll", name);
 #else
-    return reinterpret_cast<Function>(GetProcAddress(GetModuleHandleW(L"ucrtbase.dll"), name));
+    return raw_export<Function>(L"ucrtbase.dll", name);
 #endif
 }
 

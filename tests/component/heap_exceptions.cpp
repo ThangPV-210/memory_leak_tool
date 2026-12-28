@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 
+#include "raw_export.h"
 #include "scenario.h"
 
 extern "C" __declspec(dllimport) void plugin_keep_block();
@@ -45,11 +46,6 @@ Raised catch_realloc(HeapReAllocFn reallocate, HANDLE heap, DWORD flags, void* b
     return raised;
 }
 
-template <class Function>
-Function unhooked(const char* name) {
-    return reinterpret_cast<Function>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), name));
-}
-
 void check_same(const Raised& hooked, const Raised& expected, const char* what) {
     mlt::test::check(expected.code == STATUS_NO_MEMORY, "Windows raises STATUS_NO_MEMORY");
     mlt::test::check(hooked.code == expected.code && hooked.flags == expected.flags &&
@@ -64,8 +60,8 @@ void check_same(const Raised& hooked, const Raised& expected, const char* what) 
 int main() {
     plugin_keep_block();
     const HANDLE raising_heap = HeapCreate(HEAP_GENERATE_EXCEPTIONS, 0, 0);
-    const auto real_alloc = unhooked<HeapAllocFn>("HeapAlloc");
-    const auto real_realloc = unhooked<HeapReAllocFn>("HeapReAlloc");
+    const auto real_alloc = mlt::test::raw_export<HeapAllocFn>(L"kernel32.dll", "HeapAlloc");
+    const auto real_realloc = mlt::test::raw_export<HeapReAllocFn>(L"kernel32.dll", "HeapReAlloc");
 
     check_same(catch_alloc(&HeapAlloc, GetProcessHeap(), HEAP_GENERATE_EXCEPTIONS),
                catch_alloc(real_alloc, GetProcessHeap(), HEAP_GENERATE_EXCEPTIONS),

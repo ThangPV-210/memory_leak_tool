@@ -74,7 +74,7 @@ void initialize(HMODULE self_module) {
     init_late_drops();
     prepare_exit_trap();
     init_modules();
-    state.hooked_module_count = install_iat_hooks(self_module, state.options.hook_system_modules);
+    install_iat_hooks(self_module, state.options.hook_system_modules);
     state.is_active = true;
 }
 

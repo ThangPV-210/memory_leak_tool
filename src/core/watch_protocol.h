@@ -14,7 +14,7 @@ constexpr wchar_t watch_interval_variable[] = L"MLT_WATCH_INTERVAL_MS";
 constexpr wchar_t watch_pipe_prefix[] = L"\\\\.\\pipe\\";
 
 // Raise it with every change to a frame.
-constexpr std::uint32_t watch_protocol_version = 1;
+constexpr std::uint32_t watch_protocol_version = 2;
 constexpr std::uint32_t max_watch_payload_size = 256 * 1024 * 1024;
 
 enum class WatchFrameKind : std::uint32_t { hello = 1, stats, scan, exiting };
@@ -66,6 +66,9 @@ struct WatchModuleHead {
     std::uint32_t path_length;
     std::uint32_t reserved;
 };
+
+// The upper bits of a return address are set when mlt.dll no longer knows its module.
+constexpr std::uint64_t watch_address_mask = 0xffff'ffff'ffff;
 
 // Then depth return addresses of 64 bits, innermost first.
 struct WatchStackHead {

@@ -401,22 +401,20 @@ bool resolve_closing_crt_provider() {
            real.delete_lock != nullptr;
 }
 
-// Counted like the release hooks, since they track no block.
 template <std::size_t provider>
 void add_closing_crt_hooks(Replacement* out, std::size_t& count) {
     const ClosingCrtFunctions& real = real_closing_crt[provider];
-    out[count++] = make_replacement(real.validate, &hooked_heap_validate<provider>,
-                                    HookKind::heap_api_release);
     out[count++] =
-        make_replacement(real.size, &hooked_heap_size<provider>, HookKind::heap_api_release);
-    out[count++] = make_replacement(real.delete_lock, &hooked_delete_lock<provider>,
-                                    HookKind::heap_api_release);
+        make_replacement(real.validate, &hooked_heap_validate<provider>, HookKind::closing_crt);
+    out[count++] = make_replacement(real.size, &hooked_heap_size<provider>, HookKind::closing_crt);
+    out[count++] =
+        make_replacement(real.delete_lock, &hooked_delete_lock<provider>, HookKind::closing_crt);
 }
 
 template <std::size_t provider>
 void add_fls_free_hook(Replacement* out, std::size_t& count) {
     out[count++] = make_replacement(real_closing_crt[provider].fls_free, &hooked_fls_free<provider>,
-                                    HookKind::heap_api_release);
+                                    HookKind::closing_exe_crt);
 }
 
 template <std::size_t provider, GateMode mode>
@@ -427,12 +425,11 @@ void add_allocate_hook(Replacement* out, std::size_t& count) {
 }
 
 template <GateMode mode>
-std::size_t add_heap_hooks(Replacement* out, std::size_t& release_count) {
+std::size_t add_heap_hooks(Replacement* out) {
     std::size_t count = 0;
     add_release_hooks<0, mode>(out, count);
     add_release_hooks<1, mode>(out, count);
     add_release_hooks<2, mode>(out, count);
-    release_count = count;
     add_allocate_hook<0, mode>(out, count);
     add_allocate_hook<1, mode>(out, count);
     add_allocate_hook<2, mode>(out, count);
@@ -444,21 +441,17 @@ std::size_t add_heap_hooks(Replacement* out, std::size_t& release_count) {
 thread_local bool local_inside_passing_hook = false;
 bool last_thread_inside_passing_hook = false;
 
-std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements],
-                               std::size_t& release_count, GateMode mode) {
-    release_count = 0;
+std::size_t resolve_heap_hooks(Replacement (&out)[max_heap_replacements], GateMode mode) {
     // All or nothing: a forwarded HeapAlloc must not be hooked without the HeapFree beside it.
     if (!resolve_provider<0>() || !resolve_provider<1>() || !resolve_provider<2>()) {
         return 0;
     }
     heap_functions_resolved = true;
-    return mode == GateMode::pass ? add_heap_hooks<GateMode::pass>(out, release_count)
-                                  : add_heap_hooks<GateMode::hold>(out, release_count);
+    return mode == GateMode::pass ? add_heap_hooks<GateMode::pass>(out)
+                                  : add_heap_hooks<GateMode::hold>(out);
 }
 
-std::size_t resolve_closing_crt_hooks(Replacement (&out)[max_closing_crt_hooks],
-                                      std::size_t& dll_count) {
-    dll_count = 0;
+std::size_t resolve_closing_crt_hooks(Replacement (&out)[max_closing_crt_hooks]) {
     if (!heap_functions_resolved || !resolve_closing_crt_provider<0>() ||
         !resolve_closing_crt_provider<1>()) {
         return 0;
@@ -466,7 +459,6 @@ std::size_t resolve_closing_crt_hooks(Replacement (&out)[max_closing_crt_hooks],
     std::size_t count = 0;
     add_closing_crt_hooks<0>(out, count);
     add_closing_crt_hooks<1>(out, count);
-    dll_count = count;
     add_fls_free_hook<0>(out, count);
     add_fls_free_hook<1>(out, count);
     return count;

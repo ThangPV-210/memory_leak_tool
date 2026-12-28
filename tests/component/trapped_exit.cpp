@@ -5,7 +5,9 @@
 #include <cstring>
 #include <iterator>
 
+#include "end_process.h"
 #include "leak_paths.h"
+#include "raw_export.h"
 #ifndef LATE_MLT
 #include <mlt/mlt.h>
 #endif
@@ -18,6 +20,11 @@ extern "C" __declspec(dllimport) bool plugin_has_detached();
 namespace {
 
 constexpr int exit_code = 7;
+#ifdef _DEBUG
+constexpr const wchar_t* crt_name = L"ucrtbased.dll";
+#else
+constexpr const wchar_t* crt_name = L"ucrtbase.dll";
+#endif
 
 CRITICAL_SECTION lock;
 HANDLE lock_held = nullptr;
@@ -71,8 +78,7 @@ void replace_heap_alloc_of_mlt() {
         base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
     const IMAGE_DATA_DIRECTORY& table =
         headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT];
-    void* const original =
-        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapAlloc"));
+    void* const original = mlt::test::raw_export<void*>(L"kernel32.dll", "HeapAlloc");
     auto** const slots = reinterpret_cast<void**>(base + table.VirtualAddress);
     for (DWORD index = 0; index < table.Size / sizeof(void*); ++index) {
         if (slots[index] == original) {
@@ -120,10 +126,26 @@ void load_mlt() {
 #endif
 }
 
+// Ends the process through a function that GetProcAddress returned.
+void end_process_looked_up(const char* name) {
+    constexpr const wchar_t* module_names[] = {crt_name, L"kernel32.dll", L"ntdll.dll"};
+    for (const wchar_t* module_name : module_names) {
+        const FARPROC end = GetProcAddress(GetModuleHandleW(module_name), name);
+        if (end != nullptr) {
+            reinterpret_cast<void (*)(int)>(end)(exit_code);
+        }
+    }
+}
+
+void end_process_in_late_dll(const char* name) {
+    const FARPROC end = GetProcAddress(LoadLibraryW(L"late_exit_plugin.dll"), "late_end_process");
+    reinterpret_cast<void (*)(const char*, int)>(end)(name, exit_code);
+}
+
 }  // namespace
 
-// Usage: END [no_lock] [child] [in_report] [changed_code] [many_leaks] [self_end].
-// END is a way to end the process.
+// Usage: END [looked_up] [late_dll] [no_lock] [child] [in_report] [changed_code] [many_leaks]
+// [self_end]. END is a way to end the process.
 int main(int argc, char** argv) {
     const auto has_argument = [&](const char* name) {
         for (int index = 1; index < argc; ++index) {
@@ -153,26 +175,26 @@ int main(int argc, char** argv) {
     }
     std::fprintf(stderr, "SCENARIO OK\n");
     exit_in_thread_local.enabled = has_argument("thread_local");
-    if (has_argument("exit")) {
-        std::exit(exit_code);
-    } else if (has_argument("unhooked_exit") || has_argument("unhooked__exit")) {
-#ifdef _DEBUG
-        const HMODULE crt = GetModuleHandleW(L"ucrtbased.dll");
-#else
-        const HMODULE crt = GetModuleHandleW(L"ucrtbase.dll");
-#endif
-        reinterpret_cast<void (*)(int)>(
-            GetProcAddress(crt, has_argument("unhooked_exit") ? "exit" : "_exit"))(exit_code);
-    } else if (has_argument("_exit")) {
-        _exit(exit_code);
-    } else if (has_argument("_Exit")) {
-        std::_Exit(exit_code);
-    } else if (has_argument("quick_exit")) {
-        std::quick_exit(exit_code);
-    } else if (has_argument("ExitProcess")) {
-        ExitProcess(exit_code);
+    const char* const end = argc > 1 ? argv[1] : "";
+    if (has_argument("looked_up")) {
+        end_process_looked_up(end);
+    } else if (has_argument("late_dll")) {
+        end_process_in_late_dll(end);
+    } else if (has_argument("unhooked_exit")) {
+        mlt::test::raw_export<void (*)(int)>(crt_name, "exit")(exit_code);
+    } else if (has_argument("unhooked__exit")) {
+        mlt::test::raw_export<void (*)(int)>(crt_name, "_exit")(exit_code);
+    } else if (has_argument("late_crt")) {
+        // A release program only gets the debug CRT here.
+        if (GetModuleHandleW(L"ucrtbased.dll") != nullptr) {
+            std::fprintf(stderr, "SCENARIO FAIL: the CRT must load late\n");
+        }
+        LoadLibraryW(L"ucrtbased.dll");
+        mlt::test::raw_export<void (*)(int)>(L"ucrtbased.dll", "_exit")(exit_code);
     } else if (has_argument("plugin")) {
         plugin_end_process(exit_code);
+    } else {
+        mlt::test::end_process(end, exit_code);
     }
     return exit_code;
 }

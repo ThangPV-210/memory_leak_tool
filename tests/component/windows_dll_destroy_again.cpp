@@ -1,5 +1,6 @@
 #include <windows.h>
 
+#include "raw_export.h"
 #include "scenario.h"
 #include "windows_plugin.h"
 
@@ -32,8 +33,7 @@ DWORD catch_destroy(HANDLE heap) {
 
 // The heap outlives the first HeapDestroy, so the second one must still drop its records.
 int main() {
-    real_destroy = reinterpret_cast<RtlDestroyHeapFn>(
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDestroyHeap"));
+    real_destroy = mlt::test::raw_export<RtlDestroyHeapFn>(L"ntdll.dll", "RtlDestroyHeap");
     windows_replace_rtl_destroy_heap(reinterpret_cast<void*>(&raise_or_destroy));
     const HANDLE heap = HeapCreate(0, 0, 0);
     mlt::test::keep(HeapAlloc(heap, 0, 72));

@@ -2,10 +2,28 @@
 
 ## [Unreleased]
 
+### Known limitations
+
+- A `/MT` or `/MTd` DLL that loads while the program runs is not tracked yet. Every report has a line with the number of
+  such DLLs, and `MLT003` is partly off then
+- mlt keeps at most 16,384 modules, counting unloaded ones. A DLL that loads after that is not tracked, and every report says
+  so. The same DLL at the same address counts once, however often it loads
+
+### Added
+
+- Tracks `/MD` DLLs that load while the program runs (`LoadLibrary`, plugins, delay-load), before any of their code runs.
+  Their leaks keep `file(line)` while the DLL is loaded and the name of the DLL afterwards, also when another DLL has taken
+  its address
+- `GetProcAddress` returns the hook of mlt for a function that mlt tracks, so blocks from `HeapAlloc`, `malloc` and others
+  that a program looks up itself are tracked. The same goes for `exit`, `_exit`, `_Exit`, `quick_exit` and `ExitProcess`
+- The exit report waits for the destructors of DLLs that were loaded while the program ran
+
 ### Fixed
 
 - In a process with more than 1,024 modules, mlt skipped the modules past that number without a warning. It now looks at
   every module that is loaded when `mlt.dll` starts
+- A block of the program that a DLL freed was a false leak when that DLL, also one of Windows, loaded after `mlt.dll`
+- `mlt_watch` could name a DLL for a leak of an unloaded one that had the same address
 
 ## [0.0.3-beta] - 2026-12-27
 

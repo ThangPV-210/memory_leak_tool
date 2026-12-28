@@ -56,6 +56,8 @@ std::atomic<bool> exit_symbols_missed{false};
 // Why no symbols were loaded; a hooked exit that cannot load them changes it.
 enum class MissedSymbols { no_hooked_exit, in_exit_handler, in_dll_main, in_other_report };
 std::atomic<MissedSymbols> missed_symbols{MissedSymbols::no_hooked_exit};
+// The CRT can hang before DLL destructors run when exit is called while exit handlers run.
+std::atomic<bool> exit_is_nested{false};
 // mlt.dll detached while user DLL destructors were pending.
 std::atomic<bool> detach_passed{false};
 
@@ -185,34 +187,17 @@ void put_hex(core::Formatter& out, std::uint64_t value) {
     }
 }
 
-// Raw module+0xOFFSET form; needs no DbgHelp, so it is safe under the loader lock.
+// Raw module+0xOFFSET form; needs neither DbgHelp nor the loader.
 void put_frame(core::Formatter& out, const void* frame) {
-    const auto address = reinterpret_cast<std::uintptr_t>(frame);
-    HMODULE module = nullptr;
-    wchar_t path[MAX_PATH];
-    DWORD path_length = 0;
-    if (GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            static_cast<LPCWSTR>(frame), &module)) {
-        path_length = GetModuleFileNameW(module, path, MAX_PATH);
-    }
-    if (path_length == 0 || path_length >= MAX_PATH) {
+    const std::uintptr_t address = core::address_of(frame);
+    const core::ModuleEntry* const module = module_list().find_module(frame);
+    if (module == nullptr) {
         put_hex(out, address);
         return;
     }
-    DWORD name_start = 0;
-    for (DWORD index = 0; index < path_length; ++index) {
-        if (path[index] == L'\\' || path[index] == L'/') {
-            name_start = index + 1;
-        }
-    }
-    char name[MAX_PATH * 3];
-    const int name_length = WideCharToMultiByte(CP_UTF8, 0, path + name_start,
-                                                static_cast<int>(path_length - name_start), name,
-                                                static_cast<int>(sizeof(name)), nullptr, nullptr);
-    out.put({name, static_cast<std::size_t>(name_length)});
+    out.put(core::file_name_of(module->path));
     out.put('+');
-    put_hex(out, address - reinterpret_cast<std::uintptr_t>(module));
+    put_hex(out, address - module->identity.base);
 }
 
 const char* file_name_of(const char* path) {
@@ -514,7 +499,7 @@ void write_banner(const ReportOutput& output, const RuntimeState& state) {
     banner.put("[mlt] active: stack_depth=");
     banner.put_decimal(state.options.stack_depth);
     banner.put(", hooked ");
-    banner.put_decimal(state.hooked_module_count);
+    banner.put_decimal(hooked_module_count());
     banner.put(" modules");
     emit_line(output, line, banner);
 }
@@ -532,6 +517,37 @@ void write_mismatch_notice(const ReportOutput& output) {
     emit_line(output, line, notice);
 }
 
+// For late DLLs whose allocations the lists below lack.
+void write_untracked_dll_notices(const ReportOutput& output) {
+    const std::size_t static_count = untracked_static_dll_count();
+    if (static_count != 0) {
+        char line[line_capacity];
+        core::Formatter notice(line, text_capacity);
+        notice.put("[mlt] not tracked: ");
+        notice.put_thousands(static_count);
+        notice.put(
+            " DLL(s) loaded at run time, because they link the C runtime statically (/MT or /MTd)");
+        emit_line(output, line, notice);
+    }
+    const std::size_t unlisted_count = unlisted_dll_count();
+    if (unlisted_count != 0) {
+        char line[line_capacity];
+        core::Formatter notice(line, text_capacity);
+        notice.put("[mlt] not tracked: ");
+        notice.put_thousands(unlisted_count);
+        notice.put(" DLL load(s) at run time, because ");
+        if (module_list().size() >= module_list().limit()) {
+            notice.put("mlt already lists ");
+            notice.put_thousands(module_list().size());
+            notice.put(" modules, and the limit is ");
+            notice.put_thousands(module_list().limit());
+        } else {
+            notice.put("mlt had no memory to list them");
+        }
+        emit_line(output, line, notice);
+    }
+}
+
 // Tells symbols lost to a DbgHelp error from a missing PDB.
 void write_symbol_notice(const ReportOutput& output, const SymbolSession& symbols) {
     const std::optional<std::uint32_t> error = symbols.error();
@@ -543,6 +559,16 @@ void write_symbol_notice(const ReportOutput& output, const SymbolSession& symbol
     notice.put("[mlt] DbgHelp could not list the loaded modules (error ");
     put_hex(notice, *error);
     notice.put("), so frames may have no file(line)");
+    emit_line(output, line, notice);
+}
+
+void write_skipped_dll_notice(const ReportOutput& output, const SymbolSession& symbols) {
+    if (!symbols.skipped_dll()) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] a DLL was loaded while mlt read symbols, so some frames have no file(line)");
     emit_line(output, line, notice);
 }
 
@@ -561,14 +587,15 @@ std::uint64_t unsure_blocks_of(const LeakLists& lists, const core::ModuleEntry& 
 // One diagnostic per module in every report format, so an empty leak list never looks clean.
 void write_static_crt_warnings(const ReportOutput& output, const LeakLists& lists,
                                SymbolSession* symbols) {
-    for (std::size_t index = 0; index < module_list().size(); ++index) {
-        core::ModuleEntry& module = module_list().at(index);
+    const core::ModuleList& modules = module_list();
+    for (std::size_t index = 0; index < modules.size(); ++index) {
+        core::ModuleEntry& module = modules.at(index);
         if (!module.has_static_crt) {
             continue;
         }
         std::uint64_t unsure_blocks = 0;
         if (module.is_hooked) {
-            const bool has_pdb = symbols != nullptr && symbols->has_pdb(module);
+            const bool has_pdb = symbols != nullptr && module.is_loaded && symbols->has_pdb(module);
             unsure_blocks = has_pdb ? 0 : unsure_blocks_of(lists, module);
             if (unsure_blocks == 0) {
                 continue;
@@ -587,8 +614,10 @@ void write_static_crt_warnings(const ReportOutput& output, const LeakLists& list
             warning.put(
                 " and could not be hooked; its leaks are missing, so this report is incomplete");
         } else {
-            warning.put(symbols == nullptr ? " and this report has no symbols; "
-                                           : " and has no matching PDB; ");
+            warning.put(!module.is_loaded       ? " and was unloaded; "
+                        : symbols == nullptr    ? " and this report has no symbols; "
+                        : module.lookup_skipped ? " and was loaded while mlt read symbols; "
+                                                : " and has no matching PDB; ");
             warning.put_thousands(unsure_blocks);
             warning.put(" listed blocks may belong to the C runtime");
         }
@@ -597,9 +626,10 @@ void write_static_crt_warnings(const ReportOutput& output, const LeakLists& list
 }
 
 void write_detach_order_notices(const ReportOutput& output) {
-    for (std::size_t index = 0; index < module_list().size(); ++index) {
-        const core::ModuleEntry& module = module_list().at(index);
-        if (!module.is_hooked || !module.outlives_mlt) {
+    const core::ModuleList& modules = module_list();
+    for (std::size_t index = 0; index < modules.size(); ++index) {
+        const core::ModuleEntry& module = modules.at(index);
+        if (!module.is_hooked || !module.outlives_mlt || !module.is_loaded) {
             continue;
         }
         char line[line_capacity];
@@ -769,6 +799,7 @@ bool format_raw_report(const ReportOutput& output) {
     const RuntimeState& state = runtime_state();
     write_banner(output, state);
     write_mismatch_notice(output);
+    write_untracked_dll_notices(output);
     write_detach_order_notices(output);
     LeakLists lists;
     if (!collect_or_warn(lists, nullptr)) {
@@ -850,6 +881,7 @@ bool format_report(const ReportOutput& output, SymbolSession& symbols) {
     }
     write_symbol_notice(output, symbols);
     write_mismatch_notice(output);
+    write_untracked_dll_notices(output);
     write_detach_order_notices(output);
     LeakLists lists;
     if (!collect_or_warn(lists, &symbols)) {
@@ -861,6 +893,7 @@ bool format_report(const ReportOutput& output, SymbolSession& symbols) {
     }
     write_lists(output, &symbols, lists, is_text);
     write_errors(output, &symbols, is_text);
+    write_skipped_dll_notice(output, symbols);
     if (is_text) {
         write_summary(output, lists);
     }
@@ -1164,6 +1197,20 @@ void set_report_trap() {
     }
 }
 
+// For a report that must print before the CRT can hang, so it cannot wait for these DLLs.
+void write_late_dll_notice() {
+    const std::size_t late_count = pending_dll_count() + loaded_static_dll_count();
+    if (late_count == 0) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] exit report does not wait for ");
+    notice.put_decimal(late_count);
+    notice.put(" DLL(s) loaded at run time, so blocks their destructors free may be listed\n");
+    write_stderr({line, notice.length()});
+}
+
 void write_pending_warning(std::size_t pending_count) {
     char line[line_capacity];
     core::Formatter warning(line, text_capacity);
@@ -1202,13 +1249,17 @@ namespace {
 // Loads what the exit report needs from DbgHelp.
 void prepare_exit_symbols() {
     const ReentryGuard guard;
-    if (exit_symbols_ready || exit_report_done || !runtime_state().is_active) {
+    if (exit_report_done || !runtime_state().is_active) {
         return;
     }
     const bool owns_loader_lock = holds_loader_lock();
     // Another thread that owns the loader lock may be waiting for the exit lock.
     if (!owns_loader_lock && is_running_exit_handlers()) {
+        exit_is_nested = true;
         missed_symbols = MissedSymbols::in_exit_handler;
+        return;
+    }
+    if (exit_symbols_ready) {
         return;
     }
     // Checked before the symbol lock, whose owner may wait for the same suspended thread.
@@ -1236,7 +1287,10 @@ void prepare_exit_symbols() {
 
 // A static CRT gives no sign when its DLL has run its destructors, but the DLL detaches before
 // mlt.dll unless it was loaded first.
-bool must_wait_for_dlls() { return pending_dll_count() != 0 || is_static_dll_loaded(); }
+bool must_wait_for_dlls(bool ignores_late_dlls) {
+    return ignores_late_dlls ? pending_start_dll_count() + loaded_static_start_dll_count() != 0
+                             : pending_dll_count() + loaded_static_dll_count() != 0;
+}
 
 void arm_exit_trap_until(ULONGLONG deadline) {
     const ReentryGuard guard;
@@ -1315,7 +1369,8 @@ void write_exit_report() {
     if (!may_use_symbols) {
         exit_symbols_missed = true;
         // With DLL destructors pending, mlt.dll prints the report when the process detaches it.
-        if (must_wait_for_dlls()) {
+        const bool may_hang = missed_symbols != MissedSymbols::in_dll_main;
+        if (must_wait_for_dlls(may_hang)) {
             arm_exit_trap();
             // Without records there is no later report to wait for.
             if (!has_lost_records() &&
@@ -1329,11 +1384,12 @@ void write_exit_report() {
                 return;
             }
             write_fallback_reason();
+            write_late_dll_notice();
             print_exit_report([] { format_raw_report({false, wants_debugger_output()}); });
         }
         return;
     }
-    if (must_wait_for_dlls()) {
+    if (must_wait_for_dlls(exit_is_nested)) {
         if (!can_read_records()) {
             if (!exit_report_done.exchange(true)) {
                 write_exit_snapshot(held_lock_reason);
@@ -1356,12 +1412,13 @@ void write_exit_report() {
             return;
         }
         exit_point_passed = true;
-        if (must_wait_for_dlls()) {
+        if (must_wait_for_dlls(false)) {
             return;
         }
     }
     if (!exit_report_done.exchange(true)) {
         if (can_read_records()) {
+            write_late_dll_notice();
             print_exit_report(&write_report);
         } else {
             write_exit_snapshot(held_lock_reason);
@@ -1400,7 +1457,7 @@ void on_dll_destructors_starting() {
 
 void on_dll_destructors_done() {
     const ReentryGuard guard;
-    if (exit_point_passed && !detach_passed && is_static_dll_loaded()) {
+    if (exit_point_passed && !detach_passed && loaded_static_dll_count() != 0) {
         // mlt.dll prints the report when it detaches.
         return;
     }

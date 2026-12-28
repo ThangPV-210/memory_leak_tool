@@ -1,15 +1,20 @@
 #include <windows.h>
 
+#include <cstdint>
 #include <cstdlib>
 #include <new>
 #include <string_view>
 #include <vector>
 
+#include "refuse_patching.h"
 #include "scenario.h"
 
 namespace {
 
 constexpr std::align_val_t widest{64};
+// With this many blocks of a size, the heap keeps slots for it and refills the freed ones.
+constexpr std::size_t warm_up_count = 64;
+constexpr std::size_t max_block_count = 100'000;
 
 // A destructor makes new[] store the element count in front of the array.
 struct Handle {
@@ -43,17 +48,20 @@ void pass_through_plugin(const char* what, AllocateFn allocate_here, const char*
         mlt::test::check(false, "plugin loads");
         return;
     }
-    bool reused = false;
     std::vector<void*> blocks;
-    for (int round = 0; round < 200 && !reused; ++round) {
-        void* const stale = allocate_here();
-        free_there(stale);
-        for (int index = 0; index < 500 && !reused; ++index) {
-            blocks.push_back(allocate_there());
-            reused = blocks.back() == static_cast<unsigned char*>(stale) + offset;
-        }
+    blocks.reserve(max_block_count);
+    while (blocks.size() < warm_up_count) {
+        blocks.push_back(allocate_there());
     }
-    mlt::test::check(reused, what);
+    // Only one block goes stale, so the report does not depend on how soon its address returns.
+    void* const stale = allocate_here();
+    free_there(stale);
+    void* const expected = static_cast<unsigned char*>(stale) + offset;
+    while (blocks.back() != expected && blocks.size() < max_block_count) {
+        blocks.push_back(allocate_there());
+    }
+    mlt::test::check(blocks.back() == expected, what);
+    find_export<void (*)()>(plugin, "late_leak")();
     if (unloads_plugin) {
         FreeLibrary(plugin);
         mlt::test::check(GetModuleHandleW(L"late_plugin.dll") == nullptr, "plugin unloads");
@@ -70,6 +78,20 @@ void* allocate_with_malloc() {
     return block;
 }
 
+// Returns the start of an array whose first element lies where a wider block can start.
+void* allocate_wide_array() {
+    std::vector<WideHandle*> rejected;
+    auto* elements = new WideHandle[2];
+    while (reinterpret_cast<std::uintptr_t>(elements) % static_cast<std::size_t>(widest) != 0) {
+        rejected.push_back(elements);
+        elements = new WideHandle[2];
+    }
+    for (WideHandle* const array : rejected) {
+        delete[] array;
+    }
+    return reinterpret_cast<unsigned char*>(elements) - sizeof(WideHandle);
+}
+
 void release_with_free(void* block) {
     std::free(block);
     ++release_count;
@@ -77,9 +99,16 @@ void release_with_free(void* block) {
 
 }  // namespace
 
-// Every free of a plugin block is valid; only the last four calls that are wrong get reported.
+// Every free of a plugin block is valid. The calls after that are wrong, but the last of them is
+// only certain when the plugin has hooks.
 int main(int argument_count, char** arguments) {
-    unloads_plugin = argument_count > 1 && std::string_view(arguments[1]) == "unload";
+    for (int index = 1; index < argument_count; ++index) {
+        const std::string_view argument = arguments[index];
+        unloads_plugin = unloads_plugin || argument == "unload";
+        if (argument == "unhooked") {
+            mlt::test::check(mlt::test::refuse_patching(), "patching is refused");
+        }
+    }
     const auto allocate_scalar = [] { return ::operator new(24); };
     const auto allocate_array = [] { return ::operator new[](24); };
     const auto release_scalar = [](void* block) { ::operator delete(block); };
@@ -93,14 +122,9 @@ int main(int argument_count, char** arguments) {
     pass_through_plugin("new[], then delete", allocate_array, "late_free", "late_new", 0,
                         release_scalar);
     // The count of the old array survives below the new block, which starts at its first element.
-    pass_through_plugin(
-        "aligned new[] with a cookie, then aligned delete[]",
-        [] {
-            return static_cast<void*>(reinterpret_cast<unsigned char*>(new WideHandle[2]) -
-                                      sizeof(WideHandle));
-        },
-        "late_aligned_delete", "late_aligned_new_array", sizeof(WideHandle),
-        [](void* block) { ::operator delete[](block, widest); });
+    pass_through_plugin("aligned new[] with a cookie, then aligned delete[]", &allocate_wide_array,
+                        "late_aligned_delete", "late_aligned_new_array", sizeof(WideHandle),
+                        [](void* block) { ::operator delete[](block, widest); });
 
     // No block starts at the first element, so this is wrong however old the record is.
     mlt::test::keep(new Handle[3]);
@@ -113,6 +137,8 @@ int main(int argument_count, char** arguments) {
     std::free(mlt::test::kept_block);
     int local = 0;
     mlt::test::keep(&local);
+    std::free(mlt::test::kept_block);
+    mlt::test::keep(::operator new(52));
     std::free(mlt::test::kept_block);
     mlt_report();
     return mlt::test::finish();

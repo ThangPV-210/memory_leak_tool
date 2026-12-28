@@ -35,10 +35,10 @@ int main() {
     mlt_version();
     InitializeCriticalSection(&lock);
     EnterCriticalSection(&lock);
-    // Loaded after mlt.dll, so the exit report does not wait for its destructors.
-    const FARPROC prepare =
-        GetProcAddress(LoadLibraryW(L"lock_waiting_plugin.dll"), "plugin_prepare");
-    reinterpret_cast<void (*)(CRITICAL_SECTION*, HANDLE)>(prepare)(&lock, nullptr);
+    // Loaded after mlt.dll, so it detaches first and meets the orphaned lock.
+    const FARPROC wait_for =
+        GetProcAddress(LoadLibraryW(L"late_detach_plugin.dll"), "late_plugin_wait_for");
+    reinterpret_cast<void (*)(CRITICAL_SECTION*)>(wait_for)(&lock);
     mlt::test::keep(std::malloc(24));
     report_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     AddVectoredExceptionHandler(1, &stop_in_report);

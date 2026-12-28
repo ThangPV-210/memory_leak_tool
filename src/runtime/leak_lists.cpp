@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "core/crt_owner.h"
+#include "core/module_list.h"
 #include "core/stack_depot.h"
 #include "runtime/capture.h"
 #include "runtime/record_drop.h"
@@ -110,8 +111,13 @@ core::CodeFrame function_of(const FrameCode& code) {
 }
 
 // Without this, a tail call could hide the user's function and make its block look like the CRT's.
-bool calls_next(SymbolSession& symbols, const void* const* frames, std::uint32_t index) {
-    const auto return_address = reinterpret_cast<std::uintptr_t>(frames[index]);
+bool calls_next(SymbolSession& symbols, const core::ModuleEntry& module, const void* const* frames,
+                std::uint32_t index) {
+    // The code of an unloaded module is gone, and another module may have taken its place.
+    if (!module.is_loaded) {
+        return false;
+    }
+    const std::uintptr_t return_address = core::address_of(frames[index]);
     if (index == 0) {
         return calls_hook(return_address);
     }
@@ -121,7 +127,7 @@ bool calls_next(SymbolSession& symbols, const void* const* frames, std::uint32_t
     }
     // Lookups take a return address, so step past the first byte.
     const core::CodeFrame called =
-        function_of(symbols.code_at(reinterpret_cast<const void*>(target + 1)));
+        function_of(symbols.code_at(core::make_frame(target + 1, module.generation)));
     const core::CodeFrame next = function_of(symbols.code_at(frames[index - 1]));
     if (called.function.empty()) {
         return false;
@@ -148,7 +154,8 @@ core::BlockOwner find_owner(SymbolSession& symbols, const core::ModuleEntry& mod
         if (code.count == 0) {
             break;
         }
-        const bool is_direct = !search.needs_call_check() || calls_next(symbols, frames, index);
+        const bool is_direct =
+            !search.needs_call_check() || calls_next(symbols, module, frames, index);
         for (std::uint32_t inlined = 0; inlined < code.count; ++inlined) {
             if (search.add(code.frames[inlined], is_direct)) {
                 return search.finish();

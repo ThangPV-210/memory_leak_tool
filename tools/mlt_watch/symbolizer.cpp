@@ -111,7 +111,7 @@ void Symbolizer::load(Module& module) {
 SourceFrame Symbolizer::resolve_frame(const StackFrame& frame) {
     SourceFrame result;
     if (frame.module_index == no_module) {
-        result.text = hex(frame.address);
+        result.text = hex(frame.address & core::watch_address_mask);
         return result;
     }
     Module& module = modules_[frame.module_index];

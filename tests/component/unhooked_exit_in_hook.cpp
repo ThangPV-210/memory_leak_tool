@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include "raw_export.h"
 #include "scenario.h"
 
 extern "C" __declspec(dllimport) void plugin_leak_block();
@@ -32,8 +33,7 @@ DWORD WINAPI malloc_past_gate(void*) {
 
 // Runs inside the malloc hook; exit does not come from the import table, so mlt cannot see it.
 int exit_in_new_handler(std::size_t) {
-    const FARPROC unhooked_exit = GetProcAddress(GetModuleHandleW(crt_name), "exit");
-    reinterpret_cast<void(__cdecl*)(int)>(unhooked_exit)(0);
+    mlt::test::raw_export<void(__cdecl*)(int)>(crt_name, "exit")(0);
     return 0;
 }
 
