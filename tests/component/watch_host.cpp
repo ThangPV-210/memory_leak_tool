@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core/watch_reader.h"
+#include "first_scan.h"
 #include "run_again.h"
 #include "watched_program.h"
 
@@ -66,6 +67,8 @@ struct Recording {
 
 // Reads until the program ends or has sent this many scans.
 Recording record(WatchedProgram& program, std::size_t scan_limit = SIZE_MAX) {
+    const mlt::watch::UniqueHandle first_scan(
+        mlt::test::open_first_scan_event(GetProcessId(program.process())));
     Recording recording;
     Frame frame;
     ReadStatus status = ReadStatus::frame;
@@ -82,6 +85,7 @@ Recording record(WatchedProgram& program, std::size_t scan_limit = SIZE_MAX) {
         } else if (frame.kind == WatchFrameKind::scan) {
             check(mlt::core::read_scan(frame.payload, recording.scans.emplace_back()),
                   "a whole scan");
+            SetEvent(first_scan.get());
         } else if (frame.kind == WatchFrameKind::stats) {
             check(mlt::core::read_stats(frame.payload, recording.stats.emplace_back()),
                   "whole stats");
