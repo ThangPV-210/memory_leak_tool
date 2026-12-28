@@ -5,6 +5,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <future>
 #include <map>
 #include <set>
@@ -156,6 +158,39 @@ TEST(Registry, FreedBlockSearchGivesUpOnAHeldShard) {
     EXPECT_GT(reachable_count, 0u);
     EXPECT_LT(reachable_count, remembered_count);
     holder.release();
+}
+
+TEST(RegistryDeathTest, FreedBlockSearchDoesNotWaitOnceALockIsLost) {
+    const auto search_after_loss = [] {
+        bool is_ready = mlt::runtime::init_registry();
+        for (std::size_t index = 0; index < block_count; ++index) {
+            AllocRecord removed{};
+            is_ready = is_ready && track_block(block_at(index), 1, 0) &&
+                       mlt::runtime::untrack_freed_block(block_at(index), 0, removed);
+        }
+        // The only record left, so the holder keeps the shard of this block.
+        is_ready = is_ready && track_block(block_at(0), 1, 0);
+        const ShardHolder holder;
+        // Never taken back, so it must not reach the other tests.
+        mlt::runtime::give_up_records();
+        mlt::core::FreedBlock found{};
+        bool finds_in_free_shard = false;
+        for (std::size_t index = 1; index < block_count; ++index) {
+            finds_in_free_shard |= mlt::runtime::find_freed_block(block_at(index), found);
+        }
+        bool finds_in_held_shard = false;
+        const auto start = std::chrono::steady_clock::now();
+        for (int count = 0; count < 100; ++count) {
+            finds_in_held_shard |= mlt::runtime::find_freed_block(block_at(0), found);
+        }
+        const double elapsed_ms = milliseconds_since(start);
+        std::fprintf(stderr, "ready %d, free shard %d, held shard %d, %.1f ms\n", is_ready,
+                     finds_in_free_shard, finds_in_held_shard, elapsed_ms);
+        const bool is_right =
+            is_ready && finds_in_free_shard && !finds_in_held_shard && elapsed_ms < 1000;
+        std::_Exit(is_right ? 0 : 1);
+    };
+    EXPECT_EXIT(search_after_loss(), testing::ExitedWithCode(0), "");
 }
 
 // One thread keeps a shard for longer than the limit, but its records change all the time.

@@ -239,8 +239,15 @@ void forget_freed_block(const void* ptr) {
 bool find_freed_block(const void* ptr, core::FreedBlock& found) {
     constexpr ULONGLONG longest_wait_ms = 50;
     Shard& shard = shard_of(ptr);
-    // Never waits for good: at shutdown a killed thread may hold the lock forever.
-    if (freed_slots == nullptr || !try_lock_until(shard.lock, GetTickCount64() + longest_wait_ms)) {
+    if (freed_slots == nullptr) {
+        return false;
+    }
+    // Never waits for good: at shutdown a killed thread may hold the lock forever. Once that is
+    // known, not even briefly, since a program can free thousands of blocks wrongly while it exits.
+    const bool is_locked = lock_orphaned
+                               ? TryAcquireSRWLockExclusive(&shard.lock) != 0
+                               : try_lock_until(shard.lock, GetTickCount64() + longest_wait_ms);
+    if (!is_locked) {
         return false;
     }
     const bool is_known = core::FreedTable(freed_slots).find(ptr, found);
