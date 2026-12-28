@@ -80,6 +80,9 @@ void run_child(const char* program) {
                                     nullptr, nullptr, &startup, &child) != 0,
                      "the child starts");
     WaitForSingleObject(child.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    GetExitCodeProcess(child.hProcess, &exit_code);
+    mlt::test::check(exit_code == 0, "the child exits with 0");
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
 }

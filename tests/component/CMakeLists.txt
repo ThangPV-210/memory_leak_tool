@@ -13,9 +13,38 @@ function(use_static_crt target)
   target_link_options(${target} PRIVATE /IGNORE:4098)
 endfunction()
 
+# Stops at arguments that execute_process in check_exit_code.cmake would not pass on unchanged.
+function(check_exe_argument argument)
+  set(keywords NAME COMMAND WORKING_DIRECTORY TIMEOUT RESULT_VARIABLE RESULTS_VARIABLE
+    OUTPUT_VARIABLE ERROR_VARIABLE INPUT_FILE OUTPUT_FILE ERROR_FILE OUTPUT_QUIET ERROR_QUIET
+    COMMAND_ECHO ECHO_OUTPUT_VARIABLE ECHO_ERROR_VARIABLE
+    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_STRIP_TRAILING_WHITESPACE ENCODING COMMAND_ERROR_IS_FATAL)
+  string(REGEX REPLACE "[^[]" "" opening "${argument}")
+  string(REGEX REPLACE "[^]]" "" closing "${argument}")
+  string(LENGTH "${opening}" opening_count)
+  string(LENGTH "${closing}" closing_count)
+  if("${argument}" STREQUAL "" OR "${argument}" MATCHES "[;]|[$]<SEMICOLON>|[\\]$"
+     OR NOT opening_count EQUAL closing_count OR argument IN_LIST keywords)
+    message(FATAL_ERROR "add_exe_test cannot pass the argument '${argument}' to the program")
+  endif()
+endfunction()
+
 # Adds a test that runs an exe target and fails unless it exits with 0.
 # Use it in place of add_test, because a pass regex makes CTest ignore the exit code.
+# The test must not depend on the order between stdout and stderr, see check_exit_code.cmake.
 function(add_exe_test)
+  set(is_argument FALSE)
+  math(EXPR last_index "${ARGC} - 1")
+  foreach(index RANGE ${last_index})
+    set(argument "${ARGV${index}}")
+    if(argument STREQUAL "CONFIGURATIONS")
+      set(is_argument FALSE)
+    elseif(is_argument)
+      check_exe_argument("${argument}")
+    elseif(argument STREQUAL "COMMAND")
+      set(is_argument TRUE)
+    endif()
+  endforeach()
   cmake_parse_arguments(PARSE_ARGV 0 test "" "NAME" "COMMAND;CONFIGURATIONS")
   if(test_CONFIGURATIONS)
     list(PREPEND test_CONFIGURATIONS CONFIGURATIONS)
@@ -1677,12 +1706,12 @@ add_executable(scenario_resize_during_exit resize_during_exit.cpp)
 target_link_libraries(scenario_resize_during_exit PRIVATE mlt::mlt mlt_compile_options)
 keep_pdb(scenario_resize_during_exit)
 foreach(function realloc _aligned_realloc HeapReAlloc)
-  add_test(NAME component.resize_during_exit_${function}
+  add_exe_test(NAME component.resize_during_exit_${function}
     COMMAND repeat_exit 10 15000 "${expanded_block_header}"
             $<TARGET_FILE:scenario_resize_during_exit> ${function})
 endforeach()
 # A thread stuck in the CRT delays the report by one second, but must not stop it.
-add_test(NAME component.resize_during_exit_stuck
+add_exe_test(NAME component.resize_during_exit_stuck
   COMMAND repeat_exit 3 5000 "${expanded_block_header}"
           $<TARGET_FILE:scenario_resize_during_exit> realloc stuck)
 set_tests_properties(component.resize_during_exit_realloc
@@ -1928,7 +1957,7 @@ add_mlt_scenario(thread_without_locals SOURCES thread_without_locals.cpp
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}thread_without_locals.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks ")
 
 # The wrapper scripts report a wrong exit code as a CMake Error, which must fail a test even when its
-# output matches the pass regex. The slowest test without a limit of its own takes 17 seconds.
+# output matches the pass regex. The slowest test without a limit of its own takes 31 seconds.
 get_property(component_tests DIRECTORY PROPERTY TESTS)
 foreach(test IN LISTS component_tests)
   set_property(TEST ${test} APPEND PROPERTY FAIL_REGULAR_EXPRESSION "CMake Error")

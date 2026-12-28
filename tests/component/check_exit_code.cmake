@@ -1,5 +1,5 @@
 # Runs the command after "--" and passes only when it exits with expected_exit_code.
-# The command writes straight to the output of the test, so its pass regex sees nothing else.
+# CMake copies stdout and stderr through a pipe each, so their lines can change places.
 set(command "")
 set(is_command FALSE)
 math(EXPR last_index "${CMAKE_ARGC} - 1")
