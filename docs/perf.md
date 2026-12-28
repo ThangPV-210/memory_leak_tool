@@ -51,9 +51,40 @@ Một stack:
 - **Mốc 6 lần: đạt ở mọi ca, tính theo trung vị.** Riêng ca 2 thread dao động nhiều: từng lượt có thể lên tới 7,2x.
   Có thể do hai thread lúc chung một nhân, lúc không; chưa kiểm chứng.
 - Nhiễu ở ca 2 thread và ca 4096 B, 1 thread lên tới 5%; các ca còn lại không quá 1,4%.
-- **Bench hợp với cách đoán**, vì các đường gọi lặp lại đều. Chương trình ít khi lặp lại một stack được lợi ít hơn: đoán
-  trượt thì mlt vẫn đi từng frame như trước.
+- **Bench hợp với cách đoán**, vì mỗi đường gọi có hàm cuối riêng. Đoán trượt thì mlt chậm hơn trước; xem
+  [Khi đoán trượt](#khi-đoán-trượt).
 - Giá phải trả: kho stack tốn thêm khoảng 2 byte mỗi frame, và bảng đoán chiếm 128 KB.
+
+### Khi đoán trượt
+
+mlt đoán stack từ địa chỉ trả về đầu tiên và vị trí của nó. Trượt thì nó đoán thêm một lần, dựa vào frame đầu tiên bị
+khác, rồi mới đi từng frame. Vì vậy hai stack thay phiên vẫn đoán trúng, còn nhiều stack chỉ khác nhau ở các frame phía
+trên thì hay trượt, và **khi đó mlt chậm hơn bản trước khoảng 6% đến 15%**.
+
+Bảng này so thời gian có mlt với develop `9e9bb7b`, khối 16 B, đo ngày 28/12/2026. Trong mỗi ca, mọi stack có cùng địa chỉ
+trả về đầu tiên. Số là trung vị (tứ phân vị 1 đến 3) của 48 vòng; "Nhiễu" là develop so với chính nó.
+
+| Ca | Thread | Chênh lệch | Nhiễu |
+|---|---:|---:|---:|
+| Một stack lặp lại | 1 | -34,3% (-41,5% đến -28,7%) | +1,3% |
+| Một stack lặp lại | 4 | -25,8% (-28,1% đến -18,6%) | +1,2% |
+| Một stack, DLL nạp và gỡ liên tục | 1 | -29,1% (-34,3% đến -19,5%) | +2,5% |
+| Một stack, DLL nạp và gỡ liên tục | 4 | -24,6% (-29,9% đến -19,1%) | -1,7% |
+| Hai stack thay phiên | 1 | -26,7% (-38,7% đến -18,3%) | +3,2% |
+| Hai stack thay phiên | 4 | -20,4% (-24,6% đến -16,2%) | -0,3% |
+| 256 stack | 1 | +11,3% (+4,4% đến +19,2%) | +1,9% |
+| 256 stack | 4 | +14,7% (+7,6% đến +18,2%) | +1,2% |
+| 20.000 stack, chọn ngẫu nhiên | 1 | +12,6% (+4,8% đến +20,9%) | +0,1% |
+| 20.000 stack, chọn ngẫu nhiên | 4 | +12,5% (+7,8% đến +19,1%) | -2,0% |
+| Stack luôn mới | 1 | +15,1% (+9,6% đến +26,5%) | -2,0% |
+| Stack luôn mới | 4 | +12,3% (+5,4% đến +20,8%) | -1,0% |
+| Có frame `alloca` | 1 | +6,0% (+0,5% đến +12,2%) | +1,6% |
+| Có frame `alloca` | 4 | +6,5% (+1,3% đến +12,0%) | -0,7% |
+
+- **Lúc đo có một chương trình nặng khác chạy cùng** (CPU nền 28% đến 54%), nên các vòng dao động mạnh. Bảng chỉ cho biết ca
+  nào nhanh hơn, ca nào chậm hơn và cỡ chênh lệch.
+- Lần đoán thứ hai được thêm sau khi đo hai bảng ở trên. Đo riêng ca một stack 250 vòng, nó làm chậm +1,8% với 1 thread
+  (hai lượt cùng một bản đã lệch nhau 3,4%) và +0,7% với 4 thread, tức là không tách được khỏi nhiễu.
 
 ## Cách đo của 0.0.1
 
