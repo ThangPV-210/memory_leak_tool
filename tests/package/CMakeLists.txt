@@ -5,10 +5,13 @@ add_test(NAME package.subproject
           -G ${CMAKE_GENERATOR} -A x64 -DFETCHCONTENT_SOURCE_DIR_MLT=${PROJECT_SOURCE_DIR})
 
 add_test(NAME package.x64_only
-  COMMAND ${CMAKE_COMMAND} --fresh -S ${PROJECT_SOURCE_DIR}
+  COMMAND ${CMAKE_COMMAND} -Dexpected_exit_code=1
+          -P ${PROJECT_SOURCE_DIR}/tests/component/check_exit_code.cmake
+          -- ${CMAKE_COMMAND} --fresh -S ${PROJECT_SOURCE_DIR}
           -B ${CMAKE_CURRENT_BINARY_DIR}/win32_$<CONFIG> -G ${CMAKE_GENERATOR} -A Win32)
 set_tests_properties(package.x64_only PROPERTIES
-  PASS_REGULAR_EXPRESSION "mlt supports x64 only, not 'X86'")
+  PASS_REGULAR_EXPRESSION "mlt supports x64 only, not 'X86'"
+  FAIL_REGULAR_EXPRESSION "the program exited with")
 
 add_test(NAME package.warning_filter
   COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/warning_filter.cmake)
@@ -26,3 +29,7 @@ add_test(NAME package.find_package CONFIGURATIONS Debug
   COMMAND ${CMAKE_COMMAND} -Dsource_dir=${PROJECT_SOURCE_DIR}
           -Dwork_dir=${CMAKE_CURRENT_BINARY_DIR}/find_warning
           -Dgenerator=${CMAKE_GENERATOR} -P ${CMAKE_CURRENT_SOURCE_DIR}/find_package.cmake)
+
+# The slowest of these builds mlt twice and takes one minute.
+get_property(package_tests DIRECTORY PROPERTY TESTS)
+set_tests_properties(${package_tests} PROPERTIES TIMEOUT 600)
