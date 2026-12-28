@@ -2,7 +2,60 @@
 
 Thời gian của một cặp `malloc`/`free` khi không có mlt và khi có mlt, đo bằng `bench/bench_alloc.cpp`.
 
-## Cách đo
+## Kết quả hiện tại
+
+Đo ngày 28/12/2026, sau khi mlt đoán stack của lần cấp phát rồi đối chiếu, thay vì đi lại từng frame và tra kho stack.
+"Trước" là develop `f643446`, "sau" là `442b3e2`, đo cùng lượt.
+
+- Cùng máy với các bảng dưới, bản Release, 50.000 cặp mỗi thread, độ sâu 16 frame, `stack_depth=16`, cùng một
+  `bench_alloc.exe` cho cả hai bản.
+- **Chương trình bị ghim vào CPU 8 đến 11, tức 2 nhân hiệu năng với 4 luồng, ưu tiên thấp. Ca 8 và 16 thread có nhiều
+  thread hơn số luồng CPU.** Vì vậy đừng so số ns ở đây với bảng của 0.0.1, vốn đo trên cả máy.
+- 12 vòng. Mỗi vòng chạy "trước", "trước" lần nữa và "sau", mỗi lượt là một tiến trình riêng in trung vị của 15 lần đo,
+  đổi thứ tự sau mỗi vòng. Số trong bảng là trung vị của 12 lượt; cột "Không có mlt" lấy từ các lượt "trước".
+- "Từng lượt" là overhead thấp nhất và cao nhất trong 12 lượt. "Chênh lệch" là trung vị (tứ phân vị 1 đến 3) của thời
+  gian có mlt so với "trước" trong cùng vòng. "Nhiễu" là "trước" so với chính nó.
+- CPU nền giữa các vòng được giữ là 1% đến 15%; các CPU khác bận 2% đến 13% trong lúc đo. Hai vòng có CPU nền lên 28%
+  đã bị bỏ và đo lại.
+
+Một stack:
+
+| Khối | Thread | Không có mlt (ns) | Trước (ns) | Sau (ns) | Trước | Sau | Sau, từng lượt | Chênh lệch | Nhiễu |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 B | 1 | 25,7 | 203,2 | 131,1 | 7,91x | 5,10x | 4,68x đến 5,29x | -35,7% (-36,3% đến -35,0%) | -0,0% |
+| 16 B | 2 | 27,8 | 223,9 | 145,1 | 8,15x | 5,34x | 3,97x đến 7,23x | -35,7% (-36,5% đến -32,4%) | +1,6% |
+| 16 B | 4 | 49,2 | 345,5 | 243,3 | 7,02x | 4,99x | 4,89x đến 5,28x | -29,5% (-29,8% đến -28,7%) | +0,1% |
+| 16 B | 8 | 99,7 | 725,8 | 498,9 | 7,28x | 4,92x | 4,86x đến 5,11x | -31,1% (-32,0% đến -30,5%) | +0,5% |
+| 16 B | 16 | 263,8 | 1741,2 | 1198,1 | 6,61x | 4,58x | 4,33x đến 4,75x | -31,2% (-31,4% đến -31,1%) | +0,1% |
+| 256 B | 1 | 33,5 | 256,0 | 165,4 | 7,48x | 5,04x | 4,35x đến 5,24x | -37,0% (-38,0% đến -33,3%) | +1,4% |
+| 256 B | 2 | 37,5 | 287,9 | 192,9 | 7,79x | 4,97x | 3,27x đến 6,85x | -33,2% (-36,1% đến -27,1%) | +0,4% |
+| 256 B | 4 | 67,9 | 424,0 | 299,9 | 6,31x | 4,44x | 4,33x đến 4,88x | -29,1% (-31,2% đến -28,7%) | -0,9% |
+| 256 B | 8 | 140,0 | 885,1 | 617,0 | 6,32x | 4,49x | 4,27x đến 4,55x | -30,5% (-30,7% đến -30,0%) | +1,0% |
+| 256 B | 16 | 274,6 | 1761,8 | 1203,4 | 6,43x | 4,39x | 4,19x đến 4,54x | -31,5% (-32,0% đến -31,1%) | +0,0% |
+| 4096 B | 1 | 34,5 | 268,8 | 170,6 | 7,97x | 5,19x | 4,20x đến 5,47x | -36,1% (-37,3% đến -34,1%) | -3,4% |
+| 4096 B | 2 | 41,3 | 293,3 | 205,7 | 7,10x | 4,91x | 4,01x đến 6,13x | -29,6% (-34,8% đến -25,2%) | +2,6% |
+| 4096 B | 4 | 72,4 | 436,3 | 316,4 | 6,09x | 4,44x | 4,23x đến 4,64x | -27,6% (-29,3% đến -25,9%) | +0,8% |
+| 4096 B | 8 | 148,8 | 906,0 | 626,5 | 6,09x | 4,25x | 4,13x đến 4,36x | -31,1% (-31,6% đến -29,9%) | -0,9% |
+| 4096 B | 16 | 280,5 | 1780,5 | 1213,3 | 6,38x | 4,33x | 4,21x đến 4,48x | -32,0% (-32,5% đến -31,3%) | -0,0% |
+
+256 stack khác nhau, qua khoảng 3.600 hàm:
+
+| Khối | Thread | Không có mlt (ns) | Trước (ns) | Sau (ns) | Trước | Sau | Sau, từng lượt | Chênh lệch | Nhiễu |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 B | 1 | 44,9 | 354,7 | 178,2 | 7,97x | 3,89x | 3,36x đến 4,66x | -49,9% (-50,3% đến -48,4%) | -1,0% |
+| 16 B | 2 | 47,7 | 440,1 | 201,6 | 8,91x | 4,22x | 3,79x đến 5,49x | -54,5% (-56,5% đến -51,2%) | -5,1% |
+| 16 B | 4 | 77,3 | 625,0 | 331,1 | 8,11x | 4,38x | 4,13x đến 4,59x | -47,2% (-48,0% đến -46,6%) | +0,1% |
+| 16 B | 8 | 161,9 | 1171,3 | 678,8 | 7,26x | 4,21x | 4,14x đến 4,34x | -42,5% (-42,7% đến -41,9%) | +0,4% |
+| 16 B | 16 | 332,5 | 2301,1 | 1358,6 | 6,93x | 4,14x | 4,06x đến 4,31x | -40,9% (-41,2% đến -40,5%) | +0,3% |
+
+- **Mốc 6 lần: đạt ở mọi ca, tính theo trung vị.** Riêng ca 2 thread dao động nhiều: từng lượt có thể lên tới 7,2x.
+  Có thể do hai thread lúc chung một nhân, lúc không; chưa kiểm chứng.
+- Nhiễu ở ca 2 thread và ca 4096 B, 1 thread lên tới 5%; các ca còn lại không quá 1,4%.
+- **Bench hợp với cách đoán**, vì các đường gọi lặp lại đều. Chương trình ít khi lặp lại một stack được lợi ít hơn: đoán
+  trượt thì mlt vẫn đi từng frame như trước.
+- Giá phải trả: kho stack tốn thêm khoảng 2 byte mỗi frame, và bảng đoán chiếm 128 KB.
+
+## Cách đo của 0.0.1
 
 - Máy: Intel Core i7-13620H (10 nhân, 16 luồng), 16 GB RAM, Windows 11, MSVC 19.44, bản Release.
 - Mỗi thread chạy 50.000 cặp, giữ 64 khối sống, gọi từ độ sâu 16 frame, `stack_depth=16` (mặc định).
@@ -10,9 +63,9 @@ Thời gian của một cặp `malloc`/`free` khi không có mlt và khi có mlt
 - **Số chính thức của 0.0.1:** đo ngày 22/12/2026 trên bản đã gộp cả bốn phần (báo cáo lúc thoát, tối ưu đa luồng,
   phát hiện lỗi `new`/`delete`, gói CMake). Ba lượt liên tiếp, mỗi lượt 15 vòng.
 - Bảng số được ghi ở commit `72672ba`. Từ đó develop đã sửa báo giả lúc free (#4), báo cáo lúc thoát (#6) và thêm hook
-  `HeapAlloc` (#5), nhưng chưa đo lại. Số của bản hiện tại có thể khác.
-- **Các bảng một stack, 256 stack và mục "So với mốc" là số của 0.0.1; bản 0.0.2 chưa đo lại.** Phần thêm vào ở 0.0.2 chỉ
-  được đo riêng, ngày 25/12/2026, bằng `bench_alloc` Release trên máy có việc khác chạy cùng. Mỗi số so với một bản khác
+  `HeapAlloc` (#5), nên bảng này không phải số của bản hiện tại.
+- **Hai bảng "của 0.0.1" bên dưới đo trên cả máy, khác điều kiện với bảng hiện tại, nên đừng so thẳng số ns.**
+  Phần thêm vào ở 0.0.2 chỉ được đo riêng, ngày 25/12/2026, bằng `bench_alloc` Release trên máy có việc khác chạy cùng. Mỗi số so với một bản khác
   nhau nên không cộng lại được:
   - Chờ khóa có hạn lúc thoát (#15), so với develop ngay trước đó (`aa253d5`): `malloc`/`free` chậm thêm tối đa 0,6%. Bảng ở
     [mục riêng](#trước-và-sau-khi-chờ-khóa-có-hạn-lúc-thoát).
@@ -32,7 +85,7 @@ cmake --build build-bench --config Release -j 8
 MLT_OPTIONS=debugger_output=0 ./build-bench/bin/Release/bench_alloc.exe
 ```
 
-## Kết quả với một stack
+## Kết quả của 0.0.1 với một stack
 
 Hai cột ns và cột "Overhead" là trung vị của ba lượt. "Ba lượt" là overhead trung vị thấp nhất và cao nhất
 trong ba lượt. "Từng vòng" là giá trị thấp nhất và cao nhất trong cả 45 vòng.
@@ -58,7 +111,7 @@ kích thước frame gần như luôn trúng, nên đây là trường hợp có
 | 4096 B | 8 | 88,4 | 522,8 | 5,9x | 5,8x đến 6,1x | 4,7x đến 7,6x |
 | 4096 B | 16 | 104,6 | 614,1 | 5,8x | 5,7x đến 6,1x | 4,4x đến 7,2x |
 
-## Kết quả với nhiều stack
+## Kết quả của 0.0.1 với nhiều stack
 
 256 stack khác nhau, đi qua khoảng 3.600 hàm, khối 16 B. Bảng này gần với chương trình cấp phát từ nhiều chỗ hơn.
 
@@ -108,8 +161,8 @@ Khối 16 B. Hai cột ns là thời gian có mlt, cột overhead là trung vị
 Đo ngày 25/12/2026, để xem bản sửa treo lúc thoát có làm `malloc`/`free` chậm đi không. "Trước" là develop `aa253d5`,
 "sau" là bản đã gộp `aa253d5` và có đủ phần chờ khóa. Mỗi lượt là một tiến trình riêng, in trung vị của 15 vòng; hai bản chạy
 xen kẽ và đổi thứ tự sau mỗi lượt. Số trong bảng là trung vị (tứ phân vị 1 đến 3) của các lượt, đơn vị ns, có mlt, khối
-16 B. Chương trình bị ghim vào 4 nhân tiết kiệm điện (CPU 8 đến 11), ưu tiên thấp, nên **chỉ so hai cột với nhau, đừng
-so với các bảng trên**.
+16 B. Chương trình bị ghim vào CPU 8 đến 11 (2 nhân hiệu năng, 4 luồng), ưu tiên thấp, nên **chỉ so hai cột với nhau,
+đừng so với các bảng của 0.0.1**.
 
 | Ca | Thread | Lượt mỗi bản | Trước (ns) | Sau (ns) | Sau / trước |
 |---|---:|---:|---:|---:|---:|
@@ -162,7 +215,8 @@ nó. Trong ngoặc là khoảng tin cậy 95% của trung vị.
 
 ## So với mốc
 
-Mốc là overhead tối đa 6 lần cho malloc/free thuần với `stack_depth=16`. **Bản 0.0.1 chưa đạt mốc này.**
+Mốc là overhead tối đa 6 lần cho malloc/free thuần với `stack_depth=16`. Bản hiện tại đạt mốc ở mọi ca, tính theo trung
+vị; xem [Kết quả hiện tại](#kết-quả-hiện-tại). **Bản 0.0.1 chưa đạt:**
 
 - **Một stack:** khối 16 B chậm 7,6x đến 8,5x, khối 256 B chậm 6,8x đến 7,7x, khối 4096 B chậm 5,8x đến 7,9x. Chỉ khối
   4096 B với 8 và 16 thread nằm trong mốc.
@@ -180,7 +234,8 @@ bằng bản đầu của `bench_alloc`, một lượt, lấy vòng nhanh nhất
 - Số stack khác nhau ảnh hưởng nhiều: xem cả hai bảng, không chỉ bảng một stack.
 - Stack có alloca, frame pointer hoặc đi qua exception phải dùng `CaptureStackBackTrace` nên chậm hơn cả hai bảng.
 - `stack_depth` nhỏ hơn thì nhanh hơn, nhưng báo cáo có ít frame hơn.
-- Bench luôn đo bên không có mlt trước trong mỗi vòng, nên có thể lệch nhẹ về một phía.
+- Bench đổi bên đo trước sau mỗi vòng. Trước ngày 28/12/2026 nó luôn đo bên không có mlt trước, nên các bảng cũ có thể
+  lệch nhẹ về một phía.
 
 ## Quét registry có hạn
 

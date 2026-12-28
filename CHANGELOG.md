@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A tracked `malloc`/`free` pair of 16 bytes takes 30% to 55% less time. It is now 3.9 to 5.3 times as slow as without
+  mlt, before 6.6 to 8.9 times, with 1 to 16 threads. A program that seldom allocates from the same call stack twice
+  gains less. mlt needs 128 KB more, and about 2 bytes more for each frame of a distinct stack. See `docs/perf.md`
+
 ### Fixed
 
 - The report at exit could miss a block that another thread was resizing with `realloc`, `_recalloc`, `HeapReAlloc` or a
