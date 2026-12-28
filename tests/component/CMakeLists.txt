@@ -1116,7 +1116,7 @@ add_debugger_test(not_hooked_debugger_off scenario_acg_skip "debugger_output=0"
 add_executable(debug_output_peer debug_output_peer.cpp)
 target_link_libraries(debug_output_peer PRIVATE mlt_compile_options)
 function(add_debug_peer_test name mode)
-  add_test(NAME component.debug_output_${name} COMMAND debug_output_peer ${mode} ${ARGN})
+  add_exe_test(NAME component.debug_output_${name} COMMAND debug_output_peer ${mode} ${ARGN})
   set_tests_properties(component.debug_output_${name} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
     ENVIRONMENT "MLT_OPTIONS=debugger_output=1")
 endfunction()
