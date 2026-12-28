@@ -263,8 +263,9 @@ $env:MLT_OPTIONS = "stack_depth=32:max_groups=20"
 
 **Chưa có:** phát hiện ghi tràn khối nhớ và dùng khối nhớ sau khi free. Hãy dùng AddressSanitizer cho hai loại lỗi này.
 
-**Tốc độ:** đo ngày 22/12/2026, một cặp `malloc`/`free` 16 B chậm đi khoảng 7,6 đến 10,9 lần. Chỉ nên dùng mlt khi phát
-triển và kiểm thử. Số đo chi tiết ở [docs/perf.md](docs/perf.md).
+**Tốc độ:** đo ngày 28/12/2026, một cặp `malloc`/`free` 16 B chậm đi khoảng 3,9 đến 5,3 lần. Đó là trung vị của từng ca, với
+các stack lặp lại; có lượt lên tới 7,2 lần. Chỉ nên dùng mlt khi phát triển và kiểm thử.
+Số đo chi tiết ở [docs/perf.md](docs/perf.md).
 
 ## Cách hoạt động
 

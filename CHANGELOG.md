@@ -18,6 +18,13 @@
   that a program looks up itself are tracked. The same goes for `exit`, `_exit`, `_Exit`, `quick_exit` and `ExitProcess`
 - The exit report waits for the destructors of DLLs that were loaded while the program ran
 
+### Changed
+
+- A tracked `malloc`/`free` pair of 16 bytes takes 30% to 55% less time. It is now 3.9 to 5.3 times as slow as without
+  mlt, before 6.6 to 8.9 times, with 1 to 16 threads. These are medians for call stacks that repeat. Where many call
+  stacks differ only in their outer frames, or hardly ever repeat, the pair takes about 6% to 15% more time than before.
+  mlt needs 128 KB more, and about 2 bytes more for each frame of a distinct stack. See `docs/perf.md`
+
 ### Fixed
 
 - In a process with more than 1,024 modules, mlt skipped the modules past that number without a warning. It now looks at
@@ -27,6 +34,10 @@
 - The report at exit could miss a block that another thread was resizing with `realloc`, `_recalloc`, `HeapReAlloc` or a
   resizing `_aligned_*` function. mlt now waits for those calls, for one second at most, also in a program without DLLs
   of its own. A program with a `/MT` module can still miss such a block; see `docs/limitations.md`
+- Without a debugger, a program could stand still for up to 10 seconds per report line, at exit or in `mlt_report`, when
+  another program held the mutex of `OutputDebugString` or a listener such as DebugView did not read. The whole report
+  now goes to stderr first, and mlt then waits half a second at most to send it on. A listener that misses lines is
+  named in a `[mlt]` line; see `docs/limitations.md`
 
 ## [0.0.3-beta] - 2026-12-27
 

@@ -94,6 +94,8 @@ add_mlt_scenario(single_leak SOURCES single_leak.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}single_leak.cpp[(]5[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n    single_leak.cpp[(]5[)] main\n.*SCENARIO OK")
 add_mlt_scenario(loop_leak SOURCES loop_leak.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 5 blocks, 80 bytes ====${location}loop_leak.cpp[(]5[)]: warning MLT001: 80 bytes in 5 blocks [(]16 B each[)]\n    loop_leak.cpp[(]5[)] main\n.*SCENARIO OK")
+add_mlt_scenario(same_call_other_path SOURCES same_call_other_path.cpp
+  PASS_REGEX "==== mlt: 2 leak groups, 8 blocks, 128 bytes ====[^=]*80 bytes in 5 blocks [(]16 B each[)]\n[^\n]* leak_block <- [^\n]*run_path<1>[^=]*48 bytes in 3 blocks [(]16 B each[)]\n[^\n]* leak_block <- [^\n]*run_path<2>.*SCENARIO OK")
 add_mlt_scenario(realloc_leak SOURCES realloc_leak.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====${location}realloc_leak.cpp[(]7[)]: warning MLT001: 48 bytes in 1 blocks [(]48 B each[)]\n    realloc_leak.cpp[(]7[)] main\n.*SCENARIO OK")
 add_mlt_scenario(calloc_leak SOURCES calloc_leak.cpp
@@ -1178,6 +1180,35 @@ add_debugger_test(not_hooked_debugger scenario_acg_skip "debugger_output=1"
 add_debugger_test(not_hooked_debugger_off scenario_acg_skip "debugger_output=0"
   "program exited with 0\n" "[[]mlt[]]")
 
+# Another program owns the mutex of OutputDebugString, or listens as DebugView does.
+# They run alone, because they affect every program that writes debug output.
+add_executable(debug_output_peer debug_output_peer.cpp)
+target_link_libraries(debug_output_peer PRIVATE mlt_compile_options)
+function(add_debug_peer_test name mode)
+  add_exe_test(NAME component.debug_output_${name} COMMAND debug_output_peer ${mode} ${ARGN})
+  set_tests_properties(component.debug_output_${name} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+    ENVIRONMENT "MLT_OPTIONS=debugger_output=1")
+endfunction()
+foreach(crt md mt)
+  set(target scenario_debug_lines_exit_${crt})
+  add_executable(${target} debug_lines_exit.cpp)
+  target_link_libraries(${target} PRIVATE mlt::mlt mlt_compile_options)
+  keep_pdb(${target})
+  if(crt STREQUAL mt)
+    use_static_crt(${target})
+  endif()
+  foreach(mode held held_with_listener listener slow_listener strict_listener deaf_listener abandoned)
+    add_debug_peer_test(${mode}_${crt} ${mode} $<TARGET_FILE:${target}>)
+  endforeach()
+  # A thread of the program itself owns the mutex.
+  add_debug_peer_test(held_by_own_thread_${crt} quiet $<TARGET_FILE:${target}> own_thread)
+  # With a debugger attached, the mutex does not matter.
+  add_debug_peer_test(held_debugger_${crt} held
+    $<TARGET_FILE:debugger_output> $<TARGET_FILE:${target}>)
+endforeach()
+# mlt says that it could not hook a DLL while it owns the loader lock.
+add_debug_peer_test(held_not_hooked held_at_start $<TARGET_FILE:scenario_acg_skip>)
+
 # Like add_exe_test, but stdout and stderr keep their order.
 function(add_checked_test name target)
   string(REPLACE ";" "$<SEMICOLON>" arguments "${ARGN}")
@@ -1982,7 +2013,6 @@ foreach(end return ExitProcess)
 endforeach()
 # Another thread ends the process while mlt prints the report line by line.
 add_mlt_scenario(interrupted_exit SOURCES interrupted_exit.cpp
-  ENVIRONMENT "MLT_OPTIONS=debugger_output=1"
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== [^\n]*\nlate plugin waits\n\n[[]mlt[]] Windows ended the process while mlt was printing: a terminated thread holds a lock[;] the report above is not complete\n$")
 add_dependencies(scenario_interrupted_exit late_detach_plugin)
 

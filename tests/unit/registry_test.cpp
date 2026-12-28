@@ -5,6 +5,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <future>
 #include <map>
 #include <set>
@@ -108,6 +110,87 @@ TEST(Registry, ReplacedRecordAndFreeLeaveTheTotals) {
     EXPECT_EQ(released.total_frees, 2u);
     EXPECT_EQ(released.live_blocks, 0u);
     EXPECT_EQ(released.live_bytes, 0u);
+}
+
+TEST(Registry, RemembersOnlyFreedBlocks) {
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    const int dropped = 0;
+    const int freed = 0;
+    mlt::core::FreedBlock found{};
+    AllocRecord removed{};
+    ASSERT_TRUE(track_block(&dropped, 10, 1));
+    ASSERT_TRUE(untrack_block(&dropped));
+    EXPECT_FALSE(mlt::runtime::find_freed_block(&dropped, found));
+    EXPECT_FALSE(mlt::runtime::untrack_freed_block(&freed, 3, removed));
+    EXPECT_FALSE(mlt::runtime::find_freed_block(&freed, found));
+
+    ASSERT_TRUE(track_block(&freed, 20, 2));
+    ASSERT_TRUE(mlt::runtime::untrack_freed_block(&freed, 3, removed));
+    EXPECT_EQ(removed.size, 20u);
+    ASSERT_TRUE(mlt::runtime::find_freed_block(&freed, found));
+    EXPECT_EQ(found.size, 20u);
+    EXPECT_EQ(found.alloc_stack_id, 2u);
+    EXPECT_EQ(found.free_stack_id, 3u);
+    mlt::runtime::forget_freed_block(&freed);
+    EXPECT_FALSE(mlt::runtime::find_freed_block(&freed, found));
+}
+
+// A thread killed at exit may hold the lock forever, so the search must end without it.
+TEST(Registry, FreedBlockSearchGivesUpOnAHeldShard) {
+    const auto count_found = [] {
+        std::size_t found_count = 0;
+        for (std::size_t index = 0; index < block_count; ++index) {
+            mlt::core::FreedBlock found{};
+            found_count += mlt::runtime::find_freed_block(block_at(index), found) ? 1 : 0;
+        }
+        return found_count;
+    };
+    ASSERT_TRUE(mlt::runtime::init_registry());
+    track_all_blocks();
+    for (std::size_t index = 0; index < block_count; ++index) {
+        AllocRecord removed{};
+        ASSERT_TRUE(mlt::runtime::untrack_freed_block(block_at(index), 0, removed));
+    }
+    const std::size_t remembered_count = count_found();
+    track_all_blocks();
+    ShardHolder holder;
+    const std::size_t reachable_count = count_found();
+    EXPECT_GT(reachable_count, 0u);
+    EXPECT_LT(reachable_count, remembered_count);
+    holder.release();
+}
+
+TEST(RegistryDeathTest, FreedBlockSearchDoesNotWaitOnceALockIsLost) {
+    const auto search_after_loss = [] {
+        bool is_ready = mlt::runtime::init_registry();
+        for (std::size_t index = 0; index < block_count; ++index) {
+            AllocRecord removed{};
+            is_ready = is_ready && track_block(block_at(index), 1, 0) &&
+                       mlt::runtime::untrack_freed_block(block_at(index), 0, removed);
+        }
+        // The only record left, so the holder keeps the shard of this block.
+        is_ready = is_ready && track_block(block_at(0), 1, 0);
+        const ShardHolder holder;
+        // Never taken back, so it must not reach the other tests.
+        mlt::runtime::give_up_records();
+        mlt::core::FreedBlock found{};
+        bool finds_in_free_shard = false;
+        for (std::size_t index = 1; index < block_count; ++index) {
+            finds_in_free_shard |= mlt::runtime::find_freed_block(block_at(index), found);
+        }
+        bool finds_in_held_shard = false;
+        const auto start = std::chrono::steady_clock::now();
+        for (int count = 0; count < 100; ++count) {
+            finds_in_held_shard |= mlt::runtime::find_freed_block(block_at(0), found);
+        }
+        const double elapsed_ms = milliseconds_since(start);
+        std::fprintf(stderr, "ready %d, free shard %d, held shard %d, %.1f ms\n", is_ready,
+                     finds_in_free_shard, finds_in_held_shard, elapsed_ms);
+        const bool is_right =
+            is_ready && finds_in_free_shard && !finds_in_held_shard && elapsed_ms < 1000;
+        std::_Exit(is_right ? 0 : 1);
+    };
+    EXPECT_EXIT(search_after_loss(), testing::ExitedWithCode(0), "");
 }
 
 // One thread keeps a shard for longer than the limit, but its records change all the time.
