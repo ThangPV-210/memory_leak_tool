@@ -62,6 +62,9 @@ ULONGLONG child_exit_ms(const wchar_t* exe_path) {
         TerminateProcess(child.hProcess, 1);
     }
     const ULONGLONG elapsed = GetTickCount64() - start;
+    DWORD exit_code = 1;
+    GetExitCodeProcess(child.hProcess, &exit_code);
+    mlt::test::check(exit_code == 0, "the child exits with 0");
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
     CloseHandle(main_done);

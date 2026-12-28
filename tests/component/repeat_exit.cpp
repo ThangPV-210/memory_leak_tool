@@ -42,10 +42,8 @@ int main(int argc, char** argv) {
         command += ' ' + std::string(argv[index]);
     }
     const bool crt_crashes = GetEnvironmentVariableA("REPEAT_EXIT_CRT_CRASHES", nullptr, 0) != 0;
-    if (!crt_crashes) {
-        // Error reporting holds a crashed thread back, so the process could end before it shows.
-        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-    }
+    // Error reporting delays a crash, which can hide it or save the report; CMake turns it off.
+    SetErrorMode(crt_crashes ? 0 : SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     char rejected[256] = "";
     GetEnvironmentVariableA("REPEAT_EXIT_REJECTED", rejected, sizeof(rejected));
     int slow_runs = 0;
