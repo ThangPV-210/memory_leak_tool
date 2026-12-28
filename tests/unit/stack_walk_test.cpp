@@ -186,8 +186,11 @@ struct RecordedWalk {
     StackView view(std::uint32_t view_depth) const { return {frames, view_depth, steps}; }
 };
 
-// Skips itself, so the walk starts at its own return slot.
-__declspec(noinline) void record_walk(RecordedWalk& walk, std::uint32_t capacity) {
+// Skips itself, so the walk starts at its own return slot. The next call from the caller overwrites
+// that slot, so check must look at it before this returns.
+template <typename Check>
+__declspec(noinline) void with_recorded_walk(const Check& check) {
+    RecordedWalk walk;
     void* own_frames[1];
     CodeRange own_code{};
     walk.return_slot = static_cast<const std::uintptr_t*>(_AddressOfReturnAddress());
@@ -197,7 +200,8 @@ __declspec(noinline) void record_walk(RecordedWalk& walk, std::uint32_t capacity
         RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(own_frames[0]), &image_base, nullptr);
     own_code.begin = image_base + function->BeginAddress;
     own_code.end = image_base + function->EndAddress;
-    walk.depth = walk_stack(own_code, walk.frames, capacity, walk.steps);
+    walk.depth = walk_stack(own_code, walk.frames, frame_capacity, walk.steps);
+    check(walk);
 }
 
 class StackWalk : public testing::Test {
@@ -323,62 +327,59 @@ TEST_F(StackWalk, SkipsLeadingFramesInRange) {
 }
 
 TEST_F(StackWalk, KnownFramesAreRecognized) {
-    RecordedWalk whole;
-    record_walk(whole, frame_capacity);
-    ASSERT_GT(whole.depth, 4u);
-    ASSERT_LT(whole.depth, frame_capacity);
-    ASSERT_NE(whole.steps[0], 0);
-    EXPECT_TRUE(has_frames(whole.return_slot, whole.view(whole.depth), frame_capacity));
-    EXPECT_TRUE(has_frames(whole.return_slot, whole.view(whole.depth), whole.depth));
-    EXPECT_TRUE(has_frames(whole.return_slot, whole.view(3), 3));
+    with_recorded_walk([](const RecordedWalk& walk) {
+        ASSERT_GT(walk.depth, 4u);
+        ASSERT_LT(walk.depth, frame_capacity);
+        ASSERT_NE(walk.steps[0], 0);
+        EXPECT_TRUE(has_frames(walk.return_slot, walk.view(walk.depth), frame_capacity));
+        EXPECT_TRUE(has_frames(walk.return_slot, walk.view(walk.depth), walk.depth));
+        EXPECT_TRUE(has_frames(walk.return_slot, walk.view(3), 3));
+    });
 }
 
 TEST_F(StackWalk, OtherFramesAreNotRecognized) {
-    RecordedWalk walk;
-    record_walk(walk, frame_capacity);
-    ASSERT_GT(walk.depth, 4u);
-    // The stack goes on where these frames end, or has more than a walk would give.
-    EXPECT_FALSE(has_frames(walk.return_slot, walk.view(3), 4));
-    EXPECT_FALSE(has_frames(walk.return_slot, walk.view(4), 3));
-    EXPECT_FALSE(has_frames(walk.return_slot, StackView{walk.frames, 3}, 3));
-    for (std::uint32_t index = 0; index < walk.depth; ++index) {
-        RecordedWalk other = walk;
-        other.frames[index] = &comparison_;
-        EXPECT_FALSE(has_frames(walk.return_slot, other.view(walk.depth), walk.depth)) << index;
-    }
-    // Steps that lead past the end of the stack must not be read from.
-    RecordedWalk too_far = walk;
-    too_far.steps[walk.depth - 2] = UINT16_MAX;
-    EXPECT_FALSE(has_frames(walk.return_slot, too_far.view(walk.depth), walk.depth));
+    with_recorded_walk([this](const RecordedWalk& walk) {
+        ASSERT_GT(walk.depth, 4u);
+        ASSERT_TRUE(has_frames(walk.return_slot, walk.view(walk.depth), walk.depth));
+        // The stack goes on where these frames end, or has more than a walk would give.
+        EXPECT_FALSE(has_frames(walk.return_slot, walk.view(3), 4));
+        EXPECT_FALSE(has_frames(walk.return_slot, walk.view(4), 3));
+        EXPECT_FALSE(has_frames(walk.return_slot, StackView{walk.frames, 3}, 3));
+        for (std::uint32_t index = 0; index < walk.depth; ++index) {
+            RecordedWalk other = walk;
+            other.frames[index] = &comparison_;
+            EXPECT_FALSE(has_frames(walk.return_slot, other.view(walk.depth), walk.depth)) << index;
+        }
+        // Steps that lead past the end of the stack must not be read from.
+        RecordedWalk too_far = walk;
+        too_far.steps[walk.depth - 2] = UINT16_MAX;
+        EXPECT_FALSE(has_frames(walk.return_slot, too_far.view(walk.depth), walk.depth));
+    });
 }
 
 TEST_F(StackWalk, StackStartIsTheCallerOrTheFirstFrameOutside) {
-    RecordedWalk walk;
-    record_walk(walk, frame_capacity);
-    ASSERT_GT(walk.depth, 4u);
-    const auto first_frame = reinterpret_cast<std::uintptr_t>(walk.frames[0]);
-    const CodeRange first_code{first_frame, first_frame + 1};
-    EXPECT_EQ(find_stack_start(walk.return_slot, CodeRange{}, nullptr), walk.return_slot);
-    EXPECT_EQ(find_stack_start(walk.return_slot, first_code, nullptr),
-              walk.return_slot + walk.steps[0]);
-    EXPECT_EQ(find_stack_start(walk.return_slot, CodeRange{}, walk.frames[2]),
-              walk.return_slot + walk.steps[0] + walk.steps[1]);
-    EXPECT_EQ(find_stack_start(walk.return_slot, CodeRange{}, &comparison_), nullptr);
+    with_recorded_walk([this](const RecordedWalk& walk) {
+        ASSERT_GT(walk.depth, 4u);
+        const auto first_frame = reinterpret_cast<std::uintptr_t>(walk.frames[0]);
+        const CodeRange first_code{first_frame, first_frame + 1};
+        EXPECT_EQ(find_stack_start(walk.return_slot, CodeRange{}, nullptr), walk.return_slot);
+        EXPECT_EQ(find_stack_start(walk.return_slot, first_code, nullptr),
+                  walk.return_slot + walk.steps[0]);
+        EXPECT_EQ(find_stack_start(walk.return_slot, CodeRange{}, walk.frames[2]),
+                  walk.return_slot + walk.steps[0] + walk.steps[1]);
+        EXPECT_EQ(find_stack_start(walk.return_slot, CodeRange{}, &comparison_), nullptr);
+    });
 }
 
 TEST_F(StackWalk, UnknownFrameSizeLeavesNoSteps) {
-    struct Steps {
-        std::uint16_t first = 1;
-    };
-    Steps seen;
+    int first_step = -1;
     const auto walk_without_steps = [](void* context) {
-        RecordedWalk walk;
-        record_walk(walk, frame_capacity);
-        static_cast<Steps*>(context)->first = walk.steps[0];
+        with_recorded_walk(
+            [context](const RecordedWalk& walk) { *static_cast<int*>(context) = walk.steps[0]; });
         return 0;
     };
-    call_with_frame_pointer(64, walk_without_steps, &seen);
-    EXPECT_EQ(seen.first, 0);
+    call_with_frame_pointer(64, walk_without_steps, &first_step);
+    EXPECT_EQ(first_step, 0);
 }
 
 TEST_F(StackWalk, GenerationChangesWithEveryDllLoadAndUnload) {
