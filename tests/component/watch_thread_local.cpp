@@ -13,8 +13,6 @@ extern "C" __declspec(dllimport) bool plugin_has_block();
 // Usage: return|exit|ExitThread. Has no leak, unless blocks of the thread for mlt_watch count.
 namespace {
 
-constexpr DWORD longest_scan_wait_ms = 30'000;
-
 #ifndef ONLY_DLL_BLOCK
 thread_local mlt::test::ThreadBlock exe_block;
 #endif
@@ -28,10 +26,7 @@ int main(int argc, char** argv) {
 #ifndef ONLY_DLL_BLOCK
     mlt::test::check(exe_block.block != nullptr, "the exe has one too");
 #endif
-    // On a busy PC the thread of mlt.dll may not run for a while.
-    const HANDLE first_scan = mlt::test::open_first_scan_event(GetCurrentProcessId());
-    mlt::test::check(WaitForSingleObject(first_scan, longest_scan_wait_ms) == WAIT_OBJECT_0,
-                     "the first scan comes");
+    mlt::test::check(mlt::test::wait_for_first_scan(), "the first scan comes");
     if (std::strcmp(way, "exit") == 0) {
         std::exit(mlt::test::finish());
     }
