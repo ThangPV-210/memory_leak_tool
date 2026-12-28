@@ -4,6 +4,7 @@ add_library(mlt_unit_asm OBJECT frame_pointer_call.asm)
 add_executable(mlt_unit_tests
   aggregator_test.cpp
   block_kind_test.cpp
+  capture_test.cpp
   crt_owner_test.cpp
   error_log_test.cpp
   exit_gate_test.cpp
@@ -34,6 +35,7 @@ add_executable(mlt_unit_tests
   watch_command_line_test.cpp
   watch_frames_test.cpp
   watch_report_test.cpp
+  ${PROJECT_SOURCE_DIR}/src/runtime/capture.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/heap_ids.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/record_drop.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/registry.cpp)
