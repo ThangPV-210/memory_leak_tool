@@ -1185,8 +1185,10 @@ add_debugger_test(not_hooked_debugger_off scenario_acg_skip "debugger_output=0"
 add_executable(debug_output_peer debug_output_peer.cpp)
 target_link_libraries(debug_output_peer PRIVATE mlt_compile_options)
 function(add_debug_peer_test name mode)
-  add_exe_test(NAME component.debug_output_${name} COMMAND debug_output_peer ${mode} ${ARGN})
+  # Not add_exe_test, which would hide the code for a skip. Without a regex CTest checks the code.
+  add_test(NAME component.debug_output_${name} COMMAND debug_output_peer ${mode} ${ARGN})
   set_tests_properties(component.debug_output_${name} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+    SKIP_RETURN_CODE 77
     ENVIRONMENT "MLT_OPTIONS=debugger_output=1")
 endfunction()
 foreach(crt md mt)
@@ -1476,12 +1478,12 @@ set(certain_errors "active: [^\n]*\n${mismatch_notice}==== mlt: 1 leak groups, 1
 set(late_dll_header "hooked 2 modules\n==== mlt: 5 leak groups, 5 blocks, 280 bytes ====")
 set(late_dll_leaks "")
 set(late_dll_unloaded_leaks "")
-foreach(line 116 118 120 122 125)
+foreach(line 116 118 120 122 127)
   set(late_dll_callers " <- late_dll.cpp[(]64[)][^\n]* <- late_dll.cpp[(]${line}[)] main")
-  string(APPEND late_dll_leaks "${location}late_plugin.cpp[(]20[)]: warning MLT001: 56 bytes in 1 blocks [^\n]*\n    late_plugin.cpp[(]20[)] late_leak${late_dll_callers}")
+  string(APPEND late_dll_leaks "${location}late_plugin.cpp[(]34[)]: warning MLT001: 56 bytes in 1 blocks [^\n]*\n    late_plugin.cpp[(]34[)] late_leak${late_dll_callers}")
   string(APPEND late_dll_unloaded_leaks "${location}late_dll.cpp[(]64[)]: warning MLT001: 56 bytes in 1 blocks [^\n]*\n    late_plugin.dll[+]0x[0-9a-f]+${late_dll_callers}")
 endforeach()
-set(late_dll_errors "${location}late_dll.cpp[(]131[)]: error MLT003: mismatched free of ${address} [(]20 B from new${array} at late_dll.cpp[(]130[)], freed with delete[)]\n[^\n]*${location}late_dll.cpp[(]134[)]: error MLT003: mismatched free of ${address} [(]48 B from _aligned_malloc at late_dll.cpp[(]133[)], freed with free[)]\n[^\n]*${location}late_dll.cpp[(]137[)]: error MLT002: double free of ${address} [(]48 B, allocated at late_dll.cpp[(]135[)][)]\n[^\n]*${location}late_dll.cpp[(]140[)]: error MLT004: invalid free of [^\n]*\n[^\n]*${location}late_dll.cpp[(]142[)]: error MLT003: mismatched free of ${address} [(]52 B from new at late_dll.cpp[(]141[)], freed with free[)]\n[^\n]*\nSummary: [^\n]* 5 errors\nSCENARIO OK")
+set(late_dll_errors "${location}late_dll.cpp[(]133[)]: error MLT003: mismatched free of ${address} [(]20 B from new${array} at late_dll.cpp[(]132[)], freed with delete[)]\n[^\n]*${location}late_dll.cpp[(]136[)]: error MLT003: mismatched free of ${address} [(]48 B from _aligned_malloc at late_dll.cpp[(]125[)], freed with free[)]\n[^\n]*${location}late_dll.cpp[(]139[)]: error MLT002: double free of ${address} [(]48 B, allocated at late_dll.cpp[(]137[)][)]\n[^\n]*${location}late_dll.cpp[(]142[)]: error MLT004: invalid free of [^\n]*\n[^\n]*${location}late_dll.cpp[(]144[)]: error MLT003: mismatched free of ${address} [(]52 B from new at late_dll.cpp[(]143[)], freed with free[)]\n[^\n]*\nSummary: [^\n]* 5 errors\nSCENARIO OK")
 add_mlt_scenario(late_dll SOURCES late_dll.cpp LIBRARIES mlt_iat_patch mlt::new
   PASS_REGEX "${late_dll_header}${late_dll_leaks}${late_dll_errors}")
 target_include_directories(scenario_late_dll PRIVATE ${PROJECT_SOURCE_DIR}/src)
@@ -1768,7 +1770,7 @@ add_mlt_scenario(windows_dll_locked SOURCES windows_dll_locked.cpp
 # The threads inside the DLL run on past the exit gate, and cost neither time nor a false MLT003.
 add_mlt_scenario(windows_dll_exit SOURCES windows_dll_exit.cpp
   LIBRARIES windows_plugin global_plugin mlt::new
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}windows_dll_exit.cpp[(]86[)]: warning MLT001: 24 bytes in 1 blocks "
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks .*${location}windows_dll_exit.cpp[(]91[)]: warning MLT001: 24 bytes in 1 blocks "
   FAIL_REGEX "MLT00[2-9]" "printing a snapshot" "exit report skipped")
 set_tests_properties(component.windows_dll_exit PROPERTIES TIMEOUT 60)
 # Another thread reuses the address of a destroyed heap before mlt drops its records.
@@ -2069,7 +2071,7 @@ foreach(work setlocale printf allocate)
     set(expected "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====")
   endif()
   add_exe_test(NAME component.static_crt_busy_${work}
-    COMMAND repeat_exit 5 1500 "${expected}"
+    COMMAND repeat_exit 5 1900 "${expected}"
             $<TARGET_FILE:scenario_static_crt_busy_exit> ${work}
     CONFIGURATIONS ${configurations})
   set_tests_properties(component.static_crt_busy_${work} PROPERTIES TIMEOUT 90
@@ -2083,7 +2085,7 @@ foreach(work setlocale printf allocate)
   # The check must still see a leak too many or too few.
   foreach(fault extra_leak no_plugin_leak no_exe_leak)
     add_exe_test(NAME component.static_crt_busy_${work}_${fault}
-      COMMAND repeat_exit 5 1500 "${expected}"
+      COMMAND repeat_exit 5 1900 "${expected}"
               $<TARGET_FILE:scenario_static_crt_busy_exit> ${work} ${fault}
       CONFIGURATIONS ${configurations})
     set_tests_properties(component.static_crt_busy_${work}_${fault} PROPERTIES TIMEOUT 90

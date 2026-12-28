@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "first_scan.h"
 #include "scenario.h"
 
 extern "C" __declspec(dllimport) void plugin_leak_block();
@@ -14,7 +15,6 @@ namespace {
 
 // A scan takes longer than the pause of 1 ms before the next one.
 constexpr int block_count = 200'000;
-constexpr DWORD scanned_ms = 60;
 
 }  // namespace
 
@@ -26,7 +26,9 @@ int main(int argc, char** argv) {
     }
     // The report then waits until the DLL detaches, when Windows has killed the thread of mlt.
     plugin_leak_block();
-    Sleep(scanned_ms);
+    if (!mlt::test::wait_for_first_scan()) {
+        return 1;
+    }
     if (std::strcmp(way, "exit") == 0) {
         std::exit(0);
     }

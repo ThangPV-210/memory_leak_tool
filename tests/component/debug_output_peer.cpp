@@ -18,6 +18,8 @@ constexpr DWORD longest_start_ms = 10000;
 constexpr DWORD slow_read_ms = 20;
 // A busy PC can make a correct program miss the time limit, but a blocked one always misses it.
 constexpr int max_attempts = 3;
+// CMake knows it as SKIP_RETURN_CODE.
+constexpr int skipped_exit_code = 77;
 constexpr const char* lost_lines_notice = "[mlt] a program that reads debug output did not respond";
 
 struct Mode {
@@ -63,6 +65,25 @@ HANDLE open_mutex() {
 bool take(HANDLE mutex) {
     const DWORD result = WaitForSingleObject(mutex, longest_hold_ms);
     return result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
+}
+
+// Null unless another program already uses the debug output of Windows.
+const char* find_foreign_use() {
+    const HANDLE buffer = OpenFileMappingW(FILE_MAP_READ, FALSE, L"DBWIN_BUFFER");
+    if (buffer != nullptr || GetLastError() == ERROR_ACCESS_DENIED) {
+        return "another program listens for debug output (DBWIN_BUFFER exists)";
+    }
+    // Not open_mutex: OutputDebugString would wait for the owner without a limit.
+    const HANDLE mutex = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, L"DBWinMutex");
+    if (mutex == nullptr) {
+        return nullptr;
+    }
+    const bool is_free = take(mutex);
+    if (is_free) {
+        ReleaseMutex(mutex);
+    }
+    CloseHandle(mutex);
+    return is_free ? nullptr : "another program holds DBWinMutex";
 }
 
 class Listener {
@@ -305,6 +326,11 @@ int main(int argument_count, char** arguments) {
     for (const Mode& mode : modes) {
         if (std::strcmp(arguments[1], mode.name) != 0) {
             continue;
+        }
+        // Only before the first attempt, so that no failure of the program is skipped.
+        if (const char* const foreign_use = find_foreign_use()) {
+            std::printf("SKIPPED: %s\n", foreign_use);
+            return skipped_exit_code;
         }
         for (int attempt = 0; attempt < max_attempts; ++attempt) {
             attempt_failed = false;

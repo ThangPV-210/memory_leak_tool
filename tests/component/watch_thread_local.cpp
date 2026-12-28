@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "first_scan.h"
 #include "program_threads.h"
 #include "scenario.h"
 #include "thread_block.h"
@@ -11,8 +12,6 @@ extern "C" __declspec(dllimport) bool plugin_has_block();
 
 // Usage: return|exit|ExitThread. Has no leak, unless blocks of the thread for mlt_watch count.
 namespace {
-
-constexpr DWORD run_ms = 60;
 
 #ifndef ONLY_DLL_BLOCK
 thread_local mlt::test::ThreadBlock exe_block;
@@ -27,7 +26,7 @@ int main(int argc, char** argv) {
 #ifndef ONLY_DLL_BLOCK
     mlt::test::check(exe_block.block != nullptr, "the exe has one too");
 #endif
-    Sleep(run_ms);
+    mlt::test::check(mlt::test::wait_for_first_scan(), "the first scan comes");
     if (std::strcmp(way, "exit") == 0) {
         std::exit(mlt::test::finish());
     }

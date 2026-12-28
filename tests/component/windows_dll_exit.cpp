@@ -20,9 +20,11 @@ constexpr ULONGLONG max_lock_wait_ms = 500;
 
 SRWLOCK user_lock = SRWLOCK_INIT;
 HANDLE lock_taken = nullptr;
+HANDLE churn_started = nullptr;
 HANDLE gate_closed = nullptr;
 HANDLE array_freed = nullptr;
 std::atomic<bool> stop_requested{false};
+std::atomic<int> started_count{0};
 char* array_block = nullptr;
 void* last_block = nullptr;
 char text[array_size] = {};
@@ -39,6 +41,9 @@ DWORD WINAPI churn_under_lock(void*) {
 
 // Killed at any point. Its own heap keeps the debug CRT from losing the exit report.
 DWORD WINAPI churn(void* heap) {
+    if (++started_count == churn_thread_count) {
+        SetEvent(churn_started);
+    }
     for (;;) {
         windows_heap_free(heap, windows_heap_alloc(heap, 16));
     }
@@ -88,6 +93,7 @@ int main() {
     array_block = new char[array_size];
     std::memset(text, 'a', array_size - 1);
     lock_taken = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    churn_started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     gate_closed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     array_freed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     CreateThread(nullptr, 0, &churn_under_lock, nullptr, 0, nullptr);
@@ -96,5 +102,7 @@ int main() {
         CreateThread(nullptr, 0, &churn, HeapCreate(0, 0, 0), 0, nullptr);
     }
     WaitForSingleObject(lock_taken, INFINITE);
+    // The CRT data of a thread that starts late could take the place of the freed array.
+    WaitForSingleObject(churn_started, INFINITE);
     return mlt::test::finish();
 }
