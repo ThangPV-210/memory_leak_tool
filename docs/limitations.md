@@ -150,6 +150,9 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
   `target_link_libraries`. DLL `/MD` không bị vậy.
 - Tách khối của CRT làm bản `/MT` có PDB thoát chậm hơn. Đo từ cuối `main` tới lúc process kết thúc, ở một chương trình
   dùng iostream, locale, regex và thread: 28 ms với `/MT`, 6,5 ms với `/MD`, 3,2 ms với `/MT` không có PDB.
+- Báo cáo đọc PDB của từng DLL `/MT` có leak hoặc còn giữ khối của CRT, và PDB đó thường nặng vài MB. Đo với 500 DLL `/MT` nạp
+  trong lúc chạy, mỗi DLL kèm PDB 6 MB: báo cáo đầu tiên mất khoảng 12 giây; không có PDB thì 0,2 giây, còn 500 DLL `/MD` có
+  PDB là 0,13 giây.
 - DLL `/MT` (Release) đã được gỡ thì mlt không còn đọc được code của nó để biết khối là của ai, dù có PDB. Khối nó để lại vẫn
   được liệt kê, kèm `; may belong to the C runtime`, và `MLT005` nêu tên DLL. Bản `/MTd` không bị vậy.
 - Đã thử trên Windows 11; chưa thử trên Windows 10.
