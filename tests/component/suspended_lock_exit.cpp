@@ -71,18 +71,6 @@ DWORD WINAPI use_mlt_under_loader_lock(void*) {
     return 0;
 }
 
-// HeapDestroy sweeps every shard, so this thread holds a shard lock most of the time. One that only
-// allocates is rarely caught past the exit gate.
-DWORD WINAPI churn_heaps(void*) {
-    SetEvent(mlt::test::worker_started);
-    for (;;) {
-        const HANDLE heap = HeapCreate(0, 0, 0);
-        HeapAlloc(heap, 0, 16);
-        HeapDestroy(heap);
-        ++mlt::test::worker_rounds;
-    }
-}
-
 void catch_lock_holder() {
     mlt::test::check(mlt::test::suspend_lock_holder(), "a thread caught holding the mlt lock");
 }
@@ -177,7 +165,7 @@ int main(int argc, char** argv) {
             block = std::malloc(48);
         }
     }
-    mlt::test::start_lock_workers(mlt::test::want_shard_lock ? &churn_heaps
+    mlt::test::start_lock_workers(mlt::test::want_shard_lock ? &mlt::test::churn_heaps
                                                              : &mlt::test::churn_blocks);
     place = argv[2];
     if (is_same(place, "return") || is_same(place, "early_atexit")) {

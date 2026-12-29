@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "core/freed_table.h"
 #include "core/heap_table.h"
 #include "core/ptr_table.h"
 #include "core/raw_allocator.h"
@@ -87,10 +88,18 @@ bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id,
 bool untrack_block(const void* ptr, core::AllocRecord* removed = nullptr);
 bool find_block(const void* ptr, core::AllocRecord& found);
 
+// untrack_block for a block about to be freed; it also remembers the block for find_freed_block.
+bool untrack_freed_block(const void* ptr, std::uint32_t free_stack_id, core::AllocRecord& removed);
+// For a block that turned out to be another one, or to stay alive.
+void forget_freed_block(const void* ptr);
+// Also works after records were lost. Without memory for its table it finds nothing.
+bool find_freed_block(const void* ptr, core::FreedBlock& found);
+
 // The same without the late drops, for the code that applies them.
 bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, core::BlockKind kind,
                    std::uint16_t heap_id);
-bool erase_record(const void* ptr, core::AllocRecord* removed);
+bool erase_record(const void* ptr, core::AllocRecord* removed,
+                  const std::uint32_t* free_stack_id = nullptr);
 
 // Updates the record of a block that was resized without moving, in one step, so no report misses
 // the block. The stack is that of the new call, or invalid_stack_id to keep the old one.

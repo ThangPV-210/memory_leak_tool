@@ -65,7 +65,8 @@ int main(int argc, char** argv) {
     if (wants_late_report || has_little_memory) {
         return 0;
     }
-    mlt::test::start_lock_workers();
+    mlt::test::start_lock_workers(mlt::test::want_shard_lock ? &mlt::test::churn_heaps
+                                                             : &mlt::test::churn_blocks);
     ends_now = argc > 2 && std::strcmp(argv[2], "_exit") == 0;
     if (ends_now) {
         mlt::test::check(mlt::test::suspend_lock_holder(), "worker caught holding the mlt lock");

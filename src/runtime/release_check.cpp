@@ -16,21 +16,11 @@ namespace mlt::runtime {
 
 namespace {
 
-constexpr std::size_t freed_lock_count = 64;
 constexpr int max_lock_attempts = 1000;
 // The debug CRT fills the gap below an aligned block with this byte.
 constexpr std::uintptr_t debug_align_gap = 0xedededededededed;
 // Alignments MSVC may round the array cookie up to.
 constexpr std::size_t cookie_sizes[] = {8, 16, 32, 64};
-
-// One cache line each, so frees on different threads do not contend.
-struct FreedLock {
-    SRWLOCK lock = SRWLOCK_INIT;
-    char padding[64 - sizeof(SRWLOCK)] = {};
-};
-
-FreedLock freed_locks[freed_lock_count];
-core::FreedBlock* freed_slots = nullptr;
 
 SRWLOCK error_lock = SRWLOCK_INIT;
 core::ErrorLog error_log;
@@ -67,28 +57,6 @@ private:
     SRWLOCK& lock_;
     bool held_ = false;
 };
-
-SRWLOCK& freed_lock_of(const void* ptr) {
-    return freed_locks[core::FreedTable::slot_of(ptr) % freed_lock_count].lock;
-}
-
-void remember_freed(const void* ptr, const core::AllocRecord& record, std::uint32_t free_stack_id) {
-    if (freed_slots == nullptr) {
-        return;
-    }
-    const BriefLock lock(freed_lock_of(ptr));
-    if (lock.held()) {
-        core::FreedTable(freed_slots).remember(ptr, record, free_stack_id);
-    }
-}
-
-bool find_freed(const void* ptr, core::FreedBlock& found) {
-    if (freed_slots == nullptr) {
-        return false;
-    }
-    const BriefLock lock(freed_lock_of(ptr));
-    return lock.held() && core::FreedTable(freed_slots).find(ptr, found);
-}
 
 bool is_live_plain_block(const void* ptr, const CrtHeap& heap) {
     return ptr != nullptr &&
@@ -254,7 +222,6 @@ ReleaseAction action_for(bool aligned) {
 
 ReleaseCheck finish_tracked(void* block, const core::AllocRecord& record, core::ReleaseForm form,
                             const void* caller, std::uint32_t stack_id, bool mismatched) {
-    remember_freed(block, record, stack_id);
     if (mismatched) {
         log_error({core::ErrorCode::mismatched_free, record.kind, form, block, record.size, caller,
                    stack_id, record.stack_id, core::invalid_stack_id, 1});
@@ -271,6 +238,7 @@ void log_refused(const void* ptr, const core::AllocRecord& record, core::Release
 // Logs a call that would corrupt the heap; the block is still alive, so its record goes back.
 ReleaseCheck refuse_release(void* ptr, const core::AllocRecord& record, core::ReleaseForm form,
                             const void* caller, std::uint32_t stack_id) {
+    forget_freed_block(ptr);
     track_block(ptr, record.size, record.stack_id, record.kind, record.heap_id);
     log_refused(ptr, record, form, caller, stack_id);
     return {ReleaseAction::skip, ptr, false, record};
@@ -296,10 +264,6 @@ void init_release_check(HMODULE self_module) {
     self_base = self_module;
     new_layer_export =
         reinterpret_cast<const void*>(GetProcAddress(self_module, "mlt_new_release"));
-    // Pages stay untouched until used.
-    freed_slots = static_cast<core::FreedBlock*>(
-        VirtualAlloc(nullptr, core::freed_slot_count * sizeof(core::FreedBlock),
-                     MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
 }
 
 ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& heap,
@@ -309,18 +273,22 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
         core::is_operator_delete(form) ? capture_stack(caller) : core::invalid_stack_id;
     core::AllocRecord record{};
     const bool aligned = core::is_aligned(form);
-    if (untrack_block(ptr, &record)) {
+    if (untrack_freed_block(ptr, stack_id, record)) {
         // The release CRT uses the process heap, so it can free HeapAlloc blocks from there.
         if (record.kind == core::BlockKind::heap_block) {
             if (!is_live_block(ptr, aligned, heap)) {
                 return refuse_release(ptr, record, form, caller, stack_id);
             }
             // HeapAlloc never makes an aligned block, so this one reused the address unseen.
-            return aligned ? ReleaseCheck{ReleaseAction::aligned_free, ptr, false, {}}
-                           : finish_tracked(ptr, record, form, caller, stack_id, false);
+            if (aligned) {
+                forget_freed_block(ptr);
+                return {ReleaseAction::aligned_free, ptr, false, {}};
+            }
+            return finish_tracked(ptr, record, form, caller, stack_id, false);
         }
         // A block that fits the call but not its record was freed behind our back and reused.
         if (core::is_aligned(record.kind) != aligned && fits_alignment(ptr, aligned, heap)) {
+            forget_freed_block(ptr);
             return {action_for(aligned), ptr, false, {}};
         }
         return finish_tracked(ptr, record, form, caller, stack_id,
@@ -340,7 +308,8 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     const bool is_inside_array =
         cookie_block != nullptr &&
         (is_array_delete(form) || form == core::ReleaseForm::aligned_realloc_call);
-    if (cookie_block != nullptr && !is_inside_array && untrack_block(cookie_block, &record)) {
+    if (cookie_block != nullptr && !is_inside_array &&
+        untrack_freed_block(cookie_block, stack_id, record)) {
         // Certain even with a stale record: no live block that fits the call starts at ptr.
         return finish_tracked(cookie_block, record, form, caller, stack_id, true);
     }
@@ -358,7 +327,7 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
                             core::invalid_stack_id,
                             1};
     core::FreedBlock freed{};
-    if (find_freed(ptr, freed)) {
+    if (find_freed_block(ptr, freed)) {
         error.code = core::ErrorCode::double_free;
         error.size = freed.size;
         error.alloc_stack_id = freed.alloc_stack_id;
@@ -371,7 +340,7 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
 ReleaseCheck check_heap_release(void* ptr, core::ReleaseForm form, HANDLE heap, DWORD flags,
                                 const void* caller) {
     core::AllocRecord record{};
-    if (!untrack_block(ptr, &record)) {
+    if (!untrack_freed_block(ptr, core::invalid_stack_id, record)) {
         return {ReleaseAction::plain_free, ptr, false, record};
     }
     // The record may be stale and malloc may share the heap, so Windows has the last word.

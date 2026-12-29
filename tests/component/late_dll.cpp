@@ -92,6 +92,8 @@ int main(int argument_count, char** arguments) {
                         release_array);
     pass_through_plugin("new[], then delete", allocate_array, "late_free", "late_new", 0,
                         release_scalar);
+    // Later it could take the address of the old array below, and mlt would drop that record.
+    void* const aligned_block = _aligned_malloc(48, 64);
     // The count of the old array survives below the new block, which starts at its first element.
     pass_through_plugin(
         "aligned new[] with a cookie, then aligned delete[]",
@@ -106,7 +108,7 @@ int main(int argument_count, char** arguments) {
     mlt::test::keep(new Handle[3]);
     delete static_cast<Handle*>(mlt::test::kept_block);
 
-    mlt::test::keep(_aligned_malloc(48, 64));
+    mlt::test::keep(aligned_block);
     std::free(mlt::test::kept_block);
     mlt::test::keep(std::malloc(48));
     std::free(mlt::test::kept_block);

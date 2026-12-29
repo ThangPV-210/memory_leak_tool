@@ -90,6 +90,18 @@ inline DWORD WINAPI churn_blocks(void*) {
     }
 }
 
+// HeapDestroy sweeps every shard, so this thread holds a shard lock most of the time. One that only
+// allocates is rarely caught past the exit gate.
+inline DWORD WINAPI churn_heaps(void*) {
+    SetEvent(worker_started);
+    for (;;) {
+        const HANDLE heap = HeapCreate(0, 0, 0);
+        HeapAlloc(heap, 0, 16);
+        HeapDestroy(heap);
+        ++worker_rounds;
+    }
+}
+
 inline std::size_t shard_of(const void* block) {
     return core::mix64(reinterpret_cast<std::uintptr_t>(block)) >> (64 - shard_bits);
 }
