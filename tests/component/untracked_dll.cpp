@@ -66,9 +66,18 @@ void pass_looked_up_blocks() {
     const auto allocate_there = find_export<AllocateFn>("plugin_looked_up_heap_alloc");
     const HANDLE heap = GetProcessHeap();
     for (int round = 0; round < round_count; ++round) {
-        heap_free_there(HeapAlloc(heap, 0, 40));
-        free_there(std::malloc(40));
         HeapFree(heap, 0, allocate_there());
+    }
+    // Held all at once, or a later block at the same address would hide a free that mlt missed.
+    static void* heap_blocks[round_count];
+    static void* crt_blocks[round_count];
+    for (int round = 0; round < round_count; ++round) {
+        heap_blocks[round] = HeapAlloc(heap, 0, 40);
+        crt_blocks[round] = std::malloc(40);
+    }
+    for (int round = 0; round < round_count; ++round) {
+        heap_free_there(heap_blocks[round]);
+        free_there(crt_blocks[round]);
     }
 }
 

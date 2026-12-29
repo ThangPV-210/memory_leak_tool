@@ -1576,7 +1576,7 @@ add_checked_test(late_static_looked_up scenario_untracked_dll
   $<TARGET_FILE:late_static_frees_plugin> looked_up)
 # A release plugin ends in a jump to HeapAlloc, so it is not in the stack. Windows may give each of
 # its four loads another address.
-set(frees_report "[[]mlt[]] active: [^\n]*, hooked [2-5] modules\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}untracked_($<IF:$<CONFIG:Release>,dll,plugin>).cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n[^\n]*${location}untracked_dll.cpp[(]96[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\n(${crt_line})?Summary: [^\n]* allocations\n")
+set(frees_report "[[]mlt[]] active: [^\n]*, hooked [2-5] modules\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}untracked_($<IF:$<CONFIG:Release>,dll,plugin>).cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n[^\n]*${location}untracked_dll.cpp[(]105[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\n(${crt_line})?Summary: [^\n]* allocations\n")
 set_tests_properties(component.late_static_frees component.late_static_looked_up PROPERTIES
   PASS_REGULAR_EXPRESSION "^${frees_report}SCENARIO OK\n${late_wait_line}${frees_report}"
   FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[2-4]")
@@ -1608,7 +1608,7 @@ keep_pdb(scenario_full_list)
 add_dependencies(scenario_full_list mlt_full_list)
 add_checked_test(full_list scenario_full_list $<TARGET_FILE:untracked_shared_plugin> shared)
 add_checked_test(full_list_static scenario_full_list $<TARGET_FILE:late_static_frees_plugin> static)
-set(untracked_report "[[]mlt[]] active: [^\n]*\n[[]mlt[]] MLT003 is partly off: [^\n]*\n[[]mlt[]] not tracked: [4-9] DLL load[(]s[)] at run time, because mlt already lists [0-9]+ modules, and the limit is 1\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}untracked_dll.cpp[(]96[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]* allocations\n")
+set(untracked_report "[[]mlt[]] active: [^\n]*\n[[]mlt[]] MLT003 is partly off: [^\n]*\n[[]mlt[]] not tracked: [4-9] DLL load[(]s[)] at run time, because mlt already lists [0-9]+ modules, and the limit is 1\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}untracked_dll.cpp[(]105[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]* allocations\n")
 set_tests_properties(component.full_list component.full_list_static PROPERTIES
   PASS_REGULAR_EXPRESSION "^${untracked_report}SCENARIO OK\n${untracked_report}"
   FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[24];error MLT003")
