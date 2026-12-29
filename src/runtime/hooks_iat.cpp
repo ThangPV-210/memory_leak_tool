@@ -535,8 +535,9 @@ FARPROC WINAPI hooked_get_proc_address(HMODULE module, LPCSTR name) {
         find_original(table.view(hooks_heap_alloc), reinterpret_cast<const void*>(function));
     // Only the CRT itself runs the atexit table and closes its heap, and it does so through its
     // imports.
+    // A program may start ExitProcess in another process to end it.
     return entry == nullptr || entry->kind == HookKind::onexit ||
-                   entry->kind == HookKind::closing_crt
+                   entry->kind == HookKind::closing_crt || entry->kind == HookKind::exit_process
                ? function
                : reinterpret_cast<FARPROC>(entry->hook);
 }
@@ -829,7 +830,7 @@ void add_win32_replacements(std::index_sequence<provider...>) {
                     HookKind::get_proc_address_releases}...,
         Replacement{reinterpret_cast<void*>(real_exit_process[provider]),
                     reinterpret_cast<void*>(&hooked_exit_process<provider>),
-                    HookKind::process_end}...,
+                    HookKind::exit_process}...,
     };
     add_replacements(entries, std::size(entries), table);
 }
@@ -935,7 +936,7 @@ template <std::size_t... provider>
 void patch_end_of_crt(HMODULE module, std::index_sequence<provider...>) {
     const Replacement ends[] = {Replacement{reinterpret_cast<void*>(real_exit_process[provider]),
                                             reinterpret_cast<void*>(&hooked_exit_process<provider>),
-                                            HookKind::process_end}...};
+                                            HookKind::exit_process}...};
     const SlotWriter writer{&write_slot, nullptr};
     patch_image(reinterpret_cast<unsigned char*>(module),
                 HookTable{ends, std::size(ends), false, false}, writer);

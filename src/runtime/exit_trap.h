@@ -6,8 +6,8 @@ namespace mlt::runtime {
 
 // Gets everything ready at the start, so the exit only has to write a few bytes. Changes no code.
 void prepare_exit_trap();
-// Windows ends an exiting process at once when it waits for a lock that a killed thread held.
-// Makes ntdll call the handler right before that; any lock may be held then, so it may take none.
-PatchState set_exit_trap(void (*handler)());
+// Makes ntdll call the handler right before an exiting process ends itself, with the status it ends
+// with. Any lock may be held then, so the handler may take none.
+PatchState set_exit_trap(void (*handler)(LONG status));
 
 }  // namespace mlt::runtime

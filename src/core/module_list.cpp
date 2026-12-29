@@ -125,7 +125,8 @@ const void* ModuleList::tag_frame(const void* frame) const {
     }
     const ModuleEntry* const entry = find_loaded(address);
     const std::uint32_t generation = entry == nullptr ? unknown_generation : entry->generation;
-    // Never late: the module cannot unload before this thread has left it.
+    // Never late for code that runs. A wrong address, from a walk that lost its way, can be; the
+    // frames of the next module there then lose their name until a DLL loads or unloads.
     slot.store(region << 16 | generation, std::memory_order_relaxed);
     return make_frame(address, generation);
 }

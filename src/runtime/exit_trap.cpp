@@ -17,7 +17,7 @@ namespace mlt::runtime {
 namespace {
 
 StubPatch terminate_patch;
-std::atomic<void (*)()> trap_handler{nullptr};
+std::atomic<void (*)(LONG)> trap_handler{nullptr};
 
 }  // namespace
 
@@ -30,19 +30,19 @@ void prepare_exit_trap() {
     terminate_patch.prepare(stub, reinterpret_cast<const void*>(&mlt_terminate_relay));
 }
 
-PatchState set_exit_trap(void (*handler)()) {
+PatchState set_exit_trap(void (*handler)(LONG status)) {
     trap_handler = handler;
     return terminate_patch.apply();
 }
 
 }  // namespace mlt::runtime
 
-extern "C" LONG NTAPI mlt_on_orphaned_lock(HANDLE process, LONG status) {
+extern "C" LONG NTAPI mlt_on_process_end(HANDLE process, LONG status) {
     // Cleared first, so a second hit inside the handler goes straight through.
     if (mlt::runtime::process_is_exiting()) {
-        void (*const handler)() = mlt::runtime::trap_handler.exchange(nullptr);
+        void (*const handler)(LONG) = mlt::runtime::trap_handler.exchange(nullptr);
         if (handler != nullptr) {
-            handler();
+            handler(status);
         }
     }
     return mlt_terminate_process(process, status);

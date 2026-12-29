@@ -71,6 +71,18 @@ bool is_heap_hook(HookKind kind) {
            kind == HookKind::heap_api_allocate;
 }
 
+// Whether a table of entries that ends with an empty one lies inside the image.
+template <class Entry, class IsEnd>
+bool is_table_in_image(const unsigned char* base, std::size_t offset, std::size_t image_size,
+                       IsEnd is_end) {
+    for (; offset + sizeof(Entry) <= image_size; offset += sizeof(Entry)) {
+        if (is_end(*reinterpret_cast<const Entry*>(base + offset))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Looks a slot value up by one field: the original export or our hook.
 const Replacement* find_replacement(const HookTable& table, void* Replacement::* field,
                                     const void* value) {
@@ -172,13 +184,27 @@ const IMAGE_DELAYLOAD_DESCRIPTOR* find_delay_descriptors(const unsigned char* ba
     }
     const IMAGE_DATA_DIRECTORY& delay_imports =
         header->DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
-    if (delay_imports.VirtualAddress == 0 ||
-        delay_imports.VirtualAddress + sizeof(IMAGE_DELAYLOAD_DESCRIPTOR) > header->SizeOfImage) {
+    if (delay_imports.VirtualAddress == 0) {
         return nullptr;
     }
-    const auto* const descriptors =
-        reinterpret_cast<const IMAGE_DELAYLOAD_DESCRIPTOR*>(base + delay_imports.VirtualAddress);
-    return descriptors->Attributes.RvaBased != 0 ? descriptors : nullptr;
+    const std::size_t image_size = header->SizeOfImage;
+    bool is_valid = true;
+    const auto is_end = [&](const IMAGE_DELAYLOAD_DESCRIPTOR& descriptor) {
+        if (descriptor.DllNameRVA == 0) {
+            return true;
+        }
+        is_valid = descriptor.Attributes.RvaBased != 0 && descriptor.DllNameRVA < image_size &&
+                   is_table_in_image<void*>(
+                       base, descriptor.ImportAddressTableRVA, image_size,
+                       [](const void* slot) { return slot == nullptr; });
+        return !is_valid;
+    };
+    if (!is_table_in_image<IMAGE_DELAYLOAD_DESCRIPTOR>(base, delay_imports.VirtualAddress,
+                                                       image_size, is_end) ||
+        !is_valid) {
+        return nullptr;
+    }
+    return reinterpret_cast<const IMAGE_DELAYLOAD_DESCRIPTOR*>(base + delay_imports.VirtualAddress);
 }
 
 const Replacement* find_original(const HookTable& table, const void* function) {

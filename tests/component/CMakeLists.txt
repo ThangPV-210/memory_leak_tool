@@ -1336,9 +1336,8 @@ add_checked_scenario(late_load_loop SOURCES late_load_loop.cpp
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}late_load_loop.cpp[(][0-9]+[)]: warning MLT001: 32 bytes in 1 blocks ")
 add_dependencies(scenario_late_load_loop first_version_plugin second_version_plugin)
 
-# The exit report waits for the destructors of a late DLL, unless it is gone by then. Such a DLL
-# detaches before mlt.dll, so no notice says that the report waits.
-set(late_global_regex "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_global_exit.cpp[(]31[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: ")
+# The exit report waits for the destructors of a late DLL, unless it is gone by then.
+set(late_global_regex "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_global_exit.cpp[(]31[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: ")
 add_checked_scenario(late_global_exit SOURCES late_global_exit.cpp
   PASS_REGEX "${late_global_regex}"
   FAIL_REGEX "48 bytes" "report has no symbols")
@@ -1351,6 +1350,33 @@ add_checked_test(late_global_unloaded scenario_late_global_exit unload)
 set_tests_properties(component.late_global_unloaded PROPERTIES
   PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}late_global_exit.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n    global_plugin.dll[+]0x[0-9a-f]+ <- late_global_exit.cpp[(][^\n]*${location}late_global_exit.cpp[(]31[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: "
   FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;48 bytes;waits for;report has no symbols")
+
+# The destructor of a DLL ends the process, so all there is to print is the report from before.
+add_library(ending_plugin SHARED ending_plugin.cpp)
+target_link_libraries(ending_plugin PRIVATE mlt_compile_options)
+foreach(kind late start)
+  set(target scenario_${kind}_ending)
+  add_executable(${target} ending_destructor.cpp)
+  target_link_libraries(${target} PRIVATE mlt::mlt mlt_compile_options)
+  keep_pdb(${target})
+  foreach(way exit _exit ExitProcess TerminateProcess crash)
+    set(expected_code 7)
+    if(way STREQUAL crash)
+      set(expected_code "Access violation")
+    endif()
+    set(test component.${kind}_ending_${way})
+    add_test(NAME ${test}
+      COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:${target}> -Dscenario_argument=${way}
+              "-Dexpected_exit_code=${expected_code}" "-Dexit_message=exit report waits for 1 DLL"
+              -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+    set_tests_properties(${test} PROPERTIES TIMEOUT 60
+      PASS_REGULAR_EXPRESSION "\n[[]mlt[]] provisional exit report, [^\n]*[;] the process ends before they have finished\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}ending_destructor.cpp[(]21[)]: warning MLT001: "
+      FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report waits.*exit report waits;Summary: .*Summary: ")
+  endforeach()
+endforeach()
+add_dependencies(scenario_late_ending ending_plugin)
+target_link_libraries(scenario_start_ending PRIVATE ending_plugin)
+target_compile_definitions(scenario_start_ending PRIVATE START_PLUGIN)
 
 # The release CRT comes with a DLL of a debug program here, and the other way round.
 add_library(other_crt_plugin SHARED late_load_dependency.cpp)
@@ -1365,7 +1391,7 @@ add_checked_scenario(late_kinds SOURCES late_kinds.cpp
 add_dependencies(scenario_late_kinds other_crt_plugin static_crt_leak_plugin)
 
 # Functions that the program looks up itself, by name, by ordinal or through the delay-load helper.
-add_checked_scenario(looked_up_functions SOURCES looked_up_functions.cpp PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 216 bytes ====${location}looked_up_functions.cpp[(]56[)]: warning MLT001: 73 bytes in 1 blocks [^\n]*\n[^\n]*${location}looked_up_functions.cpp[(]55[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*${location}looked_up_functions.cpp[(]54[)]: warning MLT001: 71 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
+add_checked_scenario(looked_up_functions SOURCES looked_up_functions.cpp PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 216 bytes ====${location}looked_up_functions.cpp[(]57[)]: warning MLT001: 73 bytes in 1 blocks [^\n]*\n[^\n]*${location}looked_up_functions.cpp[(]56[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*${location}looked_up_functions.cpp[(]55[)]: warning MLT001: 71 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
 add_checked_scenario(delay_load_heap SOURCES delay_load_heap.cpp LIBRARIES OneCore_apiset.lib delayimp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 81 bytes ====${location}delay_load_heap.cpp[(]8[)]: warning MLT001: 81 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\nSCENARIO OK")
 target_link_options(scenario_delay_load_heap PRIVATE /DELAYLOAD:api-ms-win-core-heap-l1-1-0.dll)
@@ -1915,7 +1941,7 @@ add_trapped_exit_test(looked_up_exit trapped_exit "exit$<SEMICOLON>looked_up"
   "${waits_notice}" "${three_leaks}${with_symbols}")
 add_trapped_exit_test(late_dll_exit trapped_exit "exit$<SEMICOLON>late_dll"
   "${waits_notice}" "${three_leaks}${with_symbols}")
-foreach(end _exit _Exit quick_exit ExitProcess RtlExitUserProcess)
+foreach(end _exit _Exit quick_exit)
   add_trapped_exit_test(looked_up_${end} trapped_exit "${end}$<SEMICOLON>looked_up"
     "${no_atexit_notice}${waits_notice}" "${three_leaks}${without_symbols}")
 endforeach()

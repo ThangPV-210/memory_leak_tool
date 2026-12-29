@@ -15,8 +15,11 @@
   Their leaks keep `file(line)` while the DLL is loaded and the name of the DLL afterwards, also when another DLL has taken
   its address
 - `GetProcAddress` returns the hook of mlt for a function that mlt tracks, so blocks from `HeapAlloc`, `malloc` and others
-  that a program looks up itself are tracked. The same goes for `exit`, `_exit`, `_Exit`, `quick_exit` and `ExitProcess`
+  that a program looks up itself are tracked. The same goes for `exit`, `_exit`, `_Exit` and `quick_exit`. Such a pointer
+  works only in this process
 - The exit report waits for the destructors of DLLs that were loaded while the program ran
+- A program that ends in the destructor of a DLL, by `exit`, `ExitProcess`, `TerminateProcess` or a crash, gets the
+  provisional exit report. It printed none before
 
 ### Changed
 

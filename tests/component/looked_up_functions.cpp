@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "raw_export.h"
 #include "scenario.h"
 
 namespace {
@@ -62,6 +63,9 @@ int main() {
     mlt::test::check(find_export<FreeFn>(crt_name, "no such function") == nullptr &&
                          GetLastError() == ERROR_PROC_NOT_FOUND,
                      "a missing export still fails the same way");
+    mlt::test::check(find_export<void*>(L"kernel32.dll", "ExitProcess") ==
+                         mlt::test::raw_export<void*>(L"kernel32.dll", "ExitProcess"),
+                     "ExitProcess also works in another process");
     mlt_report();
     return mlt::test::finish();
 }

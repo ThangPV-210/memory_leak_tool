@@ -1174,19 +1174,29 @@ void write_trapped(std::string_view text) {
 }
 
 // Runs in the exit trap: no allocation, no lock, and stderr is complete before the debugger copy.
-void write_trapped_report() {
+void write_trapped_report(LONG status) {
     if (exit_report_state == ExitReportState::printed) {
         return;
     }
+    // Windows ends the process with it when a thread waits for a lock that a killed thread held.
+    constexpr LONG orphaned_lock_status = static_cast<LONG>(0xC000004B);
+    const bool has_orphaned_lock = status == orphaned_lock_status;
     if (exit_report_state == ExitReportState::printing) {
         write_trapped(
-            "\n[mlt] Windows ended the process while mlt was printing: a terminated thread holds a "
-            "lock; the report above is not complete\n");
+            has_orphaned_lock
+                ? "\n[mlt] Windows ended the process while mlt was printing: a terminated thread "
+                  "holds a lock; the report above is not complete\n"
+                : "\n[mlt] the process ended while mlt was printing; the report above is not "
+                  "complete\n");
         return;
     }
     if (!exit_snapshot_taken) {
         write_trapped(
-            "[mlt] exit report skipped: a terminated thread holds a lock of Windows or the CRT\n");
+            has_orphaned_lock
+                ? "[mlt] exit report skipped: a terminated thread holds a lock of Windows or the "
+                  "CRT\n"
+                : "[mlt] exit report skipped: the process ended before DLL destructors had "
+                  "finished\n");
         return;
     }
     const std::string_view text = exit_snapshot.text();
@@ -1194,8 +1204,12 @@ void write_trapped_report() {
     const bool has_color = text.find('\x1b') != std::string_view::npos;
     const ConsoleColor color(has_color ? core::ColorMode::always : core::ColorMode::never);
     const std::string_view parts[] = {
-        "[mlt] provisional exit report, taken before DLL destructors ran, so blocks they free may "
-        "be listed; Windows is ending the process, because a terminated thread holds a lock\n",
+        has_orphaned_lock
+            ? "[mlt] provisional exit report, taken before DLL destructors ran, so blocks they "
+              "free may be listed; Windows is ending the process, because a terminated thread "
+              "holds a lock\n"
+            : "[mlt] provisional exit report, taken before DLL destructors ran, so blocks they "
+              "free may be listed; the process ends before they have finished\n",
         text.empty() ? "[mlt] no leaks\n" : text,
         exit_snapshot.truncated() ? snapshot_cut_notice : ""};
     for (const std::string_view part : parts) {
@@ -1244,12 +1258,24 @@ void write_late_dll_notice() {
 }
 
 void write_pending_warning(std::size_t pending_count) {
+    static std::atomic<bool> has_warned{false};
+    if (has_warned.exchange(true)) {
+        return;
+    }
     char line[line_capacity];
     core::Formatter warning(line, text_capacity);
     warning.put("[mlt] exit report waits for ");
     warning.put_decimal(pending_count);
     warning.put(" DLL(s) to finish their destructors\n");
     write_stderr({line, warning.length()});
+}
+
+// A late DLL detaches before mlt.dll, and its destructors may end or block the process.
+void warn_of_late_dlls() {
+    const std::size_t pending_count = pending_dll_count();
+    if (pending_count > pending_start_dll_count()) {
+        write_pending_warning(pending_count);
+    }
 }
 
 // Every entry point holds a guard, so blocks DbgHelp allocates during a report are not tracked.
@@ -1412,6 +1438,7 @@ void write_exit_report() {
             // Without records there is no later report to wait for.
             if (!has_lost_records() &&
                 (close_exit_gate(!guard.entered()) || !is_debug_crt_loaded())) {
+                warn_of_late_dlls();
                 return;
             }
         }
@@ -1463,6 +1490,7 @@ void write_exit_report() {
         }
         exit_point_passed = true;
         if (must_wait_for_dlls(false)) {
+            warn_of_late_dlls();
             return;
         }
     }

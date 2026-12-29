@@ -27,7 +27,8 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
 - **Chưa theo dõi DLL `/MT` nạp trong lúc chương trình đang chạy** (`LoadLibrary`, plugin, delay-load). Leak ở đó không được
   báo. mlt vẫn thấy DLL đó trả khối của chương trình, nên các khối này không thành leak giả. Báo cáo có dòng
   `[mlt] not tracked: N DLL(s) loaded at run time, because they link the C runtime statically (/MT or /MTd)`, và `MLT003`
-  bị tắt một phần. DLL `/MD` nạp trong lúc chạy thì được theo dõi, xem
+  bị tắt một phần. Nếu DLL đó lấy `free` hay `HeapFree` bằng `GetProcAddress` rồi trả khối của chương trình qua con trỏ ấy
+  thì mlt không thấy, và khối bị báo leak giả. DLL `/MD` nạp trong lúc chạy thì được theo dõi, xem
   [DLL nạp trong lúc chạy](#dll-nạp-trong-lúc-chạy).
 - **Khối cấp bằng `HeapAlloc` rồi trả bằng `LocalFree` bị báo leak giả.** `LocalAlloc`, `GlobalAlloc` và `VirtualAlloc` không
   được theo dõi.
@@ -214,8 +215,11 @@ Giới hạn:
 
 - DLL `/MD` nạp trong lúc chương trình chạy (`LoadLibrary`, plugin, delay-load) được hook trước khi bất kỳ dòng code nào của
   nó chạy, kể cả constructor của biến global và `DllMain`. `GetProcAddress` trả về hook của mlt khi được hỏi một hàm mlt theo
-  dõi, hoặc `exit`, `_exit`, `_Exit`, `quick_exit`, `ExitProcess`. `hooked N modules` đếm mọi module từng được hook, kể cả
-  DLL đã gỡ.
+  dõi, hoặc `exit`, `_exit`, `_Exit`, `quick_exit`. `hooked N modules` đếm mọi module từng được hook, kể cả DLL đã gỡ.
+- **Con trỏ tới hàm mlt theo dõi mà `GetProcAddress` trả về chỉ dùng được trong chính process đó**, vì nó trỏ vào `mlt.dll`.
+  Đưa con trỏ `HeapFree` như vậy cho `CreateRemoteThread` để chạy ở process khác thì process kia crash. Riêng
+  `ExitProcess` luôn là hàm gốc, vì nhiều chương trình dùng cách này để kết thúc process khác.
+- DLL có bảng delay-load hỏng (trỏ ra ngoài ảnh của DLL) vẫn được theo dõi, trừ các lời gọi qua bảng đó.
 - mlt vá DLL trong callback của `LdrRegisterDllNotification`, lúc import của DLL đã gắn xong. Tài liệu của Microsoft không
   hứa thứ tự này; đã thử trên Windows 11 bản 26200, chưa thử trên Windows 10. Gặp import chưa gắn thì mlt in
   `could not hook` thay vì im lặng bỏ qua, trừ hàm import theo số thứ tự.
@@ -328,6 +332,11 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   khi mlt không thấy lời gọi `exit` đầu tiên, hoặc khi `exit` được gọi lại từ trong một handler thoát, vì CRT có thể treo
   trước khi DLL đó được gỡ. Báo cáo khi đó in ngay, kèm dòng `[mlt] exit report does not wait for N DLL(s) loaded at run
   time ...`: khối mà destructor của các DLL đó trả sau đó có thể bị báo leak giả.
+- **Destructor của DLL tự kết thúc chương trình** (`exit`, `ExitProcess`, `TerminateProcess` với `GetCurrentProcess()`, hoặc
+  crash) thì báo cáo đầy đủ chưa kịp in. mlt in bản tạm, có dòng `[mlt] provisional exit report ... the process ends before
+  they have finished`. Bản tạm cũng mất, chỉ còn dòng `exit report waits`, khi destructor treo, khi `TerminateProcess` nhận
+  handle lấy từ `OpenProcess`, khi process bị kết thúc từ bên ngoài hoặc bằng `__fastfail`, và khi mlt không sửa được
+  `NtTerminateProcess`.
 - Nếu một thread vẫn đang nạp DLL lúc chương trình thoát, báo cáo lúc thoát bỏ qua mọi khối cấp sau khi cửa chặn đóng, vì
   DLL đó sẽ tự trả chúng. Khối cũ mà thread đó đổi cỡ đúng lúc này cũng bị bỏ qua. Khi chương trình có module `/MT`, hoặc
   khi báo cáo không có ký hiệu, mlt không bỏ qua như vậy, nên khối của DLL đang nạp có thể bị báo leak giả.
@@ -458,8 +467,8 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   hoặc chặn việc sửa đó. Bị chặn (kể cả khi process bật ACG), hoặc mã của hàm khác mẫu đã biết, thì mlt không sửa, in
   một dòng `... the exit report can be lost`, và báo cáo có thể mất trong trường hợp trên.
 - Vẫn có thể mất báo cáo khi có lock không ai trả, nếu process kết thúc bằng đường mlt không thấy: `ExitProcess`
-  gọi từ DLL mà mlt không theo dõi hoặc qua con trỏ lấy trước khi `mlt.dll` nạp, và `RtlExitUserProcess` gọi thẳng.
-  `exit`, `_exit` và `quick_exit` gọi theo hai kiểu đó vẫn có bản tạm, vì chính CRT gọi `ExitProcess` qua ô import mà
+  gọi từ DLL mà mlt không theo dõi hoặc qua con trỏ lấy bằng `GetProcAddress`, và `RtlExitUserProcess` gọi thẳng.
+  `exit`, `_exit` và `quick_exit` gọi theo các kiểu đó vẫn có bản tạm, vì chính CRT gọi `ExitProcess` qua ô import mà
   mlt đã hook; trừ khi CRT đó nằm trong chính module gọi (`/MT`).
 - Thoát bằng `ExitProcess`, `_exit`, `_Exit`, `quick_exit` lâu gần gấp đôi khi có rất nhiều stack, vì mlt chụp
   bản tạm trước rồi mới tạo báo cáo thường. Đo trước và sau: 0 stack 0,7 và 1,6 ms (Release), 0,8 và 1,8 ms

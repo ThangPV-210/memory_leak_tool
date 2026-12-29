@@ -1,13 +1,11 @@
 ; The patched NtTerminateProcess jumps here; only tail jumps, so the stack stays the caller's.
 extern mlt_terminate_body : qword
-extern mlt_on_orphaned_lock : proc
+extern mlt_on_process_end : proc
 
 .code
 mlt_terminate_relay proc
-    cmp edx, 0C000004Bh
-    jne mlt_terminate_process
     cmp rcx, -1
-    je mlt_on_orphaned_lock
+    je mlt_on_process_end
     jmp mlt_terminate_process
 mlt_terminate_relay endp
 

@@ -19,6 +19,8 @@ enum class HookKind {
     process_end,
     heap_api_release,
     heap_api_allocate,
+    // ExitProcess, whose address must also work in other processes.
+    exit_process,
     // GetProcAddress; its two hooks return what the table with or without HeapAlloc hooks holds.
     get_proc_address,
     get_proc_address_releases,
@@ -90,8 +92,8 @@ enum class PatchStatus { nothing_to_patch, write_failed, patched };
 struct PatchResult {
     PatchStatus status;
     std::size_t slot_count;
-    // Slots that track no block are left out: onexit, exit, process_end, heap_api_release and
-    // closing ones.
+    // Slots that track no block are left out: onexit, exit, process_end, exit_process,
+    // heap_api_release and closing ones.
     std::size_t heap_slot_count;
     bool imports_onexit;
 };
@@ -105,8 +107,8 @@ const Replacement* find_original(const HookTable& table, const void* function);
 // Null when the image is not PE64 or imports nothing.
 const IMAGE_IMPORT_DESCRIPTOR* find_import_descriptors(const unsigned char* base);
 
-// Null when the image has no delay-load table or one with raw addresses, as compilers before 2002
-// wrote it.
+// Null when the image has no delay-load table, or one with raw addresses, as compilers before 2002
+// wrote it. Also null when any part of it lies outside the image: Windows loads such a DLL.
 const IMAGE_DELAYLOAD_DESCRIPTOR* find_delay_descriptors(const unsigned char* base);
 
 // Visits delay-load slots too; until the first call they point into the module itself.

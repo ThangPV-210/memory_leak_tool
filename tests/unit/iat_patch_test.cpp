@@ -117,6 +117,16 @@ public:
 
     unsigned char* base() { return reinterpret_cast<unsigned char*>(storage_.data()); }
 
+    IMAGE_DELAYLOAD_DESCRIPTOR& delay_descriptor(std::size_t index) {
+        return at<IMAGE_DELAYLOAD_DESCRIPTOR>(delay_offset_)[index];
+    }
+
+    IMAGE_OPTIONAL_HEADER64& header() {
+        return at<IMAGE_NT_HEADERS64>(sizeof(IMAGE_DOS_HEADER))->OptionalHeader;
+    }
+
+    std::size_t size() const { return storage_.size() * sizeof(std::uint64_t); }
+
     // Turns the last DLL into one that is delay-loaded.
     void delay_last_dll() {
         auto* nt_headers = at<IMAGE_NT_HEADERS64>(sizeof(IMAGE_DOS_HEADER));
@@ -376,6 +386,49 @@ TEST(IatPatch, PatchesDelayLoadSlotsThatAreFilledIn) {
     EXPECT_EQ(*image.slot(0, 0), hook_of(CrtHook::malloc));
     EXPECT_EQ(*image.slot(1, 0), hook_of(CrtHook::free));
     EXPECT_EQ(*image.slot(1, 1), &unrelated_export);
+}
+
+// Windows loads such a DLL, as only the DLL itself reads the table.
+TEST(IatPatch, SkipsDelayLoadTablesThatLeaveTheImage) {
+    constexpr DWORD far_offset = 0x7ffff000;
+    using Damage = void (*)(FakeImage&);
+    constexpr Damage damages[] = {
+        [](FakeImage& image) {
+            image.header().DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT].VirtualAddress =
+                far_offset;
+        },
+        [](FakeImage& image) { image.delay_descriptor(0).ImportAddressTableRVA = far_offset; },
+        [](FakeImage& image) { image.delay_descriptor(0).DllNameRVA = far_offset; },
+        // Its last slot would be half outside.
+        [](FakeImage& image) {
+            image.delay_descriptor(0).ImportAddressTableRVA = static_cast<DWORD>(image.size() - 4);
+        },
+        [](FakeImage& image) {
+            image.delay_descriptor(1) = image.delay_descriptor(0);
+            image.delay_descriptor(1).ImportAddressTableRVA = far_offset;
+        },
+        // No empty descriptor before the end of the image.
+        [](FakeImage& image) { image.delay_descriptor(1) = image.delay_descriptor(0); },
+        // No empty slot before the end of the image.
+        [](FakeImage& image) {
+            const std::size_t last_slot = image.size() - sizeof(void*);
+            std::memset(image.base() + last_slot, 1, sizeof(void*));
+            image.delay_descriptor(0).ImportAddressTableRVA = static_cast<DWORD>(last_slot);
+        },
+    };
+    for (const Damage& damage : damages) {
+        FakeImage image(
+            {exports_of({CrtHook::malloc}), {export_of(CrtHook::free), &unrelated_export}});
+        image.delay_last_dll();
+        damage(image);
+        RecordingWriter writer;
+        const PatchResult result = patch(image, writer);
+        const std::ptrdiff_t damage_index = &damage - damages;
+        EXPECT_EQ(result.status, PatchStatus::patched) << damage_index;
+        EXPECT_EQ(result.slot_count, 1u) << damage_index;
+        EXPECT_EQ(*image.slot(0, 0), hook_of(CrtHook::malloc)) << damage_index;
+        EXPECT_EQ(*image.slot(1, 0), export_of(CrtHook::free)) << damage_index;
+    }
 }
 
 TEST(IatPatch, PicksTheGetProcAddressHookOfTheTable) {
