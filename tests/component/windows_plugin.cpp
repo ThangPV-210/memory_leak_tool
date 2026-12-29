@@ -14,6 +14,7 @@ namespace {
 
 HMODULE self_module = nullptr;
 
+#ifndef OWN_PATH
 // Tells mlt that this DLL lies below the Windows directory, without writing anything there.
 DWORD WINAPI fake_module_file_name(HMODULE module, wchar_t* path, DWORD capacity) {
     if (module != self_module) {
@@ -24,6 +25,7 @@ DWORD WINAPI fake_module_file_name(HMODULE module, wchar_t* path, DWORD capacity
     return static_cast<DWORD>(
         swprintf_s(path, capacity, L"%s\\System32\\windows_plugin.dll", windows_dir));
 }
+#endif
 
 #ifdef LOCKED_IMPORTS
 // Refuses to make the imports of this DLL writable.
@@ -58,6 +60,19 @@ WINDOWS_PLUGIN_API void* windows_aligned_realloc(void* block, std::size_t size,
                                                  std::size_t alignment) {
     return _aligned_realloc(block, size, alignment);
 }
+WINDOWS_PLUGIN_API void* windows_aligned_recalloc(void* block, std::size_t count, std::size_t size,
+                                                  std::size_t alignment) {
+    return _aligned_recalloc(block, count, size, alignment);
+}
+WINDOWS_PLUGIN_API void* windows_aligned_offset_realloc(void* block, std::size_t size,
+                                                        std::size_t alignment, std::size_t offset) {
+    return _aligned_offset_realloc(block, size, alignment, offset);
+}
+WINDOWS_PLUGIN_API void* windows_aligned_offset_recalloc(void* block, std::size_t count,
+                                                         std::size_t size, std::size_t alignment,
+                                                         std::size_t offset) {
+    return _aligned_offset_recalloc(block, count, size, alignment, offset);
+}
 WINDOWS_PLUGIN_API void* windows_realloc_dbg(void* block, std::size_t size) {
     return _realloc_dbg(block, size, _NORMAL_BLOCK, nullptr, 0);
 }
@@ -79,9 +94,11 @@ WINDOWS_PLUGIN_API void windows_replace_rtl_destroy_heap(void* replacement) {
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void*) {
     if (reason == DLL_PROCESS_ATTACH) {
         self_module = instance;
+#ifndef OWN_PATH
         // mlt.dll is mapped already, but starts after this DLL.
         mlt::test::replace_import(GetModuleHandleW(L"mlt.dll"), "GetModuleFileNameW",
                                   reinterpret_cast<void*>(&fake_module_file_name));
+#endif
 #ifdef LOCKED_IMPORTS
         mlt::test::replace_import(GetModuleHandleW(L"mlt.dll"), "VirtualProtect",
                                   reinterpret_cast<void*>(&guarded_virtual_protect));

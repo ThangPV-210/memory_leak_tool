@@ -140,8 +140,15 @@ bool contains(const std::string_view* names, std::size_t count, std::string_view
     return std::find(names, names + count, name) != names + count;
 }
 
+// ucrtbase.dll also exports each function as a wrapper with this prefix, such as _o_free.
+std::string_view without_wrapper_prefix(std::string_view name) {
+    constexpr std::string_view prefix = "_o_";
+    return name.substr(0, prefix.size()) == prefix ? name.substr(prefix.size()) : name;
+}
+
 bool is_heap_import(const NamedImport& import) {
-    return (contains(crt_heap_functions, std::size(crt_heap_functions), import.name) &&
+    return (contains(crt_heap_functions, std::size(crt_heap_functions),
+                     without_wrapper_prefix(import.name)) &&
             starts_with_any(import.dll, crt_dll_prefixes, std::size(crt_dll_prefixes))) ||
            (contains(windows_heap_functions, std::size(windows_heap_functions), import.name) &&
             starts_with_any(import.dll, windows_dll_prefixes, std::size(windows_dll_prefixes)));
