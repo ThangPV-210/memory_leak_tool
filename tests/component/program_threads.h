@@ -47,7 +47,7 @@ void visit_threads_of(const wchar_t* module_name, Visitor visit) {
     CloseHandle(snapshot);
 }
 
-// Windows loads DLLs with threads of its own. They may stay for 30 seconds more and keep the
+// Windows loads DLLs with threads of its own. They may stay for up to a minute more and keep the
 // program alive after its last own thread, with or without mlt.
 inline void wait_for_windows_threads() {
     visit_threads_of(L"ntdll.dll", [](HANDLE thread) { WaitForSingleObject(thread, INFINITE); });

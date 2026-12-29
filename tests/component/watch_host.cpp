@@ -255,7 +255,8 @@ bool ends_with_a_report(const std::wstring& command_line, std::string_view heade
                           output.find("MLT00") == output.find("MLT001") &&
                           output.find("\nSummary: ") != std::string::npos;
     if (!is_whole) {
-        std::fprintf(stderr, "%s\n", output.c_str());
+        std::fprintf(stderr, "ended: %d, exit code: %lu, scans: %zu, output:\n%s\n", has_ended,
+                     program.exit_code(), recording.scans.size(), output.c_str());
     }
     return is_whole;
 }

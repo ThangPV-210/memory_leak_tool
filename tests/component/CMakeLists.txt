@@ -341,7 +341,7 @@ foreach(way return exit ExitThread)
   set(round_count 50)
   if(way STREQUAL ExitThread)
     set(suffix _dll)
-    # Lasts half a minute, see program_threads.h.
+    # Lasts up to a minute, see program_threads.h.
     set(round_count 1)
   endif()
   add_exe_test(NAME component.watch_thread_local_${way}
