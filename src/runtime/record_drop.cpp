@@ -2,6 +2,7 @@
 
 #include <atomic>
 
+#include "core/stack_depot.h"
 #include "runtime/exit_gate.h"
 #include "runtime/heap_ids.h"
 #include "runtime/registry.h"
@@ -89,7 +90,11 @@ ResizedBlock begin_resize(const void* ptr) {
         old_block.late = late_drops.begin_resize(ptr);
         return old_block;
     }
-    old_block.was_tracked = untrack_block(ptr, &old_block.record);
+    if (untrack_block(ptr, &old_block.record)) {
+        // Before the hook is left, so a gate that closes now sees it.
+        ++slot->active_resizes;
+        old_block.slot = slot;
+    }
     leave_record_hook(*slot);
     return old_block;
 }
@@ -100,7 +105,7 @@ void end_resize(const ResizedBlock& old_block, const void* ptr, const void* move
         late_drops.end_resize(*old_block.late, moved, size);
         return;
     }
-    if (!old_block.was_tracked) {
+    if (old_block.slot == nullptr) {
         return;
     }
     const core::AllocRecord& record = old_block.record;
@@ -108,11 +113,27 @@ void end_resize(const ResizedBlock& old_block, const void* ptr, const void* move
     const std::size_t block_size = moved != nullptr ? size : record.size;
     // The gate may have closed during the real call.
     HookSlot* const slot = try_enter_hook();
-    if (slot == nullptr) {
+    if (slot != nullptr || scan_waits_for_resizes) {
+        track_block(block, block_size, record.stack_id, record.kind, record.heap_id);
+    } else {
         late_drops.add_block(block, block_size, record);
+    }
+    if (slot != nullptr) {
+        leave_record_hook(*slot);
+    }
+    --old_block.slot->active_resizes;
+}
+
+void note_resized_in_place(const void* ptr, std::size_t size) {
+    HookSlot* const slot = try_enter_hook();
+    if (slot == nullptr) {
+        core::LateDrop* const late = late_drops.begin_resize(ptr);
+        if (late != nullptr) {
+            late_drops.end_resize(*late, ptr, size);
+        }
         return;
     }
-    track_block(block, block_size, record.stack_id, record.kind, record.heap_id);
+    update_resized(ptr, size, core::invalid_stack_id);
     leave_record_hook(*slot);
 }
 

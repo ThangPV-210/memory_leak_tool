@@ -25,6 +25,7 @@ int main() {
     const auto unseen_alloc = reinterpret_cast<HeapAllocFn>(
         GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapAlloc"));
     mlt::test::keep(HeapReAlloc(heap, 0, unseen_alloc(heap, 0, 16), 5000));
+    mlt::test::keep(HeapReAlloc(heap, HEAP_REALLOC_IN_PLACE_ONLY, unseen_alloc(heap, 0, 640), 80));
     mlt_report();
     return mlt::test::finish();
 }

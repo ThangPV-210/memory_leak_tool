@@ -57,6 +57,10 @@ int main() {
     block = HeapAlloc(heap, 0, 88);
     check_refused(HeapFree(dead_heap, 0, block));
 
+    mlt::test::check(HeapReAlloc(other_heap, HEAP_REALLOC_IN_PLACE_ONLY, block, 8) == nullptr,
+                     "HeapReAlloc in place fails");
+    mlt::test::check(GetLastError() == ERROR_INVALID_PARAMETER, "HeapReAlloc sets the error");
+
     // The last block was never freed, so it must still be listed as a leak.
     HeapFree(other_heap, 0, mlt::test::kept_block);
     mlt_report();

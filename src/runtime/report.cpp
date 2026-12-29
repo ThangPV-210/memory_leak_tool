@@ -78,6 +78,8 @@ struct ReportOutput {
     ReportSnapshot* snapshot = nullptr;
     // Collects the printed lines for the debugger.
     ReportSnapshot* debugger_copy = nullptr;
+    // For a call of mlt_report.
+    bool is_requested = false;
 };
 
 // Enables VT colors on a console stderr for one report, then restores the console mode.
@@ -504,8 +506,8 @@ void write_errors(const ReportOutput& output, SymbolSession* symbols, bool with_
     }
 }
 
-bool collect_or_warn(LeakLists& lists, SymbolSession* symbols) {
-    if (collect_leaks(lists, symbols)) {
+bool collect_or_warn(LeakLists& lists, SymbolSession* symbols, ScanGate gate = ScanGate::leave) {
+    if (collect_leaks(lists, symbols, gate)) {
         return true;
     }
     write_stderr("[mlt] report failed: out of memory\n");
@@ -677,8 +679,8 @@ void write_hidden_groups(const ReportOutput& output, const GroupQuota& quota) {
     emit_line(output, line, hidden);
 }
 
-void write_missed_drops(const ReportOutput& output) {
-    if (!has_missed_drop()) {
+void write_missed_drops(const ReportOutput& output, const LeakLists& lists) {
+    if (!lists.has_missed_drop) {
         return;
     }
     char line[line_capacity];
@@ -691,6 +693,19 @@ void write_missed_drops(const ReportOutput& output) {
         notice.put(" blocks");
     }
     notice.put(" while the process was exiting; some leaks listed here may be false");
+    emit_line(output, line, notice);
+}
+
+// Without this line, mlt_report during the exit could look clean.
+void write_missed_allocs(const ReportOutput& output) {
+    if (!output.is_requested || !late_drops.has_allocs()) {
+        return;
+    }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put(
+        "[mlt] the process is exiting; this report may miss blocks that other threads allocated "
+        "since then");
     emit_line(output, line, notice);
 }
 
@@ -729,7 +744,8 @@ void write_lists(const ReportOutput& output, SymbolSession* symbols, const LeakL
         write_groups(output, symbols, lists.crt, {false, with_stack, crt_note}, note_quota);
         write_hidden_groups(output, note_quota);
     }
-    write_missed_drops(output);
+    write_missed_drops(output, lists);
+    write_missed_allocs(output);
     write_unlisted_blocks(output, lists.crt, "are held by the C runtime", options.crt_blocks);
     write_unlisted_blocks(output, lists.before_start,
                           "come from before the global constructors ran, and without symbols mlt "
@@ -846,7 +862,8 @@ void write_error_notice(const core::MemoryError& error) {
 namespace {
 
 // Returns false when the blocks could not be listed.
-bool format_report(const ReportOutput& output, SymbolSession& symbols) {
+bool format_report(const ReportOutput& output, SymbolSession& symbols,
+                   ScanGate gate = ScanGate::leave) {
     const RuntimeState& state = runtime_state();
     const bool is_text = state.options.report == core::ReportFormat::text;
     if (is_text) {
@@ -856,7 +873,7 @@ bool format_report(const ReportOutput& output, SymbolSession& symbols) {
     write_mismatch_notice(output);
     write_detach_order_notices(output);
     LeakLists lists;
-    if (!collect_or_warn(lists, &symbols)) {
+    if (!collect_or_warn(lists, &symbols, gate)) {
         return false;
     }
     write_static_crt_warnings(output, lists, &symbols);
@@ -1204,7 +1221,7 @@ void write_pending_warning(std::size_t pending_count) {
 }
 
 // Every entry point holds a guard, so blocks DbgHelp allocates during a report are not tracked.
-void write_live_report(bool is_exit_report) {
+void write_live_report(bool is_exit_report, ScanGate gate = ScanGate::leave) {
     const ReentryGuard guard;
     if (!runtime_state().is_active) {
         write_stderr("[mlt] inactive, nothing tracked\n");
@@ -1224,8 +1241,11 @@ void write_live_report(bool is_exit_report) {
     SymbolSession symbols;
     const core::Options& options = runtime_state().options;
     const ConsoleColor color(options.color);
-    print_report({color.enabled(), options.debugger_output}, is_exit_report,
-                 [&symbols](const ReportOutput& output) { format_report(output, symbols); });
+    ReportOutput output{color.enabled(), options.debugger_output};
+    output.is_requested = !is_exit_report;
+    print_report(output, is_exit_report, [&symbols, gate](const ReportOutput& target) {
+        format_report(target, symbols, gate);
+    });
 }
 
 }  // namespace
@@ -1369,6 +1389,7 @@ void write_exit_report() {
         }
         return;
     }
+    ScanGate gate = ScanGate::leave;
     if (must_wait_for_dlls()) {
         if (!can_read_records()) {
             if (!exit_report_done.exchange(true)) {
@@ -1395,14 +1416,15 @@ void write_exit_report() {
         if (must_wait_for_dlls()) {
             return;
         }
-    } else if (static_module_count() == 0) {
-        // A block has no record while a thread resizes it, so let those calls finish first.
-        // Not with /MT modules: the gate would let their threads run on, but hide their new blocks.
-        close_exit_gate(!guard.entered());
+    } else {
+        // A block has no record while a thread resizes it, so let those calls finish first. The
+        // gate closes only right before the scan: it does not hold the threads of /MT modules and
+        // Windows DLLs, but hides their new blocks and fills the log with their changes.
+        gate = guard.entered() ? ScanGate::close : ScanGate::close_in_hook;
     }
     if (!exit_report_done.exchange(true)) {
         if (can_read_records()) {
-            print_exit_report([] { write_live_report(true); });
+            print_exit_report([gate] { write_live_report(true, gate); });
         } else {
             write_exit_snapshot(held_lock_reason);
         }
