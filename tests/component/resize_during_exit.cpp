@@ -24,6 +24,25 @@ ResizeFn resize = nullptr;
 HANDLE resizing_started = nullptr;
 HANDLE handler_entered = nullptr;
 
+// mlt does not track what the Windows DLL allocates, so the exe always makes the first block.
+#ifdef WITH_WINDOWS_PLUGIN
+void* resize_plain(void* block, std::size_t size) {
+    return block == nullptr ? std::malloc(size) : windows_realloc(block, size);
+}
+
+void* resize_counted(void* block, std::size_t size) {
+    return block == nullptr ? std::malloc(size) : windows_recalloc(block, 1, size);
+}
+
+void* resize_aligned(void* block, std::size_t size) {
+    return block == nullptr ? _aligned_malloc(size, 64) : windows_aligned_realloc(block, size, 64);
+}
+
+void* resize_heap_block(void* block, std::size_t size) {
+    const HANDLE heap = GetProcessHeap();
+    return block == nullptr ? HeapAlloc(heap, 0, size) : windows_heap_realloc(heap, 0, block, size);
+}
+#else
 void* resize_plain(void* block, std::size_t size) { return std::realloc(block, size); }
 
 void* resize_counted(void* block, std::size_t size) { return _recalloc(block, 1, size); }
@@ -34,6 +53,7 @@ void* resize_heap_block(void* block, std::size_t size) {
     const HANDLE heap = GetProcessHeap();
     return block == nullptr ? HeapAlloc(heap, 0, size) : HeapReAlloc(heap, 0, block, size);
 }
+#endif
 
 // Shrinks and grows inside the memory of the first block, which never moves.
 void* resize_in_place(void* block, std::size_t size) {

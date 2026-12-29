@@ -8,7 +8,8 @@
 #include "busy_report.h"
 
 // Usage: ROUNDS LONGEST_MS EXPECTED PROGRAM [ARGUMENT]. Every run ends in time, with one report and
-// exit code 0. Set REPEAT_EXIT_CRT_CRASHES for a program that its CRT crashes without mlt too.
+// exit code 0. Set REPEAT_EXIT_CRT_CRASHES for a program that its CRT crashes or hangs without mlt
+// too; it must still print its report.
 // Set REPEAT_EXIT_REJECTED to a text that no run may print.
 // Give "busy" for EXPECTED to check the report of static_crt_busy_exit; see busy_report.h.
 // With "busy_rate" few runs may list blocks of the killed thread.
@@ -73,7 +74,8 @@ int main(int argc, char** argv) {
         std::string output;
         std::thread reader([&] { output = read_all(read_end); });
         constexpr DWORD hang_ms = 15000;
-        if (WaitForSingleObject(process.hProcess, hang_ms) == WAIT_TIMEOUT) {
+        const bool hangs = WaitForSingleObject(process.hProcess, hang_ms) == WAIT_TIMEOUT;
+        if (hangs) {
             TerminateProcess(process.hProcess, 1);
         }
         const ULONGLONG elapsed_ms = GetTickCount64() - start;
@@ -88,7 +90,7 @@ int main(int argc, char** argv) {
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
         slowest_ms = elapsed_ms > slowest_ms ? elapsed_ms : slowest_ms;
-        slow_runs += elapsed_ms > longest_ms ? 1 : 0;
+        slow_runs += elapsed_ms > longest_ms && !(hangs && crt_crashes) ? 1 : 0;
         bool is_expected = count(output, expected) == 1;
         if (expected == "busy" || checks_rate) {
             const mlt::test::BusyReport report = busy_report.check(output);

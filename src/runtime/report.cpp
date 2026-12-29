@@ -704,7 +704,7 @@ void write_missed_allocs(const ReportOutput& output) {
     char line[line_capacity];
     core::Formatter notice(line, text_capacity);
     notice.put(
-        "[mlt] the process is exiting; this report misses blocks that other threads allocated "
+        "[mlt] the process is exiting; this report may miss blocks that other threads allocated "
         "since then");
     emit_line(output, line, notice);
 }

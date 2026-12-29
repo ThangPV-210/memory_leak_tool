@@ -44,8 +44,8 @@ inline HookSlot& enter_hook() {
 
 // For hooks in Windows DLLs and /MT modules, whose caller may own a lock the exit needs: never
 // holds the thread. Null once another thread is exiting; the caller must then log its change
-// instead. Between this and leave_record_hook only mlt locks may be taken, and by /MT modules those
-// of the heap, so closing never waits long.
+// instead. Between this and leave_record_hook only mlt locks may be taken, and by /MT modules and
+// resizes those of the heap or the CRT, so closing rarely waits long.
 inline HookSlot* try_enter_hook() {
     const auto is_shut_out = [] {
         const DWORD exiting_thread = record_gate_thread_id;

@@ -501,8 +501,13 @@ void* resize_moving_record(void* ptr, std::size_t size, bool frees, Resize&& rea
         return real_resize();
     }
     const ResizedBlock old_block = begin_resize(ptr);
-    void* const moved = real_resize();
-    end_resize(old_block, ptr, moved, size);
+    void* moved = nullptr;
+    __try {
+        moved = real_resize();
+    } __finally {
+        // A new handler may throw through the CRT.
+        end_resize(old_block, ptr, moved, size);
+    }
     return moved;
 }
 

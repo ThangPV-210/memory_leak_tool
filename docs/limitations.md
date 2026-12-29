@@ -408,8 +408,8 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   không khoá và không chờ. mlt làm theo bảng này trước khi ghi hay gỡ bản ghi khác và trước khi in báo cáo, nên khối đã
   free không thành leak giả. Khối cấp thêm rồi free ngay trong lúc thoát không tốn ô.
   Không có DLL người dùng thì báo cáo lúc thoát đã đọc xong danh sách khối ngay khi cửa đóng, nên không cần bảng này. Nếu một
-  destructor chạy sau đó gọi `mlt_report()`, báo cáo ấy thiếu các khối mới của module `/MT` và có dòng
-  `[mlt] the process is exiting; this report misses blocks ...`.
+  destructor chạy sau đó gọi `mlt_report()`, báo cáo ấy có thể thiếu các khối mới của module `/MT` và có dòng
+  `[mlt] the process is exiting; this report may miss blocks ...`.
   Mỗi ô chỉ dùng một lần và tốn 64 byte RAM khi được ghi tới, nhưng cả 4 MiB của bảng được tính vào bộ nhớ đã cam kết
   (commit) của chương trình ngay từ lúc khởi động. Bảng đầy thì báo cáo có dòng `[mlt] other threads freed more
   than 65,536 blocks ...`: vài leak trong đó có thể là giả, và `MLT003` bị tắt một phần như khi có DLL chưa được hook.

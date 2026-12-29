@@ -941,8 +941,14 @@ add_mlt_scenario(expand_during_report SOURCES expand_during_report.cpp
 add_mlt_scenario(expand_during_report_static_crt SOURCES expand_during_report.cpp STATIC_CRT
   PASS_REGEX "${expanded_block_header}[23]00 bytes ====${location}expand_during_report.cpp[(][0-9]+[)]: warning MLT001: .*SCENARIO OK"
   FAIL_REGEX "mlt: 0 leak groups" "MLT00[2-9]")
+add_mlt_scenario(heap_resize_during_report_windows_dll SOURCES expand_during_report.cpp
+  LIBRARIES windows_plugin
+  PASS_REGEX "${expanded_block_header}[23]00 bytes ====${location}expand_during_report.cpp[(][0-9]+[)]: warning MLT001: .*SCENARIO OK"
+  FAIL_REGEX "mlt: 0 leak groups" "MLT00[2-9]")
+target_compile_definitions(scenario_heap_resize_during_report_windows_dll PRIVATE
+  WITH_WINDOWS_PLUGIN)
 set_tests_properties(component.expand_during_report component.expand_during_report_static_crt
-  PROPERTIES TIMEOUT 60)
+  component.heap_resize_during_report_windows_dll PROPERTIES TIMEOUT 60)
 
 # A text for each build type; the commas would split the generator expression.
 function(by_config out debug_text release_text)
@@ -1844,11 +1850,13 @@ foreach(function realloc _recalloc _aligned_realloc _expand HeapReAlloc)
 endforeach()
 set_tests_properties(component.resize_during_exit_static_crt__aligned_realloc PROPERTIES
   ENVIRONMENT "REPEAT_EXIT_REJECTED===== mlt: 0 leak groups")
-# The debug CRT may crash a thread that is inside _expand when it closes its heap, mlt or not.
+# The debug CRT may crash or hang on a thread inside _expand when it closes its heap, mlt or not.
 set_property(TEST component.resize_during_exit_static_crt__expand APPEND PROPERTY
   ENVIRONMENT "$<$<CONFIG:Debug>:REPEAT_EXIT_CRT_CRASHES=1>")
-add_resize_test(resize_during_exit_windows_dll scenario_resize_during_exit_windows_dll
-  "${expanded_block_header}" 10 _expand)
+foreach(function realloc _recalloc _aligned_realloc _expand HeapReAlloc)
+  add_resize_test(resize_during_exit_windows_dll_${function}
+    scenario_resize_during_exit_windows_dll "${expanded_block_header}" 10 ${function})
+endforeach()
 # A thread stuck in the CRT delays the report by one second, but must not stop it.
 add_resize_test(resize_during_exit_stuck scenario_resize_during_exit "${expanded_block_header}" 3
   realloc stuck)
@@ -1862,9 +1870,9 @@ add_resize_test(clean_exit_static_crt scenario_clean_exit_static_crt
   "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====" 10)
 # The gate has closed, so mlt_report must say that it does not know the new block.
 set(late_report "Summary: [^\n]*\n[[]mlt[]] active: [^\n]*\n${clean_header}\n")
-set(late_note "[[]mlt[]] the process is exiting[;] this report misses blocks that other threads allocated since then\n")
+set(late_note "[[]mlt[]] the process is exiting[;] this report may miss blocks that other threads allocated since then\n")
 add_mlt_scenario(report_after_exit SOURCES report_after_exit.cpp STATIC_CRT
-  PASS_REGEX "${late_report}(${crt_line})?Summary: " FAIL_REGEX "this report misses")
+  PASS_REGEX "${late_report}(${crt_line})?Summary: " FAIL_REGEX "this report may miss")
 add_exe_test(NAME component.report_after_exit_leak COMMAND scenario_report_after_exit leak)
 set_tests_properties(component.report_after_exit_leak PROPERTIES
   PASS_REGULAR_EXPRESSION "${late_report}${late_note}(${crt_line})?Summary: "
