@@ -1529,6 +1529,21 @@ foreach(mode static_first shared_first no_pdb_second swap_elsewhere)
     FAIL_REGULAR_EXPRESSION "may belong")
 endforeach()
 
+# mlt_watch follows the leaks of a /MT DLL that loads while the program runs, with their lines.
+add_executable(scenario_watch_late_static watch_late_static.cpp)
+target_link_libraries(scenario_watch_late_static PRIVATE mlt::mlt mlt_compile_options)
+add_dependencies(scenario_watch_late_static late_static_plugin)
+set(growing_line "[A-Za-z]:[^\n]*[\\/]late_static_plugin.cpp[(]LINE[)]: warning MLT006: still growing: [^\n]*\n[^\n]*\n")
+string(REPLACE "LINE" "20" heap_line "${growing_line}")
+string(REPLACE "LINE" "19" malloc_line "${growing_line}")
+# The debug CRT asks HeapAlloc for more than the 40 bytes, and the larger leak comes first.
+by_config(late_static_lines "${malloc_line}${heap_line}" "${heap_line}${malloc_line}")
+add_exe_test(NAME component.mlt_watch_late_static
+  COMMAND mlt_watch --interval-ms 200 $<TARGET_FILE:scenario_watch_late_static>)
+set_tests_properties(component.mlt_watch_late_static PROPERTIES
+  PASS_REGULAR_EXPRESSION "[[]mlt watch[]] summary: 2 growing leaks in the last of [0-9]+ scans\n${late_static_lines}[[]mlt watch[]] last totals: "
+  FAIL_REGULAR_EXPRESSION "mlt watch[]] error;MLT00[2-5]")
+
 # A /MT DLL that loads while a report reads symbols. The blocks of its CRT are not taken for certain
 # leaks then, and the next report tells them apart.
 add_library(static_version_plugin SHARED replaced_plugin.cpp)
