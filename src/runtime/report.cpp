@@ -527,33 +527,24 @@ void write_mismatch_notice(const ReportOutput& output) {
 
 // For late DLLs whose allocations the lists below lack.
 void write_untracked_dll_notices(const ReportOutput& output) {
-    const std::size_t static_count = untracked_static_dll_count();
-    if (static_count != 0) {
-        char line[line_capacity];
-        core::Formatter notice(line, text_capacity);
-        notice.put("[mlt] not tracked: ");
-        notice.put_thousands(static_count);
-        notice.put(
-            " DLL(s) loaded at run time, because they link the C runtime statically (/MT or /MTd)");
-        emit_line(output, line, notice);
-    }
     const std::size_t unlisted_count = unlisted_dll_count();
-    if (unlisted_count != 0) {
-        char line[line_capacity];
-        core::Formatter notice(line, text_capacity);
-        notice.put("[mlt] not tracked: ");
-        notice.put_thousands(unlisted_count);
-        notice.put(" DLL load(s) at run time, because ");
-        if (module_list().size() >= module_list().limit()) {
-            notice.put("mlt already lists ");
-            notice.put_thousands(module_list().size());
-            notice.put(" modules, and the limit is ");
-            notice.put_thousands(module_list().limit());
-        } else {
-            notice.put("mlt had no memory to list them");
-        }
-        emit_line(output, line, notice);
+    if (unlisted_count == 0) {
+        return;
     }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] not tracked: ");
+    notice.put_thousands(unlisted_count);
+    notice.put(" DLL load(s) at run time, because ");
+    if (module_list().size() >= module_list().limit()) {
+        notice.put("mlt already lists ");
+        notice.put_thousands(module_list().size());
+        notice.put(" modules, and the limit is ");
+        notice.put_thousands(module_list().limit());
+    } else {
+        notice.put("mlt had no memory to list them");
+    }
+    emit_line(output, line, notice);
 }
 
 // Tells symbols lost to a DbgHelp error from a missing PDB.
@@ -585,7 +576,7 @@ std::uint64_t unsure_blocks_of(const LeakLists& lists, const core::ModuleEntry& 
     for (std::size_t index = 0; index < lists.unsure.group_count(); ++index) {
         const core::LeakGroup& group = lists.unsure.group(index);
         const void* caller = nullptr;
-        if (copy_stack(group.stack_id, &caller, 1) == 1 && find_static_module(caller) == &module) {
+        if (copy_stack(group.stack_id, &caller, 1) == 1 && is_in_module(caller, module)) {
             blocks += group.blocks;
         }
     }

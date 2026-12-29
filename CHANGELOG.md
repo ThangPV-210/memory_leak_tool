@@ -4,16 +4,16 @@
 
 ### Known limitations
 
-- A `/MT` or `/MTd` DLL that loads while the program runs is not tracked yet. Every report has a line with the number of
-  such DLLs, and `MLT003` is partly off then
+- The leaks of a `/MT` DLL that was unloaded before the report are noted `may belong to the C runtime`, also with its PDB,
+  and `MLT005` names the DLL. `/MTd` DLLs are not affected
 - mlt keeps at most 16,384 modules, counting unloaded ones. A DLL that loads after that is not tracked, and every report says
   so. The same DLL at the same address counts once, however often it loads
 
 ### Added
 
-- Tracks `/MD` DLLs that load while the program runs (`LoadLibrary`, plugins, delay-load), before any of their code runs.
-  Their leaks keep `file(line)` while the DLL is loaded and the name of the DLL afterwards, also when another DLL has taken
-  its address
+- Tracks DLLs that load while the program runs (`LoadLibrary`, plugins, delay-load), before any of their code runs, whether
+  they are built with `/MD` or `/MT`. Their leaks keep `file(line)` while the DLL is loaded and the name of the DLL
+  afterwards, also when another DLL has taken its address
 - `GetProcAddress` returns the hook of mlt for a function that mlt tracks, so blocks from `HeapAlloc`, `malloc` and others
   that a program looks up itself are tracked. The same goes for `exit`, `_exit`, `_Exit` and `quick_exit`. Such a pointer
   works only in this process

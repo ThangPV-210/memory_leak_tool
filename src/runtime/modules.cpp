@@ -22,7 +22,6 @@ core::ModuleList modules;
 // Taken by the writers of the list. Its owner calls nothing that may need the loader.
 SRWLOCK modules_lock = SRWLOCK_INIT;
 std::atomic<std::size_t> hooked_count{0};
-std::atomic<std::size_t> untracked_static_count{0};
 std::atomic<std::size_t> unlisted_count{0};
 
 template <class Matches>
@@ -83,19 +82,7 @@ void note_hooked_module(core::ModuleEntry* entry) {
 
 std::size_t hooked_module_count() { return hooked_count; }
 
-void note_untracked_dll(core::ModuleEntry* entry) {
-    if (entry == nullptr) {
-        ++unlisted_count;
-        return;
-    }
-    // It may have been tracked before it was unloaded and came back.
-    entry->outlives_mlt = false;
-    if (!entry->is_untracked.exchange(true)) {
-        ++untracked_static_count;
-    }
-}
-
-std::size_t untracked_static_dll_count() { return untracked_static_count; }
+void note_unlisted_dll() { ++unlisted_count; }
 
 std::size_t unlisted_dll_count() { return unlisted_count; }
 

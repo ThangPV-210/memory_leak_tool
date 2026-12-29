@@ -24,12 +24,6 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
 - **Module dùng CRT dùng chung đời cũ (`msvcrt.dll`, `msvcr120.dll` và các bản `msvcr*.dll` khác) không được theo dõi và
   chưa có cảnh báo**, nên báo cáo vẫn có thể ra `0 leak groups` dù module đó có leak. mlt chỉ hook `ucrtbase.dll` và
   `ucrtbased.dll`, tức là CRT của Visual Studio 2015 trở lên.
-- **Chưa theo dõi DLL `/MT` nạp trong lúc chương trình đang chạy** (`LoadLibrary`, plugin, delay-load). Leak ở đó không được
-  báo. mlt vẫn thấy DLL đó trả khối của chương trình, nên các khối này không thành leak giả. Báo cáo có dòng
-  `[mlt] not tracked: N DLL(s) loaded at run time, because they link the C runtime statically (/MT or /MTd)`, và `MLT003`
-  bị tắt một phần. Nếu DLL đó lấy `free` hay `HeapFree` bằng `GetProcAddress` rồi trả khối của chương trình qua con trỏ ấy
-  thì mlt không thấy, và khối bị báo leak giả. DLL `/MD` nạp trong lúc chạy thì được theo dõi, xem
-  [DLL nạp trong lúc chạy](#dll-nạp-trong-lúc-chạy).
 - **Khối cấp bằng `HeapAlloc` rồi trả bằng `LocalFree` bị báo leak giả.** `LocalAlloc`, `GlobalAlloc` và `VirtualAlloc` không
   được theo dõi.
 - **Hàm lấy bằng `LdrGetProcedureAddress`, hoặc lấy bằng `GetProcAddress` trước khi `mlt.dll` nạp, không được theo dõi.** Khối
@@ -72,12 +66,12 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
   được truyền vào, mlt tưởng đó là khối aligned hợp lệ và để CRT xử lý, giống khi không có mlt. Khi đo bằng một test gọi
   `_aligned_offset_realloc` vào giữa một khối `malloc(105)` chưa ghi (bản Release), 358 trong 1500 lượt chạy bị đỏ, trong
   đó 357 lượt dừng với mã `0xc0000374`. Khi khối được xóa về 0 trước, lời gọi luôn bị báo `MLT004`.
-- **`MLT003` báo thiếu khi chương trình từng có DLL người dùng mà mlt không theo dõi** (DLL `/MT` nạp trong lúc chạy, DLL nạp
-  khi danh sách module đã đầy, hoặc DLL bị bỏ qua với `could not hook`), kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy, nên từ lúc đó mlt chỉ
-  còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new T[n]` có
-  destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned. Double
-  free và invalid free vẫn được báo. Khi `MLT003` bị tắt một phần như vậy, mỗi báo cáo có một dòng
-  `[mlt] MLT003 is partly off: ...` ở gần đầu, kể cả với `report=msbuild`.
+- **`MLT003` báo thiếu khi chương trình từng có DLL người dùng mà mlt không theo dõi** (DLL nạp khi danh sách module đã
+  đầy, hoặc DLL bị bỏ qua với `could not hook`), kể cả khi DLL đó đã được gỡ. DLL đó có thể free khối mà mlt không thấy,
+  nên từ lúc đó mlt chỉ còn báo khối aligned bị free bằng hàm thường và ngược lại, và `delete` hoặc `free` trên mảng `new
+  T[n]` có destructor; không báo các cặp `new`/`free`, `malloc`/`delete` và `new`/`delete[]` khác, kể cả bản aligned.
+  Double free và invalid free vẫn được báo. Khi `MLT003` bị tắt một phần như vậy, mỗi báo cáo có một dòng `[mlt] MLT003 is
+  partly off: ...` ở gần đầu, kể cả với `report=msbuild`.
 - **Báo cáo lúc thoát có thể chỉ là bản tạm khi chương trình có DLL người dùng**, nếu lúc đó thread khác bị giết khi
   đang giữ khóa của CRT hoặc của Windows (đang `setlocale`, nạp hoặc gỡ DLL, in ra `stderr`...) mà destructor của DLL
   chờ khóa đó. Bản tạm có thể liệt kê khối mà DLL sắp trả. Vài đường thoát vẫn mất cả báo cáo, ví dụ
@@ -94,8 +88,8 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
 
 ## Module build bằng `/MT` hoặc `/MTd`
 
-Exe `/MT` và DLL `/MT` nạp sẵn cùng exe được theo dõi, không cần đổi gì trong project. CRT nằm trong module đó cũng cấp
-khối cho riêng nó, nên báo cáo tách các khối ra:
+Exe `/MT` và DLL `/MT`, nạp sẵn hay nạp trong lúc chạy, đều được theo dõi, không cần đổi gì trong project. CRT nằm trong
+module đó cũng cấp khối cho riêng nó, nên báo cáo tách các khối ra:
 
 | Khối | Báo cáo |
 |---|---|
@@ -147,17 +141,17 @@ Summary: 32 bytes leaked; peak about 18.2 KB (usually within 1.0 MB); 104 alloca
 - Không có PDB thì global đặt trong `init_seg(compiler)` hoặc `init_seg(lib)` chạy trước mốc mà mlt dùng, nên leak của nó
   nằm trong dòng `come from before the global constructors ran`, không được liệt kê.
 - `FILE*` quên `fclose` nằm trong phần của CRT, không thành leak. Ở bản `/MTd`, `_locale_t` quên `_free_locale` cũng vậy.
-- `MLT005` chỉ còn in khi module `/MT` không hook được, khi thiếu PDB đúng, hoặc khi báo cáo không có symbol (ví dụ
-  chương trình thoát bằng `ExitProcess`). Với `report=msbuild`, đó là một warning của MSBuild, nên nó làm hỏng build chạy
-  với `-warnaserror`. Nếu không thể có PDB của DLL bên thứ ba, đặt property `MSBuildWarningsNotAsErrors=MLT005` hoặc
-  chạy `msbuild app.proj -warnaserror -nowarn:MLT005`.
+- `MLT005` chỉ còn in khi module `/MT` không hook được, khi thiếu PDB đúng, khi DLL `/MT` (Release) đã được gỡ, hoặc khi
+  báo cáo không có symbol (ví dụ chương trình thoát bằng `ExitProcess`). Với `report=msbuild`, đó là một warning của
+  MSBuild, nên nó làm hỏng build chạy với `-warnaserror`. Nếu không thể có PDB của DLL bên thứ ba, đặt property
+  `MSBuildWarningsNotAsErrors=MLT005` hoặc chạy `msbuild app.proj -warnaserror -nowarn:MLT005`.
 - DLL `/MT` nạp trước `mlt.dll` trong bảng import thì chạy destructor sau báo cáo, nên khối nó free lúc đó có thể bị
   liệt kê. Báo cáo có một dòng `... starts before mlt.dll ...` nêu tên DLL. Cách tránh: đặt `mlt::mlt` trước DLL đó trong
   `target_link_libraries`. DLL `/MD` không bị vậy.
 - Tách khối của CRT làm bản `/MT` có PDB thoát chậm hơn. Đo từ cuối `main` tới lúc process kết thúc, ở một chương trình
   dùng iostream, locale, regex và thread: 28 ms với `/MT`, 6,5 ms với `/MD`, 3,2 ms với `/MT` không có PDB.
-- DLL `/MT` nạp bằng `LoadLibrary` hoặc delay-load lúc chương trình đang chạy chưa được theo dõi. Báo cáo có dòng
-  `[mlt] not tracked: ...` nêu số DLL.
+- DLL `/MT` (Release) đã được gỡ thì mlt không còn đọc được code của nó để biết khối là của ai, dù có PDB. Khối nó để lại vẫn
+  được liệt kê, kèm `; may belong to the C runtime`, và `MLT005` nêu tên DLL. Bản `/MTd` không bị vậy.
 - Đã thử trên Windows 11; chưa thử trên Windows 10.
 
 ## Kiểm lỗi free, new và delete
@@ -216,9 +210,10 @@ Giới hạn:
 
 ## DLL nạp trong lúc chạy
 
-- DLL `/MD` nạp trong lúc chương trình chạy (`LoadLibrary`, plugin, delay-load) được hook trước khi bất kỳ dòng code nào của
-  nó chạy, kể cả constructor của biến global và `DllMain`. `GetProcAddress` trả về hook của mlt khi được hỏi một hàm mlt theo
-  dõi, hoặc `exit`, `_exit`, `_Exit`, `quick_exit`. `hooked N modules` đếm mọi module từng được hook, kể cả DLL đã gỡ.
+- DLL `/MD` hay `/MT` nạp trong lúc chương trình chạy (`LoadLibrary`, plugin, delay-load) được hook trước khi bất kỳ dòng
+  code nào của nó chạy, kể cả constructor của biến global và `DllMain`. `GetProcAddress` trả về hook của mlt khi được hỏi
+  một hàm mlt theo dõi, hoặc `exit`, `_exit`, `_Exit`, `quick_exit`. `hooked N modules` đếm mọi module từng được hook, kể
+  cả DLL đã gỡ.
 - **Con trỏ tới hàm mlt theo dõi mà `GetProcAddress` trả về chỉ dùng được trong chính process đó**, vì nó trỏ vào `mlt.dll`.
   Đưa con trỏ `HeapFree` như vậy cho `CreateRemoteThread` để chạy ở process khác thì process kia crash. Riêng
   `ExitProcess` luôn là hàm gốc, vì nhiều chương trình dùng cách này để kết thúc process khác.
@@ -229,11 +224,12 @@ Giới hạn:
 - **mlt giữ tối đa 16.384 module, tính cả DLL đã gỡ.** Danh sách này chỉ dài ra: DLL đã gỡ vẫn giữ một ô để leak của nó còn có
   tên. Nạp lại đúng DLL cũ ở đúng địa chỉ cũ thì dùng lại ô cũ, nên một plugin nạp đi nạp lại hàng nghìn lần chỉ tốn vài ô (đo:
   3.000 lần nạp cho 6 địa chỉ khác nhau). DLL được build lại, đổi tên hoặc nằm ở địa chỉ khác thì tốn ô mới.
-- Khi danh sách đầy, DLL nạp thêm không được theo dõi: leak của nó không được báo, khung của nó trong stack chỉ có địa chỉ trần,
-  và `MLT003` bị tắt một phần. Mỗi báo cáo có dòng `[mlt] not tracked: N DLL load(s) at run time, because mlt already lists
-  ... modules, and the limit is 16,384`. mlt vẫn thấy DLL đó free khối của chương trình, trừ các hàm hiếm như
-  `_aligned_recalloc`, `_aligned_offset_realloc` và các bản `_dbg` khác `_free_dbg`, `_realloc_dbg`; điều này cũng đúng
-  với DLL `/MT` nạp trong lúc chạy.
+- Khi danh sách đầy, DLL nạp thêm không được theo dõi: leak của nó không được báo, khung của nó trong stack chỉ có địa chỉ
+  trần, và `MLT003` bị tắt một phần. Mỗi báo cáo có dòng `[mlt] not tracked: N DLL load(s) at run time, because mlt
+  already lists ... modules, and the limit is 16,384`. mlt vẫn thấy DLL đó free khối của chương trình, trừ các hàm hiếm
+  như `_aligned_recalloc`, `_aligned_offset_realloc` và các bản `_dbg` khác `_free_dbg`, `_realloc_dbg`. Nếu DLL đó lấy
+  `free` hay `HeapFree` bằng `GetProcAddress` rồi trả khối của chương trình qua con trỏ ấy thì mlt không thấy, và khối bị
+  báo leak giả.
 - Leak của DLL đã gỡ được báo bằng `module+0xOFFSET`, trừ khi một báo cáo trước đó đã tra ra dòng của nó. Muốn có
   `file(line)`, hãy gọi `mlt_report()` trước `FreeLibrary`. DLL khác nạp vào đúng địa chỉ cũ không bị nhầm với DLL đã gỡ, kể
   cả khi hai bản có cùng đường dẫn.
@@ -295,7 +291,6 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
 - **Lúc thoát, mlt dừng thread theo dõi trước.** Thường mất vài ms, tối đa 200 ms khi `mlt_watch` bị treo. Process kết thúc
   bằng đường mlt không thấy (xem [phần sau](#theo-dõi-báo-cáo-và-lúc-thoát)) đúng lúc đang quét thì báo cáo lúc thoát có thể
   mất, hoặc chỉ là ảnh chụp từ trước khi destructor của DLL chạy.
-- DLL `/MT` nạp trong lúc chạy chưa được theo dõi, giống báo cáo lúc thoát.
 - Khi một DLL đã gỡ và DLL khác nạp vào đúng địa chỉ của nó, `mlt_watch` không gán leak của DLL cũ cho DLL mới. Leak của DLL
   cũ khi đó chỉ có địa chỉ trần, không có tên DLL, nếu nó bị thay trước lần quét đầu tiên thấy leak đó.
 

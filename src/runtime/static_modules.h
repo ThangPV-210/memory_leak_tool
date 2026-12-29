@@ -12,6 +12,7 @@ namespace mlt::runtime {
 // Notes that a user module links the CRT statically (/MT, /MTd). Runs under the loader lock.
 void note_static_module(core::ModuleEntry& entry);
 std::size_t static_module_count();
+bool is_in_module(const void* frame, const core::ModuleEntry& entry);
 // The module of a frame from a stack, loaded or not; null when it has no static CRT.
 core::ModuleEntry* find_static_module(const void* frame);
 

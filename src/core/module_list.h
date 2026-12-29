@@ -78,8 +78,6 @@ struct ModuleEntry {
     std::atomic<bool> has_pdb;
     // DbgHelp did not know the module at the last lookup.
     std::atomic<bool> lookup_skipped;
-    // Loaded while the program ran, and it links the CRT statically: mlt sees only its frees.
-    std::atomic<bool> is_untracked;
     // Links the modules with a static CRT.
     ModuleEntry* next_static;
 };

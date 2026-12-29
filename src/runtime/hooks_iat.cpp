@@ -983,18 +983,15 @@ void hook_module(HMODULE module, std::wstring_view wide_path, bool is_late) {
         patch_record_drops(module, path);
         return;
     }
-    const bool has_static_crt = is_static_crt_module(module);
     // Its allocations stay unseen, but its frees must still drop the records of others.
-    if (is_late && (entry == nullptr || has_static_crt)) {
-        note_untracked_dll(entry);
+    if (is_late && entry == nullptr) {
+        note_unlisted_dll();
         unhooked_dll_seen = true;
         patch_record_drops(module, path);
         return;
     }
-    if (entry != nullptr && entry->is_untracked) {
-        return;
-    }
     bool patched_onexit = false;
+    const bool has_static_crt = is_static_crt_module(module);
     const bool is_hooked =
         patch_module(module, path, is_system, has_static_crt, patched_onexit) != 0;
     if (is_hooked) {

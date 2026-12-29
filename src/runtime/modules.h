@@ -25,11 +25,8 @@ bool is_module_present(const core::ModuleEntry& entry);
 // Counts a module once, however often it is loaded; entry may be null.
 void note_hooked_module(core::ModuleEntry* entry);
 std::size_t hooked_module_count();
-// Notes a late DLL whose allocations mlt does not see; entry is null when the list had no room.
-void note_untracked_dll(core::ModuleEntry* entry);
-// Late DLLs that link the CRT statically, each counted once.
-std::size_t untracked_static_dll_count();
-// Loads of DLLs that the list had no room for.
+// Notes a load of a late DLL that the list had no room for, so mlt does not see its allocations.
+void note_unlisted_dll();
 std::size_t unlisted_dll_count();
 
 // User DLLs whose global destructors have not run yet.

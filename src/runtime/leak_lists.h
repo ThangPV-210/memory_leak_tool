@@ -33,6 +33,8 @@ struct LeakLists {
     core::Aggregator crt;
     // A record may have outlived its block.
     bool has_missed_drop = false;
+    // Without one, every block goes to the first list.
+    bool has_static_modules = false;
 };
 
 // Closes the gate as ScanGate::close and ScanGate::close_in_hook do, but some time before the scan.
