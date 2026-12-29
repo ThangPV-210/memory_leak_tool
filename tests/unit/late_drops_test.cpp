@@ -150,11 +150,13 @@ TEST_F(LateDropLogTest, OpenEntryDoesNotHoldBackLaterOnes) {
     expect_block(fake_ptr(2), 40, 4);
 }
 
-TEST_F(LateDropLogTest, PassesHeapsOn) {
+TEST_F(LateDropLogTest, AddsABlockAndPassesHeapsOn) {
+    log.add_block(fake_ptr(1), 10, {99, 0, 1});
     log.add_heap(fake_ptr(2), LateDropState::heap_dying);
     log.add_heap(fake_ptr(3), LateDropState::heap_kept);
     log.apply(records, nullptr);
     log.apply(records, nullptr);
+    expect_block(fake_ptr(1), 10, 1);
     ASSERT_EQ(records.heaps.size(), 2u);
     EXPECT_EQ(records.heaps[0], std::make_pair(fake_ptr(2), LateDropState::heap_dying));
     EXPECT_EQ(records.heaps[1], std::make_pair(fake_ptr(3), LateDropState::heap_kept));
@@ -194,10 +196,14 @@ TEST_F(LateDropLogTest, RecordAtTheAddressOfABlockWithoutOneIsStillDropped) {
     track(fake_ptr(1), 10, 1);
     log.add_free(fake_ptr(1));
 
-    track(fake_ptr(2), 20, 2);
-    log.add_alloc(fake_ptr(3));
-    log.end_resize(*log.begin_resize(fake_ptr(2)), fake_ptr(3), 30);
-    log.add_free(fake_ptr(3));
+    log.add_alloc(fake_ptr(2));
+    log.add_block(fake_ptr(2), 20, {20, 0, 2});
+    log.add_free(fake_ptr(2));
+
+    track(fake_ptr(3), 30, 3);
+    log.add_alloc(fake_ptr(4));
+    log.end_resize(*log.begin_resize(fake_ptr(3)), fake_ptr(4), 40);
+    log.add_free(fake_ptr(4));
 
     log.apply(records, nullptr);
     EXPECT_TRUE(records.blocks.empty());

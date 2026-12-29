@@ -33,6 +33,18 @@ LateDrop* LateDropLog::begin_resize(const void* ptr) {
     return drop;
 }
 
+void LateDropLog::add_block(const void* ptr, std::size_t size, const AllocRecord& record) {
+    take_alloc(ptr);
+    LateDrop* const drop = claim();
+    if (drop == nullptr) {
+        return;
+    }
+    drop->ptr = ptr;
+    drop->size = size;
+    drop->record = record;
+    publish(*drop, LateDropState::tracked);
+}
+
 void LateDropLog::add_heap(const void* heap, LateDropState state) {
     LateDrop* const drop = claim();
     if (drop == nullptr) {

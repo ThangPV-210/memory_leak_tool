@@ -91,10 +91,11 @@ ResizedBlock begin_resize(const void* ptr) {
         return old_block;
     }
     if (untrack_block(ptr, &old_block.record)) {
+        // Before the hook is left, so a gate that closes now sees it.
+        ++slot->active_resizes;
         old_block.slot = slot;
-    } else {
-        leave_record_hook(*slot);
     }
+    leave_record_hook(*slot);
     return old_block;
 }
 
@@ -110,9 +111,17 @@ void end_resize(const ResizedBlock& old_block, const void* ptr, const void* move
     const core::AllocRecord& record = old_block.record;
     const void* const block = moved != nullptr ? moved : ptr;
     const std::size_t block_size = moved != nullptr ? size : record.size;
-    // Also once the gate has closed, since the exit waits for this call.
-    track_block(block, block_size, record.stack_id, record.kind, record.heap_id);
-    leave_record_hook(*old_block.slot);
+    // The gate may have closed during the real call.
+    HookSlot* const slot = try_enter_hook();
+    if (slot != nullptr || scan_waits_for_resizes) {
+        track_block(block, block_size, record.stack_id, record.kind, record.heap_id);
+    } else {
+        late_drops.add_block(block, block_size, record);
+    }
+    if (slot != nullptr) {
+        leave_record_hook(*slot);
+    }
+    --old_block.slot->active_resizes;
 }
 
 void note_resized_in_place(const void* ptr, std::size_t size) {

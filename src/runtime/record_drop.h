@@ -21,7 +21,7 @@ extern core::LateDropLog late_drops;
 
 struct ResizedBlock {
     core::AllocRecord record;
-    // Set when the block lost its record; the call counts as active until end_resize.
+    // Set when the block lost its record; counts the call in active_resizes until end_resize.
     HookSlot* slot;
     // Set when the gate was closed.
     core::LateDrop* late;

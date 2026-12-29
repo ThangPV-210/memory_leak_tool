@@ -205,7 +205,7 @@ bool collect_leaks(LeakLists& lists, SymbolSession* symbols, ScanGate gate) {
     if (gate != ScanGate::leave) {
         // Changes that threads log from here on are not applied: a moved block would lose its old
         // record, and its new one is never made.
-        close_exit_gate(gate == ScanGate::close_in_hook);
+        close_exit_gate_for_scan(gate == ScanGate::close_in_hook);
     }
     // Blocks whose stack is newer than this count were allocated during the report; skip them.
     const std::uint32_t limit = stack_count();

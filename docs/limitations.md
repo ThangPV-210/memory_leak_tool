@@ -42,17 +42,15 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
 - **Báo cáo in ra đúng lúc một thread khác đang đổi cỡ khối có thể thiếu khối đó**: mlt gỡ bản ghi trước khi gọi hàm
   thật và chỉ ghi lại sau khi hàm trả về. Điều này đúng với `realloc`, `_recalloc`, các hàm `_aligned_*` đổi cỡ và
   `HeapReAlloc`. Báo cáo lúc thoát của chương trình không có DLL người dùng không bị: mlt chờ các lời gọi đó xong, tối đa
-  1 giây, rồi mới đọc danh sách khối. `_expand` cũng không bị, vì khối không đổi địa chỉ. Các báo cáo sau vẫn có thể
-  thiếu khối:
+  1 giây, rồi mới đọc danh sách khối, kể cả khi DLL dưới `C:\Windows` là bên đổi cỡ.
+  `_expand` cũng không bị, vì khối không đổi địa chỉ. Các báo cáo sau vẫn có thể thiếu khối:
   - `mlt_report()` gọi giữa chừng;
   - báo cáo lúc thoát khi chương trình thoát bằng `ExitProcess`, `_exit`, `quick_exit`, khi exe không có object thoát, và
     khi báo cáo không có ký hiệu vì một trong các lý do ở mục
     [Theo dõi, báo cáo và lúc thoát](#theo-dõi-báo-cáo-và-lúc-thoát);
   - báo cáo lúc thoát khi exe `/MT` có DLL người dùng và một thread đang gọi `_aligned_realloc`. CRT tĩnh cấp khối mới rồi
     free khối cũ, mà khối cấp sau khi cửa chặn đóng thì không được ghi. Khi gọi liên tục trên một khối, 7 trên 60 lượt
-    thoát (Release) và 60 trên 60 lượt (Debug) thiếu khối đó;
-  - báo cáo lúc thoát khi DLL dưới `C:\Windows` đang đổi cỡ khối của chương trình bằng hàm khác `_expand`. Khi gọi
-    `realloc` liên tục, 2 trên 60 lượt (Release) và 1 trên 60 lượt (Debug) thiếu khối.
+    thoát (Release) và 60 trên 60 lượt (Debug) thiếu khối đó.
 
   Để báo cáo đủ, hãy dừng hoặc join các thread còn cấp phát trước khi gọi `mlt_report()` và trước khi thoát.
 - **`_aligned_realloc` trong module `/MT` có thể hiện thành hai khối** nếu báo cáo in ra đúng lúc một thread đang gọi nó: khối

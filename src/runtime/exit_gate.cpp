@@ -7,6 +7,7 @@ namespace mlt::runtime {
 HookSlot hook_slots[hook_slot_count];
 std::atomic<DWORD> exiting_thread_id{0};
 std::atomic<DWORD> record_gate_thread_id{0};
+std::atomic<bool> scan_waits_for_resizes{false};
 
 namespace {
 
@@ -20,6 +21,9 @@ int active_call_count() {
     int count = 0;
     for (const HookSlot& slot : hook_slots) {
         count += slot.active_calls + slot.active_record_calls;
+        if (scan_waits_for_resizes) {
+            count += slot.active_resizes;
+        }
     }
     return count;
 }
@@ -88,6 +92,11 @@ bool close_exit_gate(bool caller_in_hook) {
         Sleep(1);
     }
     return true;
+}
+
+void close_exit_gate_for_scan(bool caller_in_hook) {
+    scan_waits_for_resizes = true;
+    close_exit_gate(caller_in_hook);
 }
 
 bool close_record_gate(ULONGLONG deadline) {

@@ -14,6 +14,7 @@ enum class LateDropState : std::uint32_t {
     resizing,
     resized,
     resize_failed,
+    tracked,
     heap_dying,
     heap_destroyed,
     heap_kept,
@@ -54,6 +55,7 @@ public:
     // begin_resize returns null when the log is full.
     void add_free(const void* ptr);
     LateDrop* begin_resize(const void* ptr);
+    void add_block(const void* ptr, std::size_t size, const AllocRecord& record);
     // The state is heap_dying, heap_destroyed or heap_kept.
     void add_heap(const void* heap, LateDropState state);
     // A null new_ptr means that the resize failed and the old block lives on.
@@ -155,6 +157,9 @@ private:
                 }
                 return true;
             case LateDropState::resize_failed:
+                return true;
+            case LateDropState::tracked:
+                target.insert(drop.ptr, drop.size, drop.record);
                 return true;
             case LateDropState::heap_dying:
             case LateDropState::heap_destroyed:
