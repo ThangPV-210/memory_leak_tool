@@ -1,6 +1,7 @@
 #include <windows.h>
 
 #include "fixed_heap.h"
+#include "raw_export.h"
 #include "scenario.h"
 #include "windows_plugin.h"
 
@@ -52,8 +53,7 @@ void destroy_heap_with_blocks() {
 
 // Only the new blocks are left, one of each round.
 int main() {
-    real_destroy = reinterpret_cast<RtlDestroyHeapFn>(
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDestroyHeap"));
+    real_destroy = mlt::test::raw_export<RtlDestroyHeapFn>(L"ntdll.dll", "RtlDestroyHeap");
     windows_replace_rtl_destroy_heap(reinterpret_cast<void*>(&destroy_and_reuse));
     destroy_heap_with_blocks();
     destroys_second_heap = true;

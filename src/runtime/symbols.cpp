@@ -14,9 +14,11 @@
 
 #include "core/hash.h"
 #include "core/library_code.h"
+#include "core/module_list.h"
 #include "core/raw_allocator.h"
 #include "runtime/exit_gate.h"
 #include "runtime/iat_patch.h"
+#include "runtime/modules.h"
 #include "runtime/registry.h"
 #include "runtime/shutdown_lock.h"
 
@@ -28,7 +30,6 @@ constexpr DWORD max_path_length = 1024;
 constexpr ULONG max_symbol_name = 512;
 constexpr std::size_t string_chunk_size = 64 * 1024;
 constexpr std::size_t initial_cache_capacity = 1024;
-constexpr std::size_t max_seen_modules = 1024;
 constexpr int max_refresh_tries = 20;
 constexpr DWORD max_inlined_functions = 31;
 
@@ -40,15 +41,11 @@ struct DbgHelp {
     decltype(&SymFromAddrW) from_address;
     decltype(&SymGetLineFromAddrW64) line_from_address;
     decltype(&SymGetModuleInfoW64) module_info;
+    decltype(&SymUnloadModule64) unload_module;
     decltype(&SymAddrIncludeInlineTrace) inline_count;
     decltype(&SymQueryInlineTrace) inline_context;
     decltype(&SymFromInlineContextW) from_inline_context;
     decltype(&SymGetLineFromInlineContextW) line_from_inline_context;
-};
-
-struct ModuleRange {
-    std::uintptr_t base;
-    std::uintptr_t size;
 };
 
 struct CacheSlot {
@@ -85,12 +82,9 @@ DbgHelp dbghelp{};
 HANDLE symbol_process = nullptr;
 // Set while DbgHelp does not know every loaded module.
 std::optional<DWORD> symbol_error;
-HMODULE self_module = nullptr;
-// Modules load_module has seen.
-ModuleRange seen_modules[max_seen_modules];
-std::size_t seen_module_count = 0;
-wchar_t windows_dir[MAX_PATH];
-UINT windows_dir_length = 0;
+const core::ModuleEntry* self_entry = nullptr;
+// How many module swaps DbgHelp knows about.
+std::size_t seen_swap_count = 0;
 
 CacheSlot* cache = nullptr;
 std::size_t cache_capacity = 0;
@@ -125,6 +119,7 @@ bool load_dbghelp() {
            load_function(module, "SymFromAddrW", dbghelp.from_address) &&
            load_function(module, "SymGetLineFromAddrW64", dbghelp.line_from_address) &&
            load_function(module, "SymGetModuleInfoW64", dbghelp.module_info) &&
+           load_function(module, "SymUnloadModule64", dbghelp.unload_module) &&
            load_function(module, "SymAddrIncludeInlineTrace", dbghelp.inline_count) &&
            load_function(module, "SymQueryInlineTrace", dbghelp.inline_context) &&
            load_function(module, "SymFromInlineContextW", dbghelp.from_inline_context) &&
@@ -133,13 +128,8 @@ bool load_dbghelp() {
 
 void init_symbols() {
     init_attempted = true;
-    windows_dir_length = GetSystemWindowsDirectoryW(windows_dir, MAX_PATH);
-    if (windows_dir_length >= MAX_PATH) {
-        windows_dir_length = 0;
-    }
-    GetModuleHandleExW(
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        reinterpret_cast<LPCWSTR>(&init_symbols), &self_module);
+    self_entry = module_list().find_loaded(reinterpret_cast<std::uintptr_t>(&init_symbols));
+    seen_swap_count = module_list().swap_count();
     if (!load_dbghelp()) {
         symbol_error = GetLastError();
         return;
@@ -200,13 +190,6 @@ const char* store_wide(const wchar_t* text, std::size_t length) {
     return store_string({utf8, utf8_length > 0 ? static_cast<std::size_t>(utf8_length) : 0});
 }
 
-bool is_windows_path(const wchar_t* path, DWORD length) {
-    return windows_dir_length != 0 && length > windows_dir_length &&
-           path[windows_dir_length] == L'\\' &&
-           CompareStringOrdinal(path, static_cast<int>(windows_dir_length), windows_dir,
-                                static_cast<int>(windows_dir_length), TRUE) == CSTR_EQUAL;
-}
-
 const char* store_name(const SYMBOL_INFOW& symbol) {
     const ULONG length = symbol.NameLen < max_symbol_name ? symbol.NameLen : max_symbol_name - 1;
     return store_wide(symbol.Name, length);
@@ -232,14 +215,6 @@ void resolve_symbol(std::uintptr_t address, ResolvedFrame& frame) {
     }
 }
 
-HMODULE module_at(std::uintptr_t address) {
-    HMODULE module = nullptr;
-    const DWORD flags =
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
-    return GetModuleHandleExW(flags, reinterpret_cast<LPCWSTR>(address), &module) ? module
-                                                                                  : nullptr;
-}
-
 // Copies, since another thread may unload the module meanwhile.
 bool read_image_headers(HMODULE module, IMAGE_NT_HEADERS& headers) {
     const HANDLE process = GetCurrentProcess();
@@ -251,12 +226,15 @@ bool read_image_headers(HMODULE module, IMAGE_NT_HEADERS& headers) {
 }
 
 // Also false when another DLL has taken the address range since the PDB was loaded.
-bool has_loaded_pdb(HMODULE module, const wchar_t* path) {
+bool has_loaded_pdb(HMODULE module) {
+    wchar_t path[max_path_length];
+    const DWORD path_length = GetModuleFileNameW(module, path, max_path_length);
     IMAGEHLP_MODULEW64 info{};
     info.SizeOfStruct = sizeof(info);
     const auto base = reinterpret_cast<std::uintptr_t>(module);
     IMAGE_NT_HEADERS headers{};
-    return dbghelp.module_info(symbol_process, base, &info) && info.SymType != SymDeferred &&
+    return path_length != 0 && path_length < max_path_length &&
+           dbghelp.module_info(symbol_process, base, &info) && info.SymType != SymDeferred &&
            read_image_headers(module, headers) && info.BaseOfImage == base &&
            info.ImageSize == headers.OptionalHeader.SizeOfImage &&
            info.TimeDateStamp == headers.FileHeader.TimeDateStamp &&
@@ -304,32 +282,60 @@ std::uint32_t resolve_code(std::uintptr_t address, core::CodeFrame* code) {
     return count;
 }
 
-ResolvedFrame resolve_uncached(std::uintptr_t address, bool use_dbghelp) {
-    ResolvedFrame frame{"", "", "", 0, address, false};
-    const HMODULE module = module_at(address);
-    wchar_t path[max_path_length];
-    DWORD path_length = 0;
-    if (module != nullptr) {
-        path_length = GetModuleFileNameW(module, path, max_path_length);
+// DbgHelp keeps the symbols of a DLL after another one took its addresses.
+void forget_replaced_modules() {
+    const core::ModuleList& modules = module_list();
+    const std::size_t swap_count = modules.swap_count();
+    if (swap_count == seen_swap_count) {
+        return;
     }
-    if (path_length == 0 || path_length >= max_path_length) {
-        return frame;
-    }
-    DWORD name_start = 0;
-    for (DWORD index = 0; index < path_length; ++index) {
-        if (path[index] == L'\\' || path[index] == L'/') {
-            name_start = index + 1;
+    for (std::size_t index = 0; index < modules.size(); ++index) {
+        core::ModuleEntry& entry = modules.at(index);
+        if (entry.shares_addresses) {
+            dbghelp.unload_module(symbol_process, entry.identity.base);
+            entry.has_loaded_symbols = false;
         }
     }
-    const std::wstring_view module_name(path + name_start, path_length - name_start);
-    frame.module_name = store_wide(module_name.data(), module_name.size());
-    frame.offset = address - reinterpret_cast<std::uintptr_t>(module);
+    seen_swap_count = swap_count;
+}
+
+// False while DbgHelp may still have the symbols of another DLL at these addresses.
+bool has_current_symbols(const core::ModuleEntry& module) {
+    return !module.shares_addresses || module_list().swap_count() == seen_swap_count;
+}
+
+// False for a DLL that loaded after DbgHelp listed the modules, or whose addresses it may still
+// give to another one.
+bool is_known_to_dbghelp(const core::ModuleEntry& module) {
+    IMAGEHLP_MODULEW64 info{};
+    info.SizeOfStruct = sizeof(info);
+    return symbol_process != nullptr && module.is_loaded && has_current_symbols(module) &&
+           dbghelp.module_info(symbol_process, module.identity.base, &info);
+}
+
+// Also false when DbgHelp would have to load a DLL.
+bool can_look_up(const core::ModuleEntry& module) {
+    return is_known_to_dbghelp(module) &&
+           (!loading_stopped || has_loaded_pdb(reinterpret_cast<HMODULE>(module.identity.base)));
+}
+
+ResolvedFrame resolve_uncached(const void* tagged_frame, core::ModuleEntry* module,
+                               bool use_dbghelp) {
+    const std::uintptr_t address = core::address_of(tagged_frame);
+    ResolvedFrame frame{"", "", "", 0, address, false};
+    if (module == nullptr) {
+        return frame;
+    }
+    const std::string_view name = core::file_name_of(module->path);
+    frame.module_name = store_string(name);
+    frame.offset = address - module->identity.base;
     // Library modules skip DbgHelp, so system PDBs are never loaded or downloaded.
-    frame.is_library = module == self_module || is_windows_path(path, path_length) ||
-                       core::is_crt_module_name(module_name);
-    if (use_dbghelp && !frame.is_library && symbol_process != nullptr &&
-        (!loading_stopped || has_loaded_pdb(module, path))) {
-        resolve_symbol(address, frame);
+    frame.is_library = module == self_entry || module->is_system || core::is_crt_module_name(name);
+    if (use_dbghelp && !frame.is_library && symbol_process != nullptr && module->is_loaded) {
+        module->lookup_skipped = !is_known_to_dbghelp(*module);
+        if (can_look_up(*module)) {
+            resolve_symbol(address, frame);
+        }
     }
     return frame;
 }
@@ -369,8 +375,11 @@ void cache_frame(std::uintptr_t address, const ResolvedFrame& frame) {
     if ((cache_size + 1) * 2 > cache_capacity && !grow_cache()) {
         return;
     }
-    *probe(cache, cache_capacity, address) = {address, frame, nullptr, 0};
-    ++cache_size;
+    CacheSlot* const slot = probe(cache, cache_capacity, address);
+    if (slot->address == 0) {
+        *slot = {address, frame, nullptr, 0};
+        ++cache_size;
+    }
 }
 
 }  // namespace
@@ -391,6 +400,7 @@ SymbolSession::SymbolSession(bool cache_only, SymbolWait wait)
         init_symbols();
     }
     if (symbol_process != nullptr && !loading_stopped) {
+        forget_replaced_modules();
         refresh_modules();
     }
 }
@@ -411,10 +421,25 @@ ResolvedFrame SymbolSession::resolve(const void* frame) {
             return cached->frame;
         }
     }
-    const ResolvedFrame resolved = resolve_uncached(address, !cache_only_);
-    // After an error, a later session may still find the name.
-    if (!cache_only_ && (!symbol_error || resolved.is_library || *resolved.function != '\0')) {
-        cache_frame(address, resolved);
+    return look_up(frame);
+}
+
+ResolvedFrame SymbolSession::look_up(const void* frame) {
+    core::ModuleEntry* const module = module_list().find_module(frame);
+    const ResolvedFrame resolved = resolve_uncached(frame, module, !cache_only_);
+    const bool is_found = resolved.is_library || *resolved.function != '\0';
+    if (module == nullptr || !module->is_loaded) {
+        return resolved;
+    }
+    // Without DbgHelp another line of the report tells why.
+    if (!is_found && symbol_process != nullptr && !symbol_error &&
+        (module->lookup_skipped || !has_current_symbols(*module))) {
+        skipped_dll_ = true;
+        return resolved;
+    }
+    // A DLL that comes back can be asked again, and so can any frame after an error.
+    if (!cache_only_ && (!symbol_error || is_found)) {
+        cache_frame(reinterpret_cast<std::uintptr_t>(frame), resolved);
     }
     return resolved;
 }
@@ -427,11 +452,13 @@ FrameCode SymbolSession::code_at(const void* frame) {
     if (cached == nullptr || cached->address != address) {
         return {nullptr, 0};
     }
-    if (cached->code != nullptr || cache_only_ || *resolved.function == '\0') {
+    const core::ModuleEntry* const module = module_list().find_module(frame);
+    if (cached->code != nullptr || cache_only_ || *resolved.function == '\0' || module == nullptr ||
+        !can_look_up(*module)) {
         return {cached->code, cached->code_count};
     }
     core::CodeFrame code[max_inlined_functions + 1];
-    const std::uint32_t count = resolve_code(address, code);
+    const std::uint32_t count = resolve_code(core::address_of(frame), code);
     const core::RawAllocator allocator = heap_allocator();
     auto* const kept = static_cast<core::CodeFrame*>(
         core::allocate_zeroed(allocator, count + std::size_t{1}, sizeof(core::CodeFrame)));
@@ -445,33 +472,24 @@ FrameCode SymbolSession::code_at(const void* frame) {
 }
 
 bool SymbolSession::has_pdb(core::ModuleEntry& module) {
-    if (!cache_only_ && symbol_process != nullptr) {
-        load_module(reinterpret_cast<const void*>(module.base + 1));
+    if (!cache_only_ && symbol_process != nullptr && module.is_loaded &&
+        has_current_symbols(module)) {
+        load_module(core::make_frame(module.identity.base + 1, module.generation));
         IMAGEHLP_MODULEW64 info{};
         info.SizeOfStruct = sizeof(info);
-        module.has_pdb = dbghelp.module_info(symbol_process, module.base, &info) &&
+        module.has_pdb = dbghelp.module_info(symbol_process, module.identity.base, &info) &&
                          info.SymType == SymPdb && !info.PdbUnmatched && info.LineNumbers;
     }
     return module.has_pdb;
 }
 
 void SymbolSession::load_module(const void* frame) {
-    const auto address = reinterpret_cast<std::uintptr_t>(frame);
-    for (std::size_t index = 0; index < seen_module_count; ++index) {
-        if (address - seen_modules[index].base < seen_modules[index].size) {
-            return;
-        }
+    core::ModuleEntry* const module = module_list().find_module(frame);
+    if (module != nullptr && module->is_loaded && !module->has_loaded_symbols) {
+        // A cached frame would leave the PDB unloaded.
+        look_up(frame);
+        module->has_loaded_symbols = !module->lookup_skipped;
     }
-    const HMODULE module = module_at(address);
-    IMAGE_NT_HEADERS headers{};
-    if (module == nullptr || !read_image_headers(module, headers)) {
-        return;
-    }
-    if (seen_module_count < max_seen_modules) {
-        seen_modules[seen_module_count++] = {reinterpret_cast<std::uintptr_t>(module),
-                                             headers.OptionalHeader.SizeOfImage};
-    }
-    resolve(frame);
 }
 
 void SymbolSession::stop_loading() {

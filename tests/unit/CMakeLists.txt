@@ -17,6 +17,7 @@ add_executable(mlt_unit_tests
   late_drops_test.cpp
   library_code_test.cpp
   loaded_modules_test.cpp
+  module_identity_test.cpp
   module_list_test.cpp
   option_parser_test.cpp
   pipe_write_test.cpp
@@ -28,6 +29,7 @@ add_executable(mlt_unit_tests
   stack_totals_test.cpp
   stack_walk_test.cpp
   static_crt_test.cpp
+  static_modules_test.cpp
   stats_test.cpp
   stub_patch_test.cpp
   symbolizer_test.cpp
@@ -37,8 +39,10 @@ add_executable(mlt_unit_tests
   watch_report_test.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/capture.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/heap_ids.cpp
+  ${PROJECT_SOURCE_DIR}/src/runtime/modules.cpp
   ${PROJECT_SOURCE_DIR}/src/runtime/record_drop.cpp
-  ${PROJECT_SOURCE_DIR}/src/runtime/registry.cpp)
+  ${PROJECT_SOURCE_DIR}/src/runtime/registry.cpp
+  ${PROJECT_SOURCE_DIR}/src/runtime/static_modules.cpp)
 target_compile_definitions(mlt_unit_tests PRIVATE MLT_EXPECTED_VERSION="${PROJECT_VERSION}")
 target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_exit_gate mlt_iat_patch
   mlt_loaded_modules mlt_pipe_write mlt_report_snapshot mlt_stack_walk mlt_stub_patch mlt_watch_core
@@ -48,7 +52,8 @@ target_link_libraries(mlt_unit_tests PRIVATE mlt_unit_asm mlt_core mlt_exit_gate
 foreach(plugin small_frame_plugin large_frame_plugin)
   add_library(${plugin} SHARED reused_address_plugin.cpp)
   target_link_libraries(${plugin} PRIVATE mlt_compile_options)
-  target_link_options(${plugin} PRIVATE /BASE:0x250000000 /DYNAMICBASE:NO /INCREMENTAL:NO)
+  target_link_options(${plugin} PRIVATE /BASE:0x250000000 /DYNAMICBASE:NO /INCREMENTAL:NO
+    $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
   add_dependencies(mlt_unit_tests ${plugin})
 endforeach()
 # symbolizer_test reads the PDBs of these in Release too.

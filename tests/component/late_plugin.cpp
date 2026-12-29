@@ -16,7 +16,7 @@ std::size_t array_offset = 0;
 
 }  // namespace
 
-// Loaded after mlt.dll, so mlt sees none of these calls.
+// Loaded after mlt.dll; mlt sees these calls unless the scenario keeps it from patching.
 LATE_PLUGIN_API void* late_malloc() { return std::malloc(24); }
 LATE_PLUGIN_API void* late_new() { return ::operator new(24); }
 LATE_PLUGIN_API void* late_new_array() { return ::operator new[](24); }
@@ -28,4 +28,8 @@ LATE_PLUGIN_API void late_aligned_delete(void* block) {
     // The next array then starts right after the cookie of this block if it reuses the memory.
     array_offset = (0 - reinterpret_cast<std::uintptr_t>(block) - cookie_size) % array_alignment;
     ::operator delete(block, std::align_val_t{32});
+}
+LATE_PLUGIN_API void late_leak() {
+    static void* volatile kept_block = nullptr;
+    kept_block = std::malloc(56);
 }

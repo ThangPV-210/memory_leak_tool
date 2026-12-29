@@ -9,6 +9,7 @@
 #include <new>
 
 #include "core/stack_depot.h"
+#include "runtime/modules.h"
 #include "runtime/registry.h"
 #include "runtime/shutdown_lock.h"
 #include "runtime/stack_walk.h"
@@ -71,6 +72,12 @@ WalkedStack walk_and_store(const void* caller) {
         return {core::invalid_stack_id, false};
     }
     const std::uint16_t* const walked_steps = steps[0] != 0 ? steps + first : nullptr;
+    const core::ModuleList& modules = module_list();
+    if (modules.needs_tags()) {
+        for (std::uint32_t index = first; index < first + depth; ++index) {
+            frames[index] = modules.tag_frame(frames[index]);
+        }
+    }
     // Almost every stack is known already, so most calls never take the lock.
     std::uint32_t stack_id = depot->find(frames + first, depth);
     if (stack_id == core::invalid_stack_id) {
@@ -142,6 +149,11 @@ __declspec(noinline) std::uint32_t capture_stack(const void* caller) {
         recent_stack->store(std::uint64_t{generation} << 32 | walked.id, std::memory_order_relaxed);
     }
     return walked.id;
+}
+
+const void* tag_frame(const void* frame) {
+    const core::ModuleList& modules = module_list();
+    return modules.needs_tags() ? modules.tag_frame(frame) : frame;
 }
 
 std::uint32_t stack_count() { return depot == nullptr ? 0 : depot->size(); }

@@ -12,6 +12,9 @@ bool init_capture(HMODULE self_module, std::uint32_t stack_depth);
 // The stack starts at caller, a return address, when it is among the frames.
 std::uint32_t capture_stack(const void* caller = nullptr);
 
+// Gives a return address the module generation that captured frames carry.
+const void* tag_frame(const void* frame);
+
 std::uint32_t stack_count();
 // Copies at most capacity frames of an interned stack and returns how many were copied.
 std::uint32_t copy_stack(std::uint32_t stack_id, const void** frames, std::uint32_t capacity);

@@ -43,6 +43,8 @@ public:
     bool is_open() const { return is_open_; }
     // The Windows error that left DbgHelp without some modules, or without all of them.
     std::optional<std::uint32_t> error() const;
+    // True once a frame had no lookup, because its DLL loaded after DbgHelp listed the modules.
+    bool skipped_dll() const { return skipped_dll_; }
     ResolvedFrame resolve(const void* frame);
     FrameCode code_at(const void* frame);
     // True when the PDB made with the module is loaded, with its private symbols.
@@ -53,8 +55,12 @@ public:
     void stop_loading();
 
 private:
+    // Asks DbgHelp even for a cached frame, then caches it.
+    ResolvedFrame look_up(const void* frame);
+
     bool is_open_;
     bool cache_only_;
+    bool skipped_dll_ = false;
 };
 
 // Loads the DLLs DbgHelp needs before another thread can hold a CRT lock that they wait for.

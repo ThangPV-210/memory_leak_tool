@@ -14,6 +14,7 @@
 #include "core/watch_reader.h"
 #include "first_scan.h"
 #include "run_again.h"
+#include "symbolizer.h"
 #include "watched_program.h"
 
 // Usage: MODE PROGRAM [ARGUMENTS]. Stands in for mlt_watch and checks what mlt.dll sends.
@@ -33,6 +34,8 @@ constexpr std::uint64_t scan_interval_ms = 100;
 constexpr std::uint64_t shortest_interval_ms = 1;
 // Longer than any test, so the thread sleeps all the time.
 constexpr std::uint64_t idle_interval_ms = 600'000;
+// Leaves watch_replaced_dll the time to replace its plugin before the first scan.
+constexpr std::uint64_t late_scan_interval_ms = 1000;
 constexpr std::size_t least_full_pipe_size = 60 * 1024;
 constexpr DWORD longest_wait_ms = 30'000;
 constexpr int longest_try_count = 20;
@@ -172,6 +175,25 @@ void check_locked_shard(const Recording& recording) {
               recording.stats.begin(), recording.stats.end(),
               [](const WatchStats& stats) { return skipped_count(stats.skipped_shards) == 1; }),
           "stats say it too");
+}
+
+// Both leaks have the same address in their stacks, but the first DLL was never sent.
+void check_replaced_dll(const Recording& recording) {
+    mlt::watch::Symbolizer symbolizer(GetCurrentProcess());
+    std::map<std::uint64_t, std::string> first_frames;
+    for (const WatchScan& scan : recording.scans) {
+        symbolizer.add_scan(scan);
+        for (const mlt::core::WatchGroup& group : scan.groups) {
+            const std::vector<mlt::watch::SourceFrame> frames = symbolizer.resolve(group.stack_id);
+            first_frames[group.bytes] = frames.empty() ? "" : frames.front().text;
+        }
+    }
+    std::fprintf(stderr, "first DLL: %s\nsecond DLL: %s\n", first_frames[24].c_str(),
+                 first_frames[40].c_str());
+    check(first_frames[24].compare(0, 7, "0x7ff61") == 0,
+          "the leak of the first DLL keeps its bare address");
+    check(first_frames[40].find("leak_in_second") != std::string::npos,
+          "the leak of the second DLL has its name");
 }
 
 void check_missing_memory(const Recording& recording) {
@@ -318,8 +340,10 @@ int wmain(int argc, wchar_t** argv) {
     WatchedProgram program;
     const bool is_stuck = mode == L"reader_stuck" || mode == L"stop_writing";
     const bool is_idle = mode == L"idle" || mode == L"stop_suspended";
+    const bool is_late = mode == L"replaced_dll";
     const DWORD error = program.start(command_line, is_stuck  ? shortest_interval_ms
                                                     : is_idle ? idle_interval_ms
+                                                    : is_late ? late_scan_interval_ms
                                                               : scan_interval_ms);
     if (error != 0) {
         std::fprintf(stderr, "HOST FAIL: cannot start the program, error %lu\n", error);
@@ -329,6 +353,8 @@ int wmain(int argc, wchar_t** argv) {
         wchar_t path[1024];
         GetFullPathNameW(argv[2], static_cast<DWORD>(std::size(path)), path, nullptr);
         check_growing_scans(record(program), path);
+    } else if (is_late) {
+        check_replaced_dll(record(program));
     } else if (mode == L"locked_shard") {
         check_locked_shard(record(program));
     } else if (mode == L"idle") {

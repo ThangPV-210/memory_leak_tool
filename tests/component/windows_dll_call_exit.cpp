@@ -3,6 +3,7 @@
 #include <iterator>
 
 #include "late_user.h"
+#include "raw_export.h"
 #include "scenario.h"
 #include "windows_plugin.h"
 
@@ -65,8 +66,7 @@ void run_on_exiting_thread() { mlt_report(); }
 // The exit gate closes with one thread inside HeapDestroy and one inside HeapReAlloc.
 int main() {
     plugin_leak_block();
-    real_destroy = reinterpret_cast<RtlDestroyHeapFn>(
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDestroyHeap"));
+    real_destroy = mlt::test::raw_export<RtlDestroyHeapFn>(L"ntdll.dll", "RtlDestroyHeap");
     windows_replace_rtl_destroy_heap(reinterpret_cast<void*>(&destroy_past_gate));
     AddVectoredExceptionHandler(1, &wait_for_gate_in_realloc);
     for (int index = 0; index < 2; ++index) {

@@ -78,6 +78,7 @@ using IsValidPointerFn = int(__cdecl*)(const void*);
 using ExecuteOnexitFn = int(__cdecl*)(_onexit_table_t*);
 using InittermFn = void(__cdecl*)(_PVFV*, _PVFV*);
 using ExitFn = void(__cdecl*)(int);
+using GetProcAddressFn = FARPROC(WINAPI*)(HMODULE, LPCSTR);
 using ExitProcessFn = void(WINAPI*)(UINT);
 
 // One hook set per CRT, so every block goes back to the heap it came from.
@@ -85,11 +86,15 @@ constexpr const wchar_t* crt_module_names[] = {L"ucrtbase.dll", L"ucrtbased.dll"
 constexpr std::size_t crt_count = std::size(crt_module_names);
 constexpr std::size_t hooks_per_crt = 42;
 constexpr std::size_t max_crt_replacements = crt_count * hooks_per_crt;
-// ExitProcess is the one that belongs to neither group.
-constexpr std::size_t max_replacements = max_crt_replacements + max_heap_replacements + 1;
+// Each exports GetProcAddress and ExitProcess of its own.
+constexpr const wchar_t* win32_module_names[] = {L"kernel32.dll", L"kernelbase.dll"};
+constexpr std::size_t win32_module_count = std::size(win32_module_names);
+// Two GetProcAddress hooks, one per hook set, and one of ExitProcess.
+constexpr std::size_t max_win32_replacements = win32_module_count * 3;
+constexpr std::size_t max_replacements =
+    max_crt_replacements + max_heap_replacements + max_win32_replacements;
 constexpr std::size_t record_drops_per_crt = 8;
 constexpr std::size_t max_record_drops = crt_count * record_drops_per_crt + max_heap_record_drops;
-constexpr std::size_t max_patched_slots = 1024;
 constexpr DWORD max_path_length = 1024;
 // UTF-8 takes at most 3 bytes per UTF-16 unit.
 constexpr std::size_t utf8_path_capacity = max_path_length * 3;
@@ -144,26 +149,35 @@ struct CrtFunctions {
     InittermFn initterm;
 };
 
+// Written once per CRT, before its first hook is in a table.
 CrtFunctions real_crt[crt_count];
-ExitProcessFn real_exit_process = nullptr;
+HMODULE crt_modules[crt_count];
+GetProcAddressFn real_get_proc_address[win32_module_count];
+ExitProcessFn real_exit_process[win32_module_count];
+std::atomic<bool> crt_claimed[crt_count];
 
-// Everything below is only touched under patch_lock.
-SRWLOCK patch_lock = SRWLOCK_INIT;
-Replacement replacements[max_replacements];
-std::size_t replacement_count = 0;
-// How many come before the HeapAlloc hooks, which not every module gets.
-std::size_t shared_replacement_count = 0;
+// Append-only, as a CRT may load late; readers need no lock.
+template <std::size_t capacity>
+struct GrowingHookTable {
+    Replacement entries[capacity];
+    std::atomic<std::size_t> count{0};
+
+    HookTable view(bool hooks_heap_alloc = true, bool is_exe = false) const {
+        return {entries, count.load(std::memory_order_acquire), hooks_heap_alloc, is_exe};
+    }
+};
+
+// Taken by the writers of the tables. Its owner calls nothing that may need the loader.
+SRWLOCK table_lock = SRWLOCK_INIT;
+GrowingHookTable<max_replacements> replacements;
 // The same hooks for modules with a static CRT, except that the heap ones never hold a thread.
-Replacement static_crt_replacements[max_replacements + max_closing_crt_hooks];
-std::size_t static_crt_replacement_count = 0;
-// With the hooks at the end that only the exe gets.
-std::size_t static_crt_exe_replacement_count = 0;
+GrowingHookTable<max_replacements + max_closing_crt_hooks> static_crt_replacements;
 // The hooks of Windows DLLs, which only keep the records right.
-Replacement record_drops[max_record_drops];
-std::size_t record_drop_count = 0;
-std::size_t patched_slot_count = 0;
+GrowingHookTable<max_record_drops> record_drops;
 
 // Written once, before any DLL notification.
+HMODULE mlt_module = nullptr;
+bool hooks_system_modules = false;
 wchar_t windows_dir[MAX_PATH];
 UINT windows_dir_length = 0;
 // Never cleared: such a DLL may have freed tracked blocks before it was unloaded.
@@ -171,7 +185,7 @@ std::atomic<bool> unhooked_dll_seen{false};
 
 // The table lives in the image of the DLL whose atexit entries just ran.
 void finish_pending(const _onexit_table_t* table) {
-    if (finish_pending_dll(table)) {
+    if (finish_pending_dll(table) && pending_dll_count() == 0) {
         on_dll_destructors_done();
     }
 }
@@ -463,9 +477,10 @@ template <std::size_t crt, ExitFn CrtFunctions::* end_process>
     (real_crt[crt].*end_process)(status);
 }
 
+template <std::size_t provider>
 [[noreturn]] void WINAPI hooked_exit_process(UINT status) {
     prepare_end_hook();
-    real_exit_process(status);
+    real_exit_process[provider](status);
 }
 
 // Pass-through while blocks keep the CRT's own layout.
@@ -509,6 +524,21 @@ void* resize_moving_record(void* ptr, std::size_t size, bool frees, Resize&& rea
         end_resize(old_block, ptr, moved, size);
     }
     return moved;
+}
+
+// Compares addresses, so names, ordinals and forwarded exports are all covered.
+template <std::size_t provider, auto& table, bool hooks_heap_alloc>
+FARPROC WINAPI hooked_get_proc_address(HMODULE module, LPCSTR name) {
+    const FARPROC function = real_get_proc_address[provider](module, name);
+    const Replacement* const entry =
+        find_original(table.view(hooks_heap_alloc), reinterpret_cast<const void*>(function));
+    // Only the CRT itself runs the atexit table and closes its heap, and it does so through its
+    // imports.
+    // A program may start ExitProcess in another process to end it.
+    return entry == nullptr || entry->kind == HookKind::onexit ||
+                   entry->kind == HookKind::closing_crt || entry->kind == HookKind::exit_process
+               ? function
+               : reinterpret_cast<FARPROC>(entry->hook);
 }
 
 template <std::size_t crt>
@@ -562,20 +592,31 @@ Replacement make_replacement(Function original, std::common_type_t<Function> hoo
 }
 
 // Skips exports the module lacks, such as _free_dbg in the release CRT.
-template <std::size_t count, std::size_t capacity>
-void add_replacements(const Replacement (&entries)[count], Replacement (&table)[capacity],
-                      std::size_t& table_count) {
-    for (const Replacement& entry : entries) {
-        if (entry.original != nullptr && table_count < capacity) {
-            table[table_count++] = entry;
+template <std::size_t capacity>
+void add_replacements(const Replacement* entries, std::size_t count,
+                      GrowingHookTable<capacity>& table) {
+    AcquireSRWLockExclusive(&table_lock);
+    std::size_t table_count = table.count.load(std::memory_order_relaxed);
+    for (std::size_t index = 0; index < count && table_count < capacity; ++index) {
+        if (entries[index].original != nullptr) {
+            table.entries[table_count++] = entries[index];
         }
     }
+    table.count.store(table_count, std::memory_order_release);
+    ReleaseSRWLockExclusive(&table_lock);
+}
+
+// The tables never forget a CRT, so it must stay loaded.
+bool pin_module(HMODULE module) {
+    HMODULE pinned = nullptr;
+    return GetModuleHandleExW(
+               GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+               reinterpret_cast<LPCWSTR>(module), &pinned) != FALSE;
 }
 
 template <std::size_t crt>
-void resolve_crt() {
-    const HMODULE module = GetModuleHandleW(crt_module_names[crt]);
-    if (module == nullptr) {
+void resolve_crt(HMODULE module) {
+    if (module == nullptr || crt_claimed[crt].exchange(true) || !pin_module(module)) {
         return;
     }
     CrtFunctions& real = real_crt[crt];
@@ -592,6 +633,7 @@ void resolve_crt() {
         real.msize == nullptr) {
         return;
     }
+    crt_modules[crt] = module;
     // Debug CRT only; the debug operator delete frees through it.
     real.free_dbg = find_export<FreeDbgFn>(module, "_free_dbg");
     real.is_valid_pointer = find_export<IsValidPointerFn>(module, "_CrtIsValidHeapPointer");
@@ -723,7 +765,8 @@ void resolve_crt() {
                          CrtHook::malloc),
     };
     static_assert(std::extent_v<decltype(crt_replacements)> == hooks_per_crt);
-    add_replacements(crt_replacements, replacements, replacement_count);
+    add_replacements(crt_replacements, std::size(crt_replacements), replacements);
+    add_replacements(crt_replacements, std::size(crt_replacements), static_crt_replacements);
     const Replacement crt_record_drops[] = {
         make_replacement(real.realloc, &realloc_moving_record<crt>, CrtHook::realloc),
         make_replacement(real.free, &free_dropping_record<crt>, CrtHook::free),
@@ -737,45 +780,62 @@ void resolve_crt() {
         make_replacement(real.realloc_dbg, &realloc_dbg_moving_record<crt>, CrtHook::realloc),
     };
     static_assert(std::extent_v<decltype(crt_record_drops)> == record_drops_per_crt);
-    add_replacements(crt_record_drops, record_drops, record_drop_count);
+    add_replacements(crt_record_drops, std::size(crt_record_drops), record_drops);
 }
 
 template <std::size_t... crt>
-void resolve_crts(std::index_sequence<crt...>) {
-    replacement_count = 0;
-    record_drop_count = 0;
-    (resolve_crt<crt>(), ...);
-    real_exit_process =
-        find_export<ExitProcessFn>(GetModuleHandleW(L"kernel32.dll"), "ExitProcess");
-    const Replacement end_replacement[] = {
-        make_replacement(real_exit_process, &hooked_exit_process, CrtHook::process_end)};
-    add_replacements(end_replacement, replacements, replacement_count);
+void resolve_loaded_crts(std::index_sequence<crt...>) {
+    (resolve_crt<crt>(GetModuleHandleW(crt_module_names[crt])), ...);
+}
+
+bool is_same_name(std::wstring_view left, std::wstring_view right) {
+    return CompareStringOrdinal(left.data(), static_cast<int>(left.size()), right.data(),
+                                static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
+}
+
+template <std::size_t... crt>
+void resolve_late_crt(HMODULE module, std::wstring_view name, std::index_sequence<crt...>) {
+    (resolve_crt<crt>(is_same_name(name, crt_module_names[crt]) ? module : nullptr), ...);
 }
 
 void add_heap_replacements() {
     Replacement heap_replacements[max_heap_replacements];
-    std::size_t release_count = 0;
-    const std::size_t count = resolve_heap_hooks(heap_replacements, release_count, GateMode::hold);
-    Replacement passing_replacements[max_heap_replacements];
-    resolve_heap_hooks(passing_replacements, release_count, GateMode::pass);
-    shared_replacement_count = replacement_count + release_count;
-    std::copy_n(replacements, replacement_count, static_crt_replacements);
-    for (std::size_t index = 0; index < count; ++index) {
-        static_crt_replacements[replacement_count] = passing_replacements[index];
-        replacements[replacement_count++] = heap_replacements[index];
-    }
+    std::size_t count = resolve_heap_hooks(heap_replacements, GateMode::hold);
+    add_replacements(heap_replacements, count, replacements);
+    count = resolve_heap_hooks(heap_replacements, GateMode::pass);
+    add_replacements(heap_replacements, count, static_crt_replacements);
     Replacement closing_crt_hooks[max_closing_crt_hooks];
-    std::size_t closing_dll_count = 0;
-    const std::size_t closing_count =
-        resolve_closing_crt_hooks(closing_crt_hooks, closing_dll_count);
-    std::copy_n(closing_crt_hooks, closing_count, static_crt_replacements + replacement_count);
-    static_crt_replacement_count = replacement_count + closing_dll_count;
-    static_crt_exe_replacement_count = replacement_count + closing_count;
+    count = resolve_closing_crt_hooks(closing_crt_hooks);
+    add_replacements(closing_crt_hooks, count, static_crt_replacements);
     Replacement heap_record_drops[max_heap_record_drops];
     const std::size_t drop_count = resolve_heap_record_drops(heap_record_drops);
-    for (std::size_t index = 0; index < drop_count; ++index) {
-        record_drops[record_drop_count++] = heap_record_drops[index];
-    }
+    add_replacements(heap_record_drops, drop_count, record_drops);
+}
+
+template <std::size_t... provider>
+void resolve_win32_functions(std::index_sequence<provider...>) {
+    ((real_get_proc_address[provider] = find_export<GetProcAddressFn>(
+          GetModuleHandleW(win32_module_names[provider]), "GetProcAddress")),
+     ...);
+    ((real_exit_process[provider] = find_export<ExitProcessFn>(
+          GetModuleHandleW(win32_module_names[provider]), "ExitProcess")),
+     ...);
+}
+
+template <auto& table, std::size_t... provider>
+void add_win32_replacements(std::index_sequence<provider...>) {
+    const Replacement entries[] = {
+        Replacement{reinterpret_cast<void*>(real_get_proc_address[provider]),
+                    reinterpret_cast<void*>(&hooked_get_proc_address<provider, table, true>),
+                    HookKind::get_proc_address}...,
+        Replacement{reinterpret_cast<void*>(real_get_proc_address[provider]),
+                    reinterpret_cast<void*>(&hooked_get_proc_address<provider, table, false>),
+                    HookKind::get_proc_address_releases}...,
+        Replacement{reinterpret_cast<void*>(real_exit_process[provider]),
+                    reinterpret_cast<void*>(&hooked_exit_process<provider>),
+                    HookKind::exit_process}...,
+    };
+    add_replacements(entries, std::size(entries), table);
 }
 
 bool write_slot(void** slot, void* value, void*) {
@@ -803,29 +863,23 @@ bool runs_crt_dll_startup(HMODULE module) {
     return false;
 }
 
-// Writes at most utf8_path_capacity bytes, not NUL-terminated; returns their count.
-std::size_t copy_module_path(HMODULE module, char* out) {
-    wchar_t path[max_path_length];
-    DWORD path_length = GetModuleFileNameW(module, path, max_path_length);
-    // A truncated path fills the buffer, ending in a null.
-    if (path_length >= max_path_length) {
-        path_length = max_path_length - 1;
-    }
-    const int utf8_length =
-        path_length == 0
+// Returns the UTF-8 form of a module path, kept in the buffer.
+std::string_view to_utf8(std::wstring_view path, char (&buffer)[utf8_path_capacity]) {
+    const int length =
+        path.empty()
             ? 0
-            : WideCharToMultiByte(CP_UTF8, 0, path, static_cast<int>(path_length), out,
+            : WideCharToMultiByte(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), buffer,
                                   static_cast<int>(utf8_path_capacity), nullptr, nullptr);
-    return utf8_length > 0 ? static_cast<std::size_t>(utf8_length)
-                           : core::unknown_module.copy(out, core::unknown_module.size());
+    return length > 0 ? std::string_view(buffer, static_cast<std::size_t>(length))
+                      : core::unknown_module;
 }
 
-// Runs under the loader lock, so the line is built on the stack.
-void warn_not_hooked(HMODULE module) {
+// May run under the loader lock, so the line is built on the stack.
+void warn_not_hooked(std::string_view path) {
     constexpr std::string_view prefix = "[mlt] could not hook ";
     char line[prefix.size() + utf8_path_capacity + 2];
     std::size_t length = prefix.copy(line, prefix.size());
-    length += copy_module_path(module, line + length);
+    length += path.copy(line + length, utf8_path_capacity);
     line[length++] = '\n';
     line[length] = '\0';
     write_stderr({line, length});
@@ -848,27 +902,26 @@ bool is_crt_module(HMODULE module) {
 }
 
 // Returns the patched heap slots only, so banners keep their count.
-std::size_t patch_module(HMODULE module, bool is_system, bool has_static_crt,
+std::size_t patch_module(HMODULE module, std::string_view path, bool is_system, bool has_static_crt,
                          bool& patched_onexit) {
     const SlotWriter writer{&write_slot, nullptr};
     // Windows DLLs keep HeapAlloc blocks for the life of the process, or let ntdll free them.
     const bool hooks_heap_alloc = !is_system && !is_crt_module(module);
-    const std::size_t static_crt_count = module == GetModuleHandleW(nullptr)
-                                             ? static_crt_exe_replacement_count
-                                             : static_crt_replacement_count;
-    const std::size_t full_count = has_static_crt ? static_crt_count : replacement_count;
-    const PatchResult result = patch_image(reinterpret_cast<unsigned char*>(module),
-                                           has_static_crt ? static_crt_replacements : replacements,
-                                           hooks_heap_alloc ? full_count : shared_replacement_count,
-                                           max_patched_slots - patched_slot_count, writer);
-    if (result.status == PatchStatus::over_limit || result.status == PatchStatus::write_failed) {
-        warn_not_hooked(module);
+    auto* const base = reinterpret_cast<unsigned char*>(module);
+    const bool is_exe = module == GetModuleHandleW(nullptr);
+    const HookTable table = has_static_crt ? static_crt_replacements.view(hooks_heap_alloc, is_exe)
+                                           : replacements.view(hooks_heap_alloc);
+    // Such a module may free where mlt does not see it, so its blocks must not be tracked either.
+    const bool is_skipped = !is_system && has_unknown_heap_import(base, table);
+    const PatchResult result = is_skipped ? PatchResult{PatchStatus::nothing_to_patch, 0, 0, false}
+                                          : patch_image(base, table, writer);
+    if (is_skipped || result.status == PatchStatus::write_failed) {
+        warn_not_hooked(path);
         unhooked_dll_seen = true;
     }
     if (result.status != PatchStatus::patched) {
         return 0;
     }
-    patched_slot_count += result.slot_count;
     patched_onexit = result.imports_onexit;
     return result.heap_slot_count;
 }
@@ -876,117 +929,118 @@ std::size_t patch_module(HMODULE module, bool is_system, bool has_static_crt,
 // Its callers' hooks saw the block already. Hooking its own HeapFree as well would slow every free
 // down, and only help in release builds: the debug CRT frees another address than it handed out.
 bool is_hooked_crt(HMODULE module) {
-    for (const wchar_t* const name : crt_module_names) {
-        if (module == GetModuleHandleW(name)) {
-            return true;
-        }
-    }
-    return false;
+    return std::find(std::begin(crt_modules), std::end(crt_modules), module) !=
+           std::end(crt_modules);
 }
 
 // After the exit handlers, exit ends the process through this import. No heap function is hooked,
 // and without the hook the process ends as before.
-void patch_end_of_crt(HMODULE module) {
-    constexpr const wchar_t* exporters[] = {L"kernel32.dll", L"kernelbase.dll"};
-    Replacement ends[std::size(exporters)];
-    std::size_t count = 0;
-    for (const wchar_t* const exporter : exporters) {
-        const auto end_process =
-            find_export<ExitProcessFn>(GetModuleHandleW(exporter), "ExitProcess");
-        if (end_process != nullptr) {
-            ends[count++] =
-                make_replacement(end_process, &hooked_exit_process, CrtHook::process_end);
-        }
-    }
+template <std::size_t... provider>
+void patch_end_of_crt(HMODULE module, std::index_sequence<provider...>) {
+    const Replacement ends[] = {Replacement{reinterpret_cast<void*>(real_exit_process[provider]),
+                                            reinterpret_cast<void*>(&hooked_exit_process<provider>),
+                                            HookKind::exit_process}...};
     const SlotWriter writer{&write_slot, nullptr};
-    patch_image(reinterpret_cast<unsigned char*>(module), ends, count, SIZE_MAX, writer);
+    patch_image(reinterpret_cast<unsigned char*>(module),
+                HookTable{ends, std::size(ends), false, false}, writer);
 }
 
-// Not limited or counted: such a module adds no records, and mlt keeps nothing per slot.
-void patch_record_drops(HMODULE module) {
+// Not counted: such a module adds no records.
+void patch_record_drops(HMODULE module, std::string_view path) {
     if (is_hooked_crt(module)) {
-        patch_end_of_crt(module);
+        patch_end_of_crt(module, std::make_index_sequence<win32_module_count>{});
         return;
     }
     const SlotWriter writer{&write_slot, nullptr};
-    const PatchResult result = patch_image(reinterpret_cast<unsigned char*>(module), record_drops,
-                                           record_drop_count, SIZE_MAX, writer);
+    const PatchResult result =
+        patch_image(reinterpret_cast<unsigned char*>(module), record_drops.view(), writer);
     if (result.status == PatchStatus::write_failed) {
-        warn_not_hooked(module);
+        warn_not_hooked(path);
         unhooked_dll_seen = true;
     }
 }
 
-bool is_system_path(const wchar_t* path, std::size_t path_length) {
-    return path_length > windows_dir_length && path[windows_dir_length] == L'\\' &&
-           CompareStringOrdinal(path, static_cast<int>(windows_dir_length), windows_dir,
+bool is_system_path(std::wstring_view path) {
+    return path.size() > windows_dir_length && path[windows_dir_length] == L'\\' &&
+           CompareStringOrdinal(path.data(), static_cast<int>(windows_dir_length), windows_dir,
                                 static_cast<int>(windows_dir_length), TRUE) == CSTR_EQUAL;
 }
 
-bool is_system_module(HMODULE module) {
-    wchar_t path[max_path_length];
-    const DWORD path_length = GetModuleFileNameW(module, path, max_path_length);
-    return path_length < max_path_length && is_system_path(path, path_length);
+// May run twice for a module that loads while mlt starts; the second run only fills gaps.
+// All flags of an entry are set again before the DLL runs code; its unload cleared is_pending.
+// Readers take no lock, so those known only after the patch come last: is_hooked, is_pending, and
+// has_static_crt after both.
+void hook_module(HMODULE module, std::wstring_view wide_path, bool is_late) {
+    char path_buffer[utf8_path_capacity];
+    const std::string_view path = to_utf8(wide_path, path_buffer);
+    const bool is_system = is_system_path(wide_path);
+    const bool is_exe = module == GetModuleHandleW(nullptr);
+    core::ModuleEntry* const entry = add_module(module, path, {is_exe, is_system, is_late});
+    if (module == mlt_module) {
+        return;
+    }
+    if (!hooks_system_modules && is_system) {
+        patch_record_drops(module, path);
+        return;
+    }
+    const bool has_static_crt = is_static_crt_module(module);
+    // Its allocations stay unseen, but its frees must still drop the records of others.
+    if (is_late && (entry == nullptr || has_static_crt)) {
+        note_untracked_dll(entry);
+        unhooked_dll_seen = true;
+        patch_record_drops(module, path);
+        return;
+    }
+    if (entry != nullptr && entry->is_untracked) {
+        return;
+    }
+    bool patched_onexit = false;
+    const bool is_hooked =
+        patch_module(module, path, is_system, has_static_crt, patched_onexit) != 0;
+    if (is_hooked) {
+        note_hooked_module(entry);
+    }
+    if (entry == nullptr || is_system) {
+        return;
+    }
+    // The exe runs its atexit table inside exit(), not through this import.
+    if (patched_onexit && !is_exe && runs_crt_dll_startup(module)) {
+        entry->is_pending = true;
+    }
+    if (has_static_crt) {
+        note_static_module(*entry);
+    }
 }
 
-void CALLBACK on_dll_load(ULONG reason, const DllNotificationData* data, void*) {
-    if (reason == dll_loaded &&
-        !is_system_path(data->full_path->Buffer, data->full_path->Length / sizeof(wchar_t))) {
-        unhooked_dll_seen = true;
+std::wstring_view to_view(const UNICODE_STRING& text) {
+    return {text.Buffer, text.Length / sizeof(wchar_t)};
+}
+
+// No code of a loading DLL has run yet. The loader lets no other DLL load or unload meanwhile, and
+// ExitProcess waits, so this must never wait for a thread that may do either.
+void CALLBACK on_dll_event(ULONG reason, const DllNotificationData* data, void*) {
+    if (process_is_exiting()) {
+        if (reason == dll_loaded && !is_system_path(to_view(*data->full_path))) {
+            unhooked_dll_seen = true;
+        }
+        return;
+    }
+    const auto module = static_cast<HMODULE>(data->base);
+    if (reason == dll_unloaded) {
+        mark_module_unloaded(module);
+    } else if (reason == dll_loaded) {
+        resolve_late_crt(module, to_view(*data->base_name), std::make_index_sequence<crt_count>{});
+        hook_module(module, to_view(*data->full_path), true);
     }
 }
 
-std::size_t patch_loaded_modules(HMODULE self_module, LoadedModules& loaded,
-                                 bool hook_system_modules) {
-    resolve_crts(std::make_index_sequence<crt_count>{});
-    add_heap_replacements();
-    windows_dir_length = GetSystemWindowsDirectoryW(windows_dir, MAX_PATH);
-    if (windows_dir_length == 0 || windows_dir_length >= MAX_PATH) {
-        return 0;
-    }
-    // Without notifications any DLL could load unseen.
-    if (!register_dll_notification(&on_dll_load)) {
-        unhooked_dll_seen = true;
-    }
-    // Listed after that, so no DLL can load in between.
-    if (!loaded.read()) {
-        unhooked_dll_seen = true;
-    }
-    std::size_t hooked_count = 0;
+void hook_loaded_modules(const LoadedModules& loaded) {
     for (std::size_t index = 0; index < loaded.size(); ++index) {
-        const HMODULE module = loaded[index];
-        if (module == self_module) {
-            continue;
-        }
-        const bool is_system = is_system_module(module);
-        if (!hook_system_modules && is_system) {
-            patch_record_drops(module);
-            continue;
-        }
-        bool patched_onexit = false;
-        const bool has_static_crt = is_static_crt_module(module);
-        const bool is_hooked = patch_module(module, is_system, has_static_crt, patched_onexit) != 0;
-        if (is_hooked) {
-            ++hooked_count;
-        }
-        if (is_system) {
-            continue;
-        }
-        char path[utf8_path_capacity];
-        core::ModuleFlags flags;
-        flags.is_exe = module == GetModuleHandleW(nullptr);
-        flags.is_hooked = is_hooked;
-        // The exe runs its atexit table inside exit(), not through this import.
-        flags.is_pending = patched_onexit && !flags.is_exe && runs_crt_dll_startup(module);
-        flags.has_static_crt = has_static_crt;
-        flags.outlives_mlt = has_static_crt && !flags.is_exe && has_started(module);
-        core::ModuleEntry& entry =
-            add_module(module, {path, copy_module_path(module, path)}, flags);
-        if (has_static_crt) {
-            add_static_module(entry);
-        }
+        wchar_t path[max_path_length];
+        // A path that does not fit is cut, and counts as one outside the Windows directory.
+        const DWORD length = GetModuleFileNameW(loaded[index], path, max_path_length);
+        hook_module(loaded[index], {path, length < max_path_length ? length : length - 1}, false);
     }
-    return hooked_count;
 }
 
 const void* function_start(const void* address) {
@@ -999,12 +1053,28 @@ const void* function_start(const void* address) {
 
 }  // namespace
 
-std::size_t install_iat_hooks(HMODULE self_module, LoadedModules& loaded,
-                              bool hook_system_modules) {
-    AcquireSRWLockExclusive(&patch_lock);
-    const std::size_t hooked_count = patch_loaded_modules(self_module, loaded, hook_system_modules);
-    ReleaseSRWLockExclusive(&patch_lock);
-    return hooked_count;
+void install_iat_hooks(HMODULE self_module, LoadedModules& loaded, bool hook_system_modules) {
+    mlt_module = self_module;
+    hooks_system_modules = hook_system_modules;
+    resolve_loaded_crts(std::make_index_sequence<crt_count>{});
+    add_heap_replacements();
+    constexpr auto win32_modules = std::make_index_sequence<win32_module_count>{};
+    resolve_win32_functions(win32_modules);
+    add_win32_replacements<replacements>(win32_modules);
+    add_win32_replacements<static_crt_replacements>(win32_modules);
+    windows_dir_length = GetSystemWindowsDirectoryW(windows_dir, MAX_PATH);
+    if (windows_dir_length == 0 || windows_dir_length >= MAX_PATH) {
+        return;
+    }
+    // Without notifications any DLL could load unseen.
+    if (!register_dll_notification(&on_dll_event)) {
+        unhooked_dll_seen = true;
+    }
+    // Listed after that, so no DLL can load in between.
+    if (!loaded.read()) {
+        unhooked_dll_seen = true;
+    }
+    hook_loaded_modules(loaded);
 }
 
 bool module_imports(HMODULE module, const void* function) {
@@ -1013,14 +1083,13 @@ bool module_imports(HMODULE module, const void* function) {
 }
 
 bool uses_shared_exit(HMODULE module) {
-    AcquireSRWLockShared(&patch_lock);
+    const HookTable table = replacements.view();
     bool found = false;
-    for (std::size_t index = 0; index < replacement_count && !found; ++index) {
-        const Replacement& entry = replacements[index];
+    for (std::size_t index = 0; index < table.count && !found; ++index) {
+        const Replacement& entry = table.entries[index];
         found = entry.kind == HookKind::exit &&
                 (module_imports(module, entry.original) || module_imports(module, entry.hook));
     }
-    ReleaseSRWLockShared(&patch_lock);
     return found;
 }
 

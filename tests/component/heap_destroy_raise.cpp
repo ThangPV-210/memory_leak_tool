@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "raw_export.h"
 #include "scenario.h"
 #include "windows_plugin.h"
 
@@ -31,11 +32,11 @@ DWORD WINAPI destroy_heap(void* heap) { return HeapDestroy(heap) != FALSE ? 1 : 
 int main(int argument_count, char** arguments) {
     const std::string_view kind = argument_count > 1 ? arguments[1] : "garbage";
     const HeapDestroyFn hooked_destroy = argument_count > 2 ? &windows_heap_destroy : &HeapDestroy;
-    const auto system_destroy = reinterpret_cast<HeapDestroyFn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapDestroy"));
+    const auto system_destroy =
+        mlt::test::raw_export<HeapDestroyFn>(L"kernel32.dll", "HeapDestroy");
     // mlt also hooks the imports of kernel32 and kernelbase.
-    const auto unseen_destroy = reinterpret_cast<RtlDestroyHeapFn>(
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDestroyHeap"));
+    const auto unseen_destroy =
+        mlt::test::raw_export<RtlDestroyHeapFn>(L"ntdll.dll", "RtlDestroyHeap");
     const HANDLE other_heap = HeapCreate(0, 0, 0);
     mlt::test::keep(HeapAlloc(other_heap, 0, 24));
     HANDLE heap = VirtualAlloc(nullptr, 1, MEM_RESERVE, PAGE_NOACCESS);

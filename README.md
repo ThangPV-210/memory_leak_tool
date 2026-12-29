@@ -27,6 +27,8 @@ Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
   lúc thoát.
 - **Không cần sửa code cấp phát.** Theo dõi cả exe và các DLL nạp sẵn cùng exe, build bằng `/MD` hay `/MT`, Debug hay
   Release.
+- **Theo dõi cả DLL `/MD` nạp trong lúc chạy** (`LoadLibrary`, plugin, delay-load), từ trước dòng code đầu tiên của nó. DLL
+  `/MT` nạp trong lúc chạy thì chưa.
 
 mlt không thấy mọi khối và không bắt được mọi lỗi. Đọc mục [Hạn chế](#hạn-chế) trước khi tin vào báo cáo
 `0 leak groups`.
@@ -231,15 +233,16 @@ $env:MLT_OPTIONS = "stack_depth=32:max_groups=20"
 
 **Leak có thể bị bỏ sót**
 
-- DLL nạp trong lúc chương trình đang chạy (`LoadLibrary`, plugin) chưa được theo dõi.
+- **DLL `/MT` nạp trong lúc chương trình đang chạy (`LoadLibrary`, plugin, delay-load) chưa được theo dõi**, nên leak ở đó
+  không được báo. Báo cáo có dòng `not tracked: N DLL(s) loaded at run time`. DLL `/MD` nạp như vậy thì được theo dõi.
 - Module dùng CRT cũ (`msvcrt.dll`, `msvcr120.dll`...) hoặc bị nén (UPX) không được theo dõi, và không có cảnh báo.
-- `LocalAlloc`, `GlobalAlloc`, `VirtualAlloc`, và `HeapAlloc` lấy qua `GetProcAddress` không được theo dõi.
+- `LocalAlloc`, `GlobalAlloc` và `VirtualAlloc` không được theo dõi.
 - Trong module `/MD`, khối do `_fullpath`, `_getcwd`, `_getdcwd`, `_tempnam` (cả bản `_w`) và `_create_locale` trả về không
   được theo dõi.
 
 **Báo cáo có thể có leak giả**
 
-- Khối của exe được free trong một DLL nạp sau `mlt.dll`.
+- Khối của exe được free qua một con trỏ hàm lấy từ trước khi `mlt.dll` nạp, hoặc lấy trong một DLL mà mlt không theo dõi.
 - Module `/MT` không có PDB: khối của CRT bị lẫn vào, kèm ghi chú `may belong to the C runtime`. Hãy giữ PDB của bản
   Release.
 

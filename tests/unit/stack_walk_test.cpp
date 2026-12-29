@@ -8,9 +8,13 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "core/module_list.h"
 #include "runtime/stack_walk.h"
 
+using mlt::core::address_of;
+using mlt::core::make_frame;
 using mlt::core::StackView;
+using mlt::core::unknown_generation;
 using mlt::runtime::CodeRange;
 using mlt::runtime::find_stack_start;
 using mlt::runtime::has_frames;
@@ -334,6 +338,18 @@ TEST_F(StackWalk, KnownFramesAreRecognized) {
         EXPECT_TRUE(has_frames(walk.return_slot, walk.view(walk.depth), frame_capacity));
         EXPECT_TRUE(has_frames(walk.return_slot, walk.view(walk.depth), walk.depth));
         EXPECT_TRUE(has_frames(walk.return_slot, walk.view(3), 3));
+    });
+}
+
+TEST_F(StackWalk, FramesWithAModuleGenerationAreRecognized) {
+    with_recorded_walk([](const RecordedWalk& walk) {
+        ASSERT_GT(walk.depth, 4u);
+        RecordedWalk tagged = walk;
+        tagged.frames[0] = make_frame(address_of(walk.frames[0]), 1);
+        tagged.frames[3] = make_frame(address_of(walk.frames[3]), unknown_generation);
+        EXPECT_TRUE(has_frames(walk.return_slot, tagged.view(walk.depth), walk.depth));
+        tagged.frames[3] = make_frame(address_of(walk.frames[3]) + 1, unknown_generation);
+        EXPECT_FALSE(has_frames(walk.return_slot, tagged.view(walk.depth), walk.depth));
     });
 }
 

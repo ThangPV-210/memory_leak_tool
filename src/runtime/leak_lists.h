@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "core/aggregator.h"
 
 namespace mlt::runtime {
@@ -13,6 +15,8 @@ enum class ScanGate {
     close,
     // The same for a caller that is still inside a hook.
     close_in_hook,
+    // close_gate_early has closed it.
+    closed,
 };
 
 // Every live block, sorted by who holds it. Only blocks of a static CRT leave the first list.
@@ -30,6 +34,11 @@ struct LeakLists {
     // A record may have outlived its block.
     bool has_missed_drop = false;
 };
+
+// Closes the gate as ScanGate::close and ScanGate::close_in_hook do, but some time before the scan.
+void close_gate_early(bool caller_in_hook);
+// Later blocks belong to DLLs that a thread still loads during the exit, not to the leaks.
+void ignore_blocks_after(std::uint64_t seq);
 
 // Null symbols, or a module without its PDB, leave the blocks of a release CRT unsure.
 // Returns false when out of memory.

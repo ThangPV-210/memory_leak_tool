@@ -6,6 +6,7 @@
 
 #include <cstddef>
 
+#include "core/module_list.h"
 #include "runtime/dll_notification.h"
 #include "runtime/frame_size_cache.h"
 
@@ -204,7 +205,7 @@ bool has_frames(const std::uintptr_t* return_slot, const core::StackView& expect
         if (return_slot >= stack_end) {
             return false;
         }
-        if (*return_slot != reinterpret_cast<std::uintptr_t>(expected.frames[index])) {
+        if (*return_slot != core::address_of(expected.frames[index])) {
             if (other_slot != nullptr) {
                 *other_slot = return_slot;
             }

@@ -11,11 +11,13 @@
 #include <cwchar>
 #include <iterator>
 
+#include "core/module_list.h"
 #include "core/stack_depot.h"
 #include "core/stack_totals.h"
 #include "core/watch_protocol.h"
 #include "core/watch_writer.h"
 #include "runtime/capture.h"
+#include "runtime/modules.h"
 #include "runtime/registry.h"
 #include "runtime/report.h"
 
@@ -75,6 +77,18 @@ core::WatchShardMask mask_of(const ScanResult& result, bool has_missed_stacks) {
     return mask;
 }
 
+// An address that another module may have had when the list was made gets the mark that keeps
+// mlt_watch from naming that one.
+const void* frame_to_send(const void* frame, std::size_t listed_swap_count) {
+    const core::ModuleList& modules = module_list();
+    const core::ModuleEntry* const module = modules.find_module(frame);
+    const bool is_replaced = module != nullptr && module->shares_addresses &&
+                             (!module->is_loaded || modules.swap_count() != listed_swap_count);
+    const bool is_unknown = core::generation_of(frame) == core::unknown_generation;
+    return core::make_frame(core::address_of(frame),
+                            is_replaced || is_unknown ? core::unknown_generation : 0);
+}
+
 class Collector {
 public:
     // Returns when the program is exiting, mlt_watch is gone or memory has run out.
@@ -103,6 +117,8 @@ private:
     // Part of a frame was sent, so no other frame can follow.
     bool is_stream_broken_ = false;
     HMODULE modules_[max_module_count];
+    // How many module swaps came before the module list of this scan.
+    std::size_t listed_swap_count_ = 0;
 };
 
 void Collector::run() {
@@ -199,6 +215,7 @@ void Collector::send_exiting() {
 
 // Reads the module list as another process would, so it never waits for the loader lock.
 std::uint32_t Collector::put_modules() {
+    listed_swap_count_ = module_list().swap_count();
     const HANDLE process = GetCurrentProcess();
     DWORD needed_bytes = 0;
     // Fails when another thread loads or unloads a DLL meanwhile.
@@ -236,6 +253,9 @@ std::uint32_t Collector::put_new_stacks() {
         }
         const void* frames[core::max_stack_depth];
         const std::uint32_t depth = copy_stack(stack_id, frames, core::max_stack_depth);
+        for (std::uint32_t index = 0; index < depth; ++index) {
+            frames[index] = frame_to_send(frames[index], listed_swap_count_);
+        }
         frame_.put(core::WatchStackHead{stack_id, depth});
         frame_.put(frames, depth * sizeof(frames[0]));
         ++put_count;

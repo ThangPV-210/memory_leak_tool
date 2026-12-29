@@ -32,9 +32,10 @@ std::uint32_t stack_walk_generation();
 const std::uintptr_t* find_stack_start(const std::uintptr_t* return_slot, CodeRange skipped,
                                        const void* caller);
 // True only when walking at most capacity frames from return_slot gives exactly these. The steps
-// must be those of the current generation. Much faster than that walk: the CPU compares the frames
-// side by side, as it need not read one to find the next. other_slot, when given, gets the slot of
-// the first other frame, or null when there is none to read.
+// must be those of the current generation, so the module of a frame is not checked, only its
+// address. Much faster than that walk: the CPU compares the frames side by side, as it need not
+// read one to find the next. other_slot, when given, gets the slot of the first other frame, or
+// null when there is none to read.
 bool has_frames(const std::uintptr_t* return_slot, const core::StackView& expected,
                 std::uint32_t capacity, const std::uintptr_t** other_slot = nullptr);
 

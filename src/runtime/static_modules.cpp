@@ -33,6 +33,20 @@ struct LoaderEntry {
     void* base;
 };
 
+// The loader detaches DLLs in the reverse order of this list.
+bool has_started(std::uintptr_t base) {
+    const auto* const loader =
+        reinterpret_cast<const LoaderData*>(NtCurrentTeb()->ProcessEnvironmentBlock->Ldr);
+    for (const LIST_ENTRY* link = loader->init_order.Flink; link != &loader->init_order;
+         link = link->Flink) {
+        if (reinterpret_cast<std::uintptr_t>(
+                CONTAINING_RECORD(link, LoaderEntry, init_order)->base) == base) {
+            return true;
+        }
+    }
+    return false;
+}
+
 template <class Matches>
 std::size_t count_static_modules(Matches matches) {
     std::size_t count = 0;
@@ -43,32 +57,32 @@ std::size_t count_static_modules(Matches matches) {
     return count;
 }
 
-}  // namespace
-
-// The loader detaches DLLs in the reverse order of this list.
-bool has_started(HMODULE module) {
-    const auto* const loader =
-        reinterpret_cast<const LoaderData*>(NtCurrentTeb()->ProcessEnvironmentBlock->Ldr);
-    for (const LIST_ENTRY* link = loader->init_order.Flink; link != &loader->init_order;
-         link = link->Flink) {
-        if (CONTAINING_RECORD(link, LoaderEntry, init_order)->base == module) {
-            return true;
-        }
-    }
-    return false;
+bool is_loaded_dll(const core::ModuleEntry& entry) {
+    return entry.is_hooked && !entry.is_untracked && !entry.is_exe && entry.is_loaded &&
+           is_module_present(entry);
 }
 
-void add_static_module(core::ModuleEntry& entry) {
-    entry.next_static = static_modules;
-    static_modules = &entry;
+}  // namespace
+
+void note_static_module(core::ModuleEntry& entry) {
+    entry.outlives_mlt = !entry.is_exe && has_started(entry.identity.base);
+    if (entry.has_static_crt.exchange(true)) {
+        return;
+    }
+    core::ModuleEntry* first = static_modules;
+    do {
+        entry.next_static = first;
+    } while (!static_modules.compare_exchange_weak(first, &entry));
     ++static_count;
 }
 
 std::size_t static_module_count() { return static_count; }
 
-core::ModuleEntry* find_static_module(const void* address) {
+core::ModuleEntry* find_static_module(const void* frame) {
+    const std::uintptr_t address = core::address_of(frame);
     for (core::ModuleEntry* entry = static_modules; entry != nullptr; entry = entry->next_static) {
-        if (reinterpret_cast<std::uintptr_t>(address) - entry->base < entry->size) {
+        if (address - entry->identity.base < entry->identity.size &&
+            entry->generation == core::generation_of(frame)) {
             return entry;
         }
     }
@@ -79,10 +93,11 @@ std::size_t unhooked_static_module_count() {
     return count_static_modules([](const core::ModuleEntry& entry) { return !entry.is_hooked; });
 }
 
-bool is_static_dll_loaded() {
-    return count_static_modules([](const core::ModuleEntry& entry) {
-               return entry.is_hooked && !entry.is_exe && is_module_loaded(entry);
-           }) != 0;
+std::size_t loaded_static_dll_count() { return count_static_modules(&is_loaded_dll); }
+
+std::size_t loaded_static_start_dll_count() {
+    return count_static_modules(
+        [](const core::ModuleEntry& entry) { return !entry.is_late && is_loaded_dll(entry); });
 }
 
 void mark_constructors_start() { start_seq = __rdtsc(); }

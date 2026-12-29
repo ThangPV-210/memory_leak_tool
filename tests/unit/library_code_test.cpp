@@ -19,4 +19,6 @@ TEST(LibraryCode, KnowsTheCrtDllsByName) {
     EXPECT_TRUE(is_crt_module_name(L"VCRUNTIME140_1.dll"));
     EXPECT_FALSE(is_crt_module_name(L"my_ucrtbase.dll"));
     EXPECT_FALSE(is_crt_module_name(L"ucrt"));
+    EXPECT_TRUE(is_crt_module_name("MSVCP140.dll"));
+    EXPECT_FALSE(is_crt_module_name("my_msvcp140.dll"));
 }

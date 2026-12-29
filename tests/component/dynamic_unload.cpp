@@ -20,7 +20,11 @@ void check(bool passed, const char* what) {
 
 }  // namespace
 
-int main() {
+// Any argument loads the plugin after mlt.dll.
+int main(int argument_count, char**) {
+    if (argument_count > 1) {
+        LoadLibraryW(L"mlt.dll");
+    }
     const HMODULE plugin = LoadLibraryW(L"unload_plugin.dll");
     const HMODULE mlt = LoadLibraryW(L"mlt.dll");
     check(plugin != nullptr && mlt != nullptr, "plugin and mlt.dll load");
@@ -33,6 +37,11 @@ int main() {
     check(plugin_alloc_and_free != nullptr, "plugin export found");
     if (plugin_alloc_and_free != nullptr) {
         plugin_alloc_and_free();
+    }
+    const auto plugin_leak = reinterpret_cast<PluginFn>(GetProcAddress(plugin, "plugin_leak"));
+    check(plugin_leak != nullptr, "plugin leak found");
+    if (plugin_leak != nullptr) {
+        plugin_leak();
     }
     // Neither the hooked plugin nor mlt.dll itself counts as a DLL without hooks.
     check(mlt::test::free_new_as_array(mlt), "new layer exports found");
