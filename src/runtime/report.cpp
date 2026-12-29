@@ -1251,9 +1251,17 @@ void set_report_trap() {
     }
 }
 
+// A static CRT gives no sign when its DLL has run its destructors, but the DLL detaches before
+// mlt.dll unless it was loaded first.
+std::size_t waited_dll_count() { return pending_dll_count() + loaded_static_dll_count(); }
+
+std::size_t waited_start_dll_count() {
+    return pending_start_dll_count() + loaded_static_start_dll_count();
+}
+
 // For a report that must print before the CRT can hang, so it cannot wait for these DLLs.
 void write_late_dll_notice() {
-    const std::size_t late_count = pending_dll_count() + loaded_static_dll_count();
+    const std::size_t late_count = waited_dll_count();
     if (late_count == 0) {
         return;
     }
@@ -1280,9 +1288,9 @@ void write_pending_warning(std::size_t pending_count) {
 
 // A late DLL detaches before mlt.dll, and its destructors may end or block the process.
 void warn_of_late_dlls() {
-    const std::size_t pending_count = pending_dll_count();
-    if (pending_count > pending_start_dll_count()) {
-        write_pending_warning(pending_count);
+    const std::size_t waited_count = waited_dll_count();
+    if (waited_count > waited_start_dll_count()) {
+        write_pending_warning(waited_count);
     }
 }
 
@@ -1359,11 +1367,8 @@ void prepare_exit_symbols() {
     exit_symbols_ready = true;
 }
 
-// A static CRT gives no sign when its DLL has run its destructors, but the DLL detaches before
-// mlt.dll unless it was loaded first.
 bool must_wait_for_dlls(bool ignores_late_dlls) {
-    return ignores_late_dlls ? pending_start_dll_count() + loaded_static_start_dll_count() != 0
-                             : pending_dll_count() + loaded_static_dll_count() != 0;
+    return (ignores_late_dlls ? waited_start_dll_count() : waited_dll_count()) != 0;
 }
 
 void arm_exit_trap_until(ULONGLONG deadline) {
