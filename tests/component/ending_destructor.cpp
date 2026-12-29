@@ -15,7 +15,7 @@ int main(int argument_count, char** arguments) {
     mlt_version();
 #ifndef START_PLUGIN
     const auto plugin_end_in_destructor = reinterpret_cast<void (*)(const char*)>(
-        GetProcAddress(LoadLibraryW(L"ending_plugin.dll"), "plugin_end_in_destructor"));
+        GetProcAddress(LoadLibraryW(PLUGIN_NAME), "plugin_end_in_destructor"));
 #endif
     plugin_end_in_destructor(argument_count > 1 ? arguments[1] : "");
     mlt::test::keep(std::malloc(24));

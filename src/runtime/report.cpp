@@ -527,33 +527,24 @@ void write_mismatch_notice(const ReportOutput& output) {
 
 // For late DLLs whose allocations the lists below lack.
 void write_untracked_dll_notices(const ReportOutput& output) {
-    const std::size_t static_count = untracked_static_dll_count();
-    if (static_count != 0) {
-        char line[line_capacity];
-        core::Formatter notice(line, text_capacity);
-        notice.put("[mlt] not tracked: ");
-        notice.put_thousands(static_count);
-        notice.put(
-            " DLL(s) loaded at run time, because they link the C runtime statically (/MT or /MTd)");
-        emit_line(output, line, notice);
-    }
     const std::size_t unlisted_count = unlisted_dll_count();
-    if (unlisted_count != 0) {
-        char line[line_capacity];
-        core::Formatter notice(line, text_capacity);
-        notice.put("[mlt] not tracked: ");
-        notice.put_thousands(unlisted_count);
-        notice.put(" DLL load(s) at run time, because ");
-        if (module_list().size() >= module_list().limit()) {
-            notice.put("mlt already lists ");
-            notice.put_thousands(module_list().size());
-            notice.put(" modules, and the limit is ");
-            notice.put_thousands(module_list().limit());
-        } else {
-            notice.put("mlt had no memory to list them");
-        }
-        emit_line(output, line, notice);
+    if (unlisted_count == 0) {
+        return;
     }
+    char line[line_capacity];
+    core::Formatter notice(line, text_capacity);
+    notice.put("[mlt] not tracked: ");
+    notice.put_thousands(unlisted_count);
+    notice.put(" DLL load(s) at run time, because ");
+    if (module_list().size() >= module_list().limit()) {
+        notice.put("mlt already lists ");
+        notice.put_thousands(module_list().size());
+        notice.put(" modules, and the limit is ");
+        notice.put_thousands(module_list().limit());
+    } else {
+        notice.put("mlt had no memory to list them");
+    }
+    emit_line(output, line, notice);
 }
 
 // Tells symbols lost to a DbgHelp error from a missing PDB.
@@ -585,7 +576,7 @@ std::uint64_t unsure_blocks_of(const LeakLists& lists, const core::ModuleEntry& 
     for (std::size_t index = 0; index < lists.unsure.group_count(); ++index) {
         const core::LeakGroup& group = lists.unsure.group(index);
         const void* caller = nullptr;
-        if (copy_stack(group.stack_id, &caller, 1) == 1 && find_static_module(caller) == &module) {
+        if (copy_stack(group.stack_id, &caller, 1) == 1 && is_in_module(caller, module)) {
             blocks += group.blocks;
         }
     }
@@ -1260,9 +1251,17 @@ void set_report_trap() {
     }
 }
 
+// A static CRT gives no sign when its DLL has run its destructors, but the DLL detaches before
+// mlt.dll unless it was loaded first.
+std::size_t waited_dll_count() { return pending_dll_count() + loaded_static_dll_count(); }
+
+std::size_t waited_start_dll_count() {
+    return pending_start_dll_count() + loaded_static_start_dll_count();
+}
+
 // For a report that must print before the CRT can hang, so it cannot wait for these DLLs.
 void write_late_dll_notice() {
-    const std::size_t late_count = pending_dll_count() + loaded_static_dll_count();
+    const std::size_t late_count = waited_dll_count();
     if (late_count == 0) {
         return;
     }
@@ -1289,9 +1288,9 @@ void write_pending_warning(std::size_t pending_count) {
 
 // A late DLL detaches before mlt.dll, and its destructors may end or block the process.
 void warn_of_late_dlls() {
-    const std::size_t pending_count = pending_dll_count();
-    if (pending_count > pending_start_dll_count()) {
-        write_pending_warning(pending_count);
+    const std::size_t waited_count = waited_dll_count();
+    if (waited_count > waited_start_dll_count()) {
+        write_pending_warning(waited_count);
     }
 }
 
@@ -1368,11 +1367,8 @@ void prepare_exit_symbols() {
     exit_symbols_ready = true;
 }
 
-// A static CRT gives no sign when its DLL has run its destructors, but the DLL detaches before
-// mlt.dll unless it was loaded first.
 bool must_wait_for_dlls(bool ignores_late_dlls) {
-    return ignores_late_dlls ? pending_start_dll_count() + loaded_static_start_dll_count() != 0
-                             : pending_dll_count() + loaded_static_dll_count() != 0;
+    return (ignores_late_dlls ? waited_start_dll_count() : waited_dll_count()) != 0;
 }
 
 void arm_exit_trap_until(ULONGLONG deadline) {

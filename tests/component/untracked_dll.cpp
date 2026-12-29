@@ -59,9 +59,31 @@ void pass_heap_blocks() {
     }
 }
 
+// The plugin gets the functions from GetProcAddress.
+void pass_looked_up_blocks() {
+    const auto heap_free_there = find_export<ReleaseFn>("plugin_looked_up_heap_free");
+    const auto free_there = find_export<ReleaseFn>("plugin_looked_up_free");
+    const auto allocate_there = find_export<AllocateFn>("plugin_looked_up_heap_alloc");
+    const HANDLE heap = GetProcessHeap();
+    for (int round = 0; round < round_count; ++round) {
+        HeapFree(heap, 0, allocate_there());
+    }
+    // Held all at once, or a later block at the same address would hide a free that mlt missed.
+    static void* heap_blocks[round_count];
+    static void* crt_blocks[round_count];
+    for (int round = 0; round < round_count; ++round) {
+        heap_blocks[round] = HeapAlloc(heap, 0, 40);
+        crt_blocks[round] = std::malloc(40);
+    }
+    for (int round = 0; round < round_count; ++round) {
+        heap_free_there(heap_blocks[round]);
+        free_there(crt_blocks[round]);
+    }
+}
+
 }  // namespace
 
-// Usage: PLUGIN shared or PLUGIN static, which names the CRT of the plugin.
+// Usage: PLUGIN shared, or for a /MT plugin PLUGIN static or PLUGIN looked_up.
 int main(int argument_count, char** arguments) {
     if (argument_count != 3) {
         return 1;
@@ -71,12 +93,14 @@ int main(int argument_count, char** arguments) {
         plugin = LoadLibraryA(arguments[1]);
         if (std::strcmp(arguments[2], "shared") == 0) {
             pass_crt_blocks();
+        } else if (std::strcmp(arguments[2], "looked_up") == 0) {
+            pass_looked_up_blocks();
         }
         pass_heap_blocks();
         FreeLibrary(plugin);
     }
     plugin = LoadLibraryA(arguments[1]);
-    // Not listed, as mlt does not see it.
+    // Listed only when mlt sees it.
     find_export<AllocateFn>("plugin_heap_alloc")();
     mlt::test::keep(std::malloc(24));
     mlt_report();

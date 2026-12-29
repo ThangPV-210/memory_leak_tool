@@ -45,7 +45,7 @@ void add_block(const void* ptr, const core::AllocRecord& record, void* context) 
         return;
     }
     LeakLists& lists = *static_cast<LeakLists*>(context);
-    if (record.kind != core::BlockKind::heap_block || static_module_count() == 0) {
+    if (record.kind != core::BlockKind::heap_block || !lists.has_static_modules) {
         lists.leaks.add(ptr, record);
         return;
     }
@@ -234,9 +234,10 @@ bool collect_leaks(LeakLists& lists, SymbolSession* symbols, ScanGate gate) {
     if (!lists.leaks.reset(limit)) {
         return false;
     }
-    if (static_module_count() != 0 &&
-        (!lists.unsure.reset(limit) || !lists.before_start.reset(limit) ||
-         !lists.crt.reset(limit))) {
+    // Read once: a /MT DLL may load meanwhile, but the stacks of its blocks are above the limit.
+    lists.has_static_modules = static_module_count() != 0;
+    if (lists.has_static_modules && (!lists.unsure.reset(limit) ||
+                                     !lists.before_start.reset(limit) || !lists.crt.reset(limit))) {
         return false;
     }
     for_each_block(&add_block, &lists);

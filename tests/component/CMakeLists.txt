@@ -341,7 +341,7 @@ foreach(way return exit ExitThread)
   set(round_count 50)
   if(way STREQUAL ExitThread)
     set(suffix _dll)
-    # Lasts half a minute, see program_threads.h.
+    # Lasts up to a minute, see program_threads.h.
     set(round_count 1)
   endif()
   add_exe_test(NAME component.watch_thread_local_${way}
@@ -1367,15 +1367,21 @@ set_tests_properties(component.late_global_unloaded PROPERTIES
 
 # The destructor of a DLL ends the process, so all there is to print is the report from before.
 add_library(ending_plugin SHARED ending_plugin.cpp)
+add_library(static_ending_plugin SHARED ending_plugin.cpp)
+use_static_crt(static_ending_plugin)
 target_link_libraries(ending_plugin PRIVATE mlt_compile_options)
-foreach(kind late start)
+target_link_libraries(static_ending_plugin PRIVATE mlt_compile_options)
+keep_pdb(static_ending_plugin)
+foreach(kind late late_static start)
   set(target scenario_${kind}_ending)
   add_executable(${target} ending_destructor.cpp)
   target_link_libraries(${target} PRIVATE mlt::mlt mlt_compile_options)
+  target_compile_definitions(${target} PRIVATE
+    PLUGIN_NAME=L"$<$<STREQUAL:${kind},late_static>:static_>ending_plugin.dll")
   keep_pdb(${target})
   # A DLL from the start detaches after mlt.dll or, as here, before it without a notice.
   set(first_line "provisional exit report")
-  if(kind STREQUAL late)
+  if(NOT kind STREQUAL start)
     set(first_line "exit report waits for 1 DLL")
   endif()
   foreach(way exit _exit ExitProcess TerminateProcess crash)
@@ -1397,6 +1403,7 @@ foreach(kind late start)
   endforeach()
 endforeach()
 add_dependencies(scenario_late_ending ending_plugin)
+add_dependencies(scenario_late_static_ending static_ending_plugin)
 target_link_libraries(scenario_start_ending PRIVATE ending_plugin)
 target_compile_definitions(scenario_start_ending PRIVATE START_PLUGIN)
 
@@ -1406,10 +1413,15 @@ target_link_libraries(other_crt_plugin PRIVATE mlt_compile_options)
 keep_pdb(other_crt_plugin)
 set_target_properties(other_crt_plugin PROPERTIES
   MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<NOT:$<CONFIG:Debug>>:Debug>DLL")
-set(late_static_notice "[[]mlt[]] MLT003 is partly off: [^\n]*\n[[]mlt[]] not tracked: 1 DLL[(]s[)] loaded at run time, because they link the C runtime statically [(]/MT or /MTd[)]\n")
-set(late_kinds_report "==== mlt: 2 leak groups, 2 blocks, 211 bytes ====${location}late_load_dependency.cpp[(]14[)]: warning MLT001: 106 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_load_dependency.cpp[(](8|10)[)]: warning MLT001: 105 bytes in 1 blocks [^\n]*\n[^\n]*\n")
+# The /MT one has no PDB, so a release report cannot tell its blocks from those of its CRT.
+unsure_warning(warning static_crt_leak_plugin.dll "has no matching PDB")
+set(late_kinds_leaks "${location}late_load_dependency.cpp[(]14[)]: warning MLT001: 106 bytes in 1 blocks [^\n]*\n[^\n]*${location}late_load_dependency.cpp[(](8|10)[)]: warning MLT001: 105 bytes in 1 blocks [^\n]*\n[^\n]*")
+set(late_kinds_static_leak "${location}late_kinds.cpp[(][0-9]+[)]: warning MLT001: 56 bytes in 1 blocks [(]56 B each[)]")
+by_config(late_kinds_report
+  "==== mlt: 3 leak groups, 3 blocks, 267 bytes ====${late_kinds_leaks}${late_kinds_static_leak}\n"
+  "${warning}==== mlt: [^\n]* bytes ====${late_kinds_leaks}\n(.*\n)?[^\n]*late_kinds.cpp[(][0-9]+[)]: warning MLT001: 56 bytes in 1 blocks [(]56 B each[)][;] may belong to the C runtime\n")
 add_checked_scenario(late_kinds SOURCES late_kinds.cpp
-  PASS_REGEX "hooked [0-9]+ modules\n${late_static_notice}${late_kinds_report}.*SCENARIO OK" FAIL_REGEX "incomplete")
+  PASS_REGEX "hooked [0-9]+ modules\n${late_kinds_report}.*SCENARIO OK" FAIL_REGEX "incomplete")
 add_dependencies(scenario_late_kinds other_crt_plugin static_crt_leak_plugin)
 
 # Functions that the program looks up itself, by name, by ordinal or through the delay-load helper.
@@ -1439,27 +1451,155 @@ set_tests_properties(component.late_load_exit PROPERTIES TIMEOUT 90
   PASS_REGULAR_EXPRESSION "REPEAT OK"
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
 
-# mlt does not track late /MT DLLs, but it must not blame their blocks on the program either.
-foreach(kind static shared)
-  add_library(untracked_${kind}_plugin SHARED untracked_plugin.cpp)
-  target_link_libraries(untracked_${kind}_plugin PRIVATE mlt_compile_options)
-endforeach()
-use_static_crt(untracked_static_plugin)
 add_executable(scenario_untracked_dll untracked_dll.cpp)
 target_link_libraries(scenario_untracked_dll PRIVATE mlt::mlt mlt_compile_options)
 keep_pdb(scenario_untracked_dll)
-function(expect_untracked_report name notice)
-  set(report "[[]mlt[]] active: [^\n]*\n[[]mlt[]] MLT003 is partly off: [^\n]*\n${notice}==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}untracked_dll.cpp[(]81[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]* allocations\n")
-  set_tests_properties(component.${name} PROPERTIES
-    PASS_REGULAR_EXPRESSION "^${report}SCENARIO OK\n${report}"
-    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[24];error MLT003")
-endfunction()
-add_checked_test(untracked_static_dll scenario_untracked_dll
-  $<TARGET_FILE:untracked_static_plugin> static)
-expect_untracked_report(untracked_static_dll
-  "[[]mlt[]] not tracked: 1 DLL[(]s[)] loaded at run time, because they link the C runtime statically [(]/MT or /MTd[)]\n")
+# /MT DLLs that load late, with a dependency.
+add_library(late_static_dependency SHARED late_load_dependency.cpp)
+add_library(late_static_user_plugin SHARED late_load_plugin.cpp)
+target_link_libraries(late_static_user_plugin PRIVATE late_static_dependency)
+foreach(plugin late_static_dependency late_static_user_plugin)
+  target_link_libraries(${plugin} PRIVATE mlt_compile_options)
+  keep_pdb(${plugin})
+  use_static_crt(${plugin})
+endforeach()
+add_dependencies(scenario_late_load late_static_user_plugin)
+string(REPLACE "\nSummary: " "\n${crt_line}Summary: " late_static_report "${late_load_report}")
+add_checked_test(late_static_load scenario_late_load late_static_user_plugin.dll)
+set_tests_properties(component.late_static_load PROPERTIES
+  PASS_REGULAR_EXPRESSION "hooked 3 modules\n${late_static_report}"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;C runtime statically;may belong")
 
-# The same for any DLL once the module list is full. This mlt.dll takes no late module at all.
+# One takes the address of a /MD DLL, the other way round, or loads thousands of times.
+foreach(kind static shared no_pdb)
+  add_library(late_${kind}_plugin SHARED late_static_plugin.cpp)
+  target_link_libraries(late_${kind}_plugin PRIVATE mlt_compile_options)
+  target_link_options(late_${kind}_plugin PRIVATE /BASE:0x7ff620000000 /DYNAMICBASE:NO)
+  keep_pdb(late_${kind}_plugin)
+endforeach()
+target_link_options(late_no_pdb_plugin PRIVATE /DEBUG:NONE)
+use_static_crt(late_static_plugin)
+add_executable(scenario_late_static_dll late_static_dll.cpp)
+target_link_libraries(scenario_late_static_dll PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_late_static_dll)
+add_dependencies(scenario_late_static_dll late_static_plugin late_shared_plugin late_no_pdb_plugin
+  first_version_plugin second_version_plugin)
+function(late_static_leaks out place note)
+  set(leaks "")
+  foreach(leak ${ARGN})
+    string(REGEX REPLACE "=.*" "" line "${leak}")
+    string(REGEX REPLACE ".*=" "" size "${leak}")
+    string(REPLACE "LINE" "${line}" leak_place "${place}")
+    string(APPEND leaks "${location}${leak_place}: warning MLT001: ${size} bytes in 1 blocks [(]${size} B each[)]${note}\n[^\n]*")
+  endforeach()
+  set(${out} "${leaks}" PARENT_SCOPE)
+endfunction()
+late_static_leaks(plugin_leaks "late_static_plugin.cpp[(]LINE[)]" "" "20=44" "19=40")
+late_static_leaks(both_leaks "late_static_plugin.cpp[(]LINE[)]" "" "20=44" "20=44" "19=40" "19=40")
+late_static_leaks(gone_leaks "late_static_(plugin|dll).cpp[(][0-9]+[)]" "" "20=44" "19=40")
+late_static_leaks(unsure_gone_leaks "late_static_(plugin|dll).cpp[(][0-9]+[)]" "[;] may belong to the C runtime" "20=44" "19=40")
+set(two_late_leaks "==== mlt: 2 leak groups, 2 blocks, 84 bytes ====")
+set(four_late_leaks "==== mlt: 4 leak groups, 4 blocks, 168 bytes ====")
+# The code of a release DLL that is gone can no longer tell whose its blocks are. Exactly the two
+# leaks are left, so its CRT gave everything back.
+set(gone_warning "mlt : warning MLT005: [A-Za-z]:[^\n]*[\\/]late_static_plugin.dll appears to link the C runtime statically [(]/MT or /MTd[)] and was unloaded[;] 2 listed blocks may belong to the C runtime\n")
+by_config(late_static_unload_regex
+  "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked [12] modules\n${two_late_leaks}${gone_leaks}\nSummary: "
+  "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked [12] modules\n${gone_warning}${two_late_leaks}${unsure_gone_leaks}\nSummary: ")
+# The exit report waits for a DLL that is still loaded.
+set(late_wait_line "[[]mlt[]] exit report waits for 1 DLL[^\n]*\n")
+# The first report has read the symbols of the DLL before it goes.
+set(late_static_static_first_regex "${two_late_leaks}${plugin_leaks}\n${crt_line}Summary: .*SCENARIO OK\n.*${four_late_leaks}${both_leaks}\nSummary: ")
+set(late_static_shared_first_regex "${two_late_leaks}${plugin_leaks}\nSummary: .*SCENARIO OK\n${late_wait_line}[^\n]*, hooked [23] modules\n${four_late_leaks}${both_leaks}\n(${crt_line})?Summary: ")
+# Nothing is unsure about a /MD DLL, even without symbols at the address of a /MT one.
+set(late_static_no_pdb_second_regex "SCENARIO OK\n${late_wait_line}[^\n]*, hooked [23] modules\n${four_late_leaks}${location}")
+set(no_late_leaks "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====\nSummary: ")
+set(swap_elsewhere_report "${two_late_leaks}${plugin_leaks}\n${crt_line}Summary: [^\n]*\n")
+set(late_static_swap_elsewhere_regex "${swap_elsewhere_report}[^\n]*\n${swap_elsewhere_report}SCENARIO OK\n${late_wait_line}[^\n]*\n${two_late_leaks}")
+set(late_static_cycle_regex "SCENARIO OK\n[^\n]*, hooked [12] modules\n${no_late_leaks}")
+set(late_static_threads_regex "SCENARIO OK\n[^\n]*, hooked [0-9]+ modules\n${no_late_leaks}")
+foreach(mode unload static_first shared_first no_pdb_second swap_elsewhere cycle threads)
+  add_checked_test(late_static_${mode} scenario_late_static_dll ${mode})
+  set_tests_properties(component.late_static_${mode} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${late_static_${mode}_regex}"
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[2-4]")
+endforeach()
+foreach(mode static_first shared_first no_pdb_second swap_elsewhere)
+  set_property(TEST component.late_static_${mode} APPEND PROPERTY
+    FAIL_REGULAR_EXPRESSION "may belong")
+endforeach()
+
+# A /MT DLL that loads while a report reads symbols. The blocks of its CRT are not taken for certain
+# leaks then, and the next report tells them apart.
+add_library(static_version_plugin SHARED replaced_plugin.cpp)
+target_link_libraries(static_version_plugin PRIVATE mlt_compile_options)
+keep_pdb(static_version_plugin)
+use_static_crt(static_version_plugin)
+add_dependencies(scenario_load_in_report static_version_plugin)
+set(static_load_leak "warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]")
+by_config(static_load_first
+  "active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}load_in_report.cpp[(]14[)]: ${static_load_leak}\n"
+  "active: [^\n]*\nmlt : warning MLT005: [^\n]*static_version_plugin.dll [^\n]* and was loaded while mlt read symbols[;] [0-9,]+ listed blocks may belong to the C runtime\n==== .*${location}load_in_report.cpp[(]14[)]: ${static_load_leak}[;] may belong to the C runtime\n")
+add_checked_test(load_in_report_static scenario_load_in_report static_version_plugin.dll)
+set_tests_properties(component.load_in_report_static PROPERTIES
+  PASS_REGULAR_EXPRESSION "${static_load_first}.*${swap_notice}.*\nloaded\n[^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}replaced_plugin.cpp[(]14[)]: ${static_load_leak}\n[^\n]*\n${crt_line}Summary: [^\n]*\nSCENARIO OK"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;\nloaded\n.*(MLT005|may belong|while mlt read symbols)")
+
+# The exit report waits for the destructors of a late /MT DLL too, or of one loaded on first use.
+add_executable(scenario_late_static_global_exit late_global_exit.cpp)
+target_compile_definitions(scenario_late_static_global_exit PRIVATE
+  PLUGIN_NAME=L"static_crt_plugin.dll")
+target_link_libraries(scenario_late_static_global_exit PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_late_static_global_exit)
+add_dependencies(scenario_late_static_global_exit static_crt_plugin)
+string(REPLACE "\nSummary: " "\n(${crt_line})?Summary: " late_static_global_regex "${late_global_regex}")
+foreach(mode return exit)
+  add_checked_test(late_static_global_${mode} scenario_late_static_global_exit ${mode})
+  set_tests_properties(component.late_static_global_${mode} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${late_static_global_regex}"
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;48 bytes;report has no symbols;may belong")
+endforeach()
+add_checked_scenario(delay_load_static_dll SOURCES static_dll_exit.cpp
+  LIBRARIES static_crt_plugin delayimp
+  PASS_REGEX "SCENARIO OK\n${late_wait_line}[[]mlt[]] active: [^\n]*, hooked 2 modules\n${two_leaks}(${crt_line})?Summary: [^\n]* allocations\n+$")
+target_link_options(scenario_delay_load_static_dll PRIVATE /DELAYLOAD:static_crt_plugin.dll)
+
+# Each side frees blocks that the other one took from the process heap.
+add_library(late_static_frees_plugin SHARED untracked_plugin.cpp)
+target_link_libraries(late_static_frees_plugin PRIVATE mlt_compile_options)
+keep_pdb(late_static_frees_plugin)
+use_static_crt(late_static_frees_plugin)
+add_checked_test(late_static_frees scenario_untracked_dll
+  $<TARGET_FILE:late_static_frees_plugin> static)
+# The same with functions that the plugin gets from GetProcAddress.
+add_checked_test(late_static_looked_up scenario_untracked_dll
+  $<TARGET_FILE:late_static_frees_plugin> looked_up)
+# A release plugin ends in a jump to HeapAlloc, so it is not in the stack. Windows may give each of
+# its four loads another address.
+set(frees_report "[[]mlt[]] active: [^\n]*, hooked [2-5] modules\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${location}untracked_($<IF:$<CONFIG:Release>,dll,plugin>).cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n[^\n]*${location}untracked_dll.cpp[(]105[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\n(${crt_line})?Summary: [^\n]* allocations\n")
+set_tests_properties(component.late_static_frees component.late_static_looked_up PROPERTIES
+  PASS_REGULAR_EXPRESSION "^${frees_report}SCENARIO OK\n${late_wait_line}${frees_report}"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[2-4]")
+
+# A /MT exe, whose CRT is gone before the late DLL runs its destructors.
+add_executable(scenario_late_static_both_exit late_global_exit.cpp)
+target_compile_definitions(scenario_late_static_both_exit PRIVATE
+  PLUGIN_NAME=L"static_crt_plugin.dll")
+target_link_libraries(scenario_late_static_both_exit PRIVATE mlt::mlt mlt_compile_options)
+use_static_crt(scenario_late_static_both_exit)
+keep_pdb(scenario_late_static_both_exit)
+add_dependencies(scenario_late_static_both_exit static_crt_plugin)
+add_test(NAME component.late_static_both_exit
+  COMMAND repeat_exit 100 5000 "==== mlt: 2 leak groups, 2 blocks, 64 bytes ===="
+          $<TARGET_FILE:scenario_late_static_both_exit>)
+set_tests_properties(component.late_static_both_exit PROPERTIES TIMEOUT 90
+  PASS_REGULAR_EXPRESSION "REPEAT OK"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
+
+# mlt tracks no late DLL once the module list is full, but it must not blame the blocks of one on the
+# program either. This mlt.dll takes no late module at all.
+add_library(untracked_shared_plugin SHARED untracked_plugin.cpp)
+target_link_libraries(untracked_shared_plugin PRIVATE mlt_compile_options)
 add_test_mlt(full_list MLT_MODULE_LIMIT=1)
 add_executable(scenario_full_list untracked_dll.cpp)
 target_link_libraries(scenario_full_list PRIVATE mlt::mlt mlt_compile_options)
@@ -1467,8 +1607,11 @@ set_target_properties(scenario_full_list PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${f
 keep_pdb(scenario_full_list)
 add_dependencies(scenario_full_list mlt_full_list)
 add_checked_test(full_list scenario_full_list $<TARGET_FILE:untracked_shared_plugin> shared)
-expect_untracked_report(full_list
-  "[[]mlt[]] not tracked: [4-9] DLL load[(]s[)] at run time, because mlt already lists [0-9]+ modules, and the limit is 1\n")
+add_checked_test(full_list_static scenario_full_list $<TARGET_FILE:late_static_frees_plugin> static)
+set(untracked_report "[[]mlt[]] active: [^\n]*\n[[]mlt[]] MLT003 is partly off: [^\n]*\n[[]mlt[]] not tracked: [4-9] DLL load[(]s[)] at run time, because mlt already lists [0-9]+ modules, and the limit is 1\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}untracked_dll.cpp[(]105[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]* allocations\n")
+set_tests_properties(component.full_list component.full_list_static PROPERTIES
+  PASS_REGULAR_EXPRESSION "^${untracked_report}SCENARIO OK\n${untracked_report}"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[24];error MLT003")
 
 # The report waits for the early loader only, not for the plugin that is gone.
 add_library(silent_unload_plugin SHARED silent_unload_plugin.cpp)

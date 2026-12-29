@@ -58,8 +58,7 @@ std::size_t count_static_modules(Matches matches) {
 }
 
 bool is_loaded_dll(const core::ModuleEntry& entry) {
-    return entry.is_hooked && !entry.is_untracked && !entry.is_exe && entry.is_loaded &&
-           is_module_present(entry);
+    return entry.is_hooked && !entry.is_exe && entry.is_loaded && is_module_present(entry);
 }
 
 }  // namespace
@@ -78,11 +77,14 @@ void note_static_module(core::ModuleEntry& entry) {
 
 std::size_t static_module_count() { return static_count; }
 
+bool is_in_module(const void* frame, const core::ModuleEntry& entry) {
+    return core::address_of(frame) - entry.identity.base < entry.identity.size &&
+           entry.generation == core::generation_of(frame);
+}
+
 core::ModuleEntry* find_static_module(const void* frame) {
-    const std::uintptr_t address = core::address_of(frame);
     for (core::ModuleEntry* entry = static_modules; entry != nullptr; entry = entry->next_static) {
-        if (address - entry->identity.base < entry->identity.size &&
-            entry->generation == core::generation_of(frame)) {
+        if (is_in_module(frame, *entry)) {
             return entry;
         }
     }
