@@ -1529,6 +1529,21 @@ foreach(mode static_first shared_first no_pdb_second swap_elsewhere)
     FAIL_REGULAR_EXPRESSION "may belong")
 endforeach()
 
+# mlt_watch follows the leaks of a /MT DLL that loads while the program runs, with their lines.
+add_executable(scenario_watch_late_static watch_late_static.cpp)
+target_link_libraries(scenario_watch_late_static PRIVATE mlt::mlt mlt_compile_options)
+add_dependencies(scenario_watch_late_static late_static_plugin)
+set(growing_line "[A-Za-z]:[^\n]*[\\/]late_static_plugin.cpp[(]LINE[)]: warning MLT006: still growing: [^\n]*\n[^\n]*\n")
+string(REPLACE "LINE" "20" heap_line "${growing_line}")
+string(REPLACE "LINE" "19" malloc_line "${growing_line}")
+# The debug CRT asks HeapAlloc for more than the 40 bytes, and the larger leak comes first.
+by_config(late_static_lines "${malloc_line}${heap_line}" "${heap_line}${malloc_line}")
+add_exe_test(NAME component.mlt_watch_late_static
+  COMMAND mlt_watch --interval-ms 200 $<TARGET_FILE:scenario_watch_late_static>)
+set_tests_properties(component.mlt_watch_late_static PROPERTIES
+  PASS_REGULAR_EXPRESSION "[[]mlt watch[]] summary: 2 growing leaks in the last of [0-9]+ scans\n${late_static_lines}[[]mlt watch[]] last totals: "
+  FAIL_REGULAR_EXPRESSION "mlt watch[]] error;MLT00[2-5]")
+
 # A /MT DLL that loads while a report reads symbols. The blocks of its CRT are not taken for certain
 # leaks then, and the next report tells them apart.
 add_library(static_version_plugin SHARED replaced_plugin.cpp)
@@ -1952,6 +1967,84 @@ foreach(entry "50;300,005" "39;300,004" "23;300,000" "32;190" "52;52" "42;42" "3
 endforeach()
 add_mlt_scenario(windows_dll_resize SOURCES windows_dll_resize.cpp LIBRARIES windows_plugin
   PASS_REGEX "${windows_resize_regex}\nSummary: [^\n]*\n.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+# The rarer functions keep the first stack too.
+set(windows_resize_aligned_regex "hooked 1 modules\n==== mlt: 3 leak groups, 3 blocks, 900,003 bytes ====")
+foreach(entry "19;300,002" "17;300,001" "15;300,000")
+  list(GET entry 0 line)
+  list(GET entry 1 size)
+  string(APPEND windows_resize_aligned_regex
+    "${location}windows_dll_resize_aligned.cpp[(]${line}[)]: warning MLT001: ${size} bytes in 1 blocks [^\n]*\n[^\n]*")
+endforeach()
+add_mlt_scenario(windows_dll_resize_aligned SOURCES windows_dll_resize_aligned.cpp
+  LIBRARIES windows_plugin
+  PASS_REGEX "SCENARIO OK\n.*${windows_resize_aligned_regex}\nSummary: " FAIL_REGEX "MLT00[2-9]")
+
+# Most Windows DLLs call the wrappers of the UCRT, such as _o_free, which have their own addresses.
+# The SDK has an import library with these names only since version 10.0.26100.
+foreach(crt ucrtbase ucrtbased)
+  set(wrapper_library ${CMAKE_CURRENT_BINARY_DIR}/${crt}_wrappers.lib)
+  add_custom_command(OUTPUT ${wrapper_library}
+    COMMAND ${CMAKE_AR} /NOLOGO /MACHINE:X64 /NAME:${crt}.dll
+            /DEF:${CMAKE_CURRENT_SOURCE_DIR}/ucrt_wrappers.def /OUT:${wrapper_library}
+    DEPENDS ucrt_wrappers.def VERBATIM)
+  list(APPEND wrapper_libraries ${wrapper_library})
+endforeach()
+add_custom_target(ucrt_wrapper_libraries DEPENDS ${wrapper_libraries})
+function(use_ucrt_wrappers target)
+  add_dependencies(${target} ucrt_wrapper_libraries)
+  target_compile_options(${target} PRIVATE /FI${CMAKE_CURRENT_SOURCE_DIR}/ucrt_wrappers.h)
+  target_link_libraries(${target} PRIVATE
+    ${CMAKE_CURRENT_BINARY_DIR}/ucrtbase$<$<CONFIG:Debug>:d>_wrappers.lib)
+endfunction()
+# The second one lies in the directory of the program, so mlt tracks its blocks too.
+foreach(plugin wrapper_windows_plugin wrapper_user_plugin)
+  add_library(${plugin} SHARED windows_plugin.cpp)
+  target_link_libraries(${plugin} PRIVATE mlt_compile_options)
+  keep_pdb(${plugin})
+  use_ucrt_wrappers(${plugin})
+endforeach()
+target_compile_definitions(wrapper_user_plugin PRIVATE OWN_PATH)
+foreach(kind plain wrapper)
+  set(target scenario_windows_dll_${kind}_free)
+  add_executable(${target} windows_dll_free.cpp)
+  target_link_libraries(${target} PRIVATE
+    $<$<STREQUAL:${kind},wrapper>:wrapper_>windows_plugin mlt::mlt mlt_compile_options)
+  keep_pdb(${target})
+  foreach(mode free resize resize_only)
+    add_exe_test(NAME component.windows_dll_${kind}_${mode} COMMAND ${target} ${mode})
+    set_tests_properties(component.windows_dll_${kind}_${mode} PROPERTIES
+      PASS_REGULAR_EXPRESSION "SCENARIO OK\n.*==== mlt: 0 leak groups, 0 blocks, 0 bytes ====\n"
+      FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[1-9]")
+  endforeach()
+endforeach()
+add_mlt_scenario(windows_dll_wrapper_release SOURCES windows_dll_release.cpp
+  LIBRARIES wrapper_windows_plugin mlt::new
+  PASS_REGEX "${windows_release_regex}\nSummary: [^\n]*\n.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]" "could not hook")
+add_mlt_scenario(windows_dll_wrapper_resizes SOURCES windows_dll_resize.cpp
+  LIBRARIES wrapper_windows_plugin
+  PASS_REGEX "${windows_resize_regex}\nSummary: [^\n]*\n.*SCENARIO OK" FAIL_REGEX "MLT00[2-9]")
+add_mlt_scenario(windows_dll_wrapper_resize_aligned SOURCES windows_dll_resize_aligned.cpp
+  LIBRARIES wrapper_windows_plugin
+  PASS_REGEX "SCENARIO OK\n.*${windows_resize_aligned_regex}\nSummary: " FAIL_REGEX "MLT00[2-9]")
+# The blocks of such a DLL are tracked, and either side may free them. Release tail-calls the wrapper.
+set(wrapper_leak "${location}(windows_plugin|wrapper_pairs).cpp[(][0-9]+[)]: warning MLT001: 47 bytes in 1 blocks ")
+set(wrapper_errors "MLT00[2-9]" "(windows_plugin|wrapper_pairs).cpp[(][0-9]+[)]: warning MLT001: [^\n]*4[0-6] B each" "could not hook")
+add_mlt_scenario(user_dll_wrapper_pairs SOURCES wrapper_pairs.cpp LIBRARIES wrapper_user_plugin
+  PASS_REGEX "SCENARIO OK\n.*, hooked 2 modules\n==== mlt: 1 leak groups, 1 blocks, 47 bytes ====${wrapper_leak}"
+  FAIL_REGEX ${wrapper_errors})
+add_mlt_scenario(system_dll_wrapper_pairs SOURCES wrapper_pairs.cpp LIBRARIES wrapper_windows_plugin
+  ENVIRONMENT "MLT_OPTIONS=hook_system_modules=1:max_groups=0"
+  PASS_REGEX "SCENARIO OK\n.*${wrapper_leak}" FAIL_REGEX ${wrapper_errors})
+# The globals of a DLL that is linked to the wrappers free their blocks after the exit point.
+add_library(wrapper_global_plugin SHARED global_plugin.cpp wrapper_onexit.cpp)
+target_link_libraries(wrapper_global_plugin PRIVATE mlt_compile_options)
+keep_pdb(wrapper_global_plugin)
+use_ucrt_wrappers(wrapper_global_plugin)
+add_mlt_scenario(user_dll_wrapper_global SOURCES dll_global_exit.cpp
+  LIBRARIES wrapper_global_plugin
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*, hooked 2 modules\n==== mlt: 2 leak groups, 2 blocks, 64 bytes ====${plugin_leak}${exe_leak}\nSummary: "
+  FAIL_REGEX "48 bytes" "MLT00[2-9]")
+
 # mlt cannot write to the imports of this one, so it says so and judges no mismatch any more.
 add_library(locked_windows_plugin SHARED windows_plugin.cpp)
 target_compile_definitions(locked_windows_plugin PRIVATE LOCKED_IMPORTS)

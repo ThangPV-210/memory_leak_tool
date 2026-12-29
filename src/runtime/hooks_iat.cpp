@@ -81,10 +81,19 @@ using ExitFn = void(__cdecl*)(int);
 using GetProcAddressFn = FARPROC(WINAPI*)(HMODULE, LPCSTR);
 using ExitProcessFn = void(WINAPI*)(UINT);
 
+struct CrtSource {
+    const wchar_t* module_name;
+    std::string_view export_prefix;
+};
+
 // One hook set per CRT, so every block goes back to the heap it came from.
-constexpr const wchar_t* crt_module_names[] = {L"ucrtbase.dll", L"ucrtbased.dll"};
-constexpr std::size_t crt_count = std::size(crt_module_names);
-constexpr std::size_t hooks_per_crt = 42;
+// Windows DLLs import wrappers with addresses of their own, such as _o_free, which form more sets.
+constexpr CrtSource crt_sources[] = {{L"ucrtbase.dll", ""},
+                                     {L"ucrtbased.dll", ""},
+                                     {L"ucrtbase.dll", "_o_"},
+                                     {L"ucrtbased.dll", "_o_"}};
+constexpr std::size_t crt_count = std::size(crt_sources);
+constexpr std::size_t hooks_per_crt = 46;
 constexpr std::size_t max_crt_replacements = crt_count * hooks_per_crt;
 // Each exports GetProcAddress and ExitProcess of its own.
 constexpr const wchar_t* win32_module_names[] = {L"kernel32.dll", L"kernelbase.dll"};
@@ -93,7 +102,7 @@ constexpr std::size_t win32_module_count = std::size(win32_module_names);
 constexpr std::size_t max_win32_replacements = win32_module_count * 3;
 constexpr std::size_t max_replacements =
     max_crt_replacements + max_heap_replacements + max_win32_replacements;
-constexpr std::size_t record_drops_per_crt = 8;
+constexpr std::size_t record_drops_per_crt = 13;
 constexpr std::size_t max_record_drops = crt_count * record_drops_per_crt + max_heap_record_drops;
 constexpr DWORD max_path_length = 1024;
 // UTF-8 takes at most 3 bytes per UTF-16 unit.
@@ -125,6 +134,11 @@ struct CrtFunctions {
     DupFn<char> mbsdup;
     DupenvFn<char> dupenv_s;
     DupenvFn<wchar_t> wdupenv_s;
+    // Release CRT only, and only those with a prefix.
+    MallocFn malloc_base;
+    CallocFn calloc_base;
+    ReallocFn realloc_base;
+    FreeFn free_base;
     // Debug CRT only.
     MallocDbgFn malloc_dbg;
     CallocDbgFn calloc_dbg;
@@ -564,10 +578,18 @@ void* __cdecl expand_resizing_record(void* ptr, std::size_t size) {
     return resized;
 }
 
-template <std::size_t crt>
-void* __cdecl aligned_realloc_moving_record(void* ptr, std::size_t size, std::size_t alignment) {
-    return resize_moving_record(
-        ptr, size, size == 0, [=] { return real_crt[crt].aligned_realloc(ptr, size, alignment); });
+template <std::size_t crt, auto original, class... Layout>
+void* __cdecl aligned_realloc_moving_record(void* ptr, std::size_t size, Layout... layout) {
+    return resize_moving_record(ptr, size, size == 0,
+                                [=] { return (real_crt[crt].*original)(ptr, size, layout...); });
+}
+
+template <std::size_t crt, auto original, class... Layout>
+void* __cdecl aligned_recalloc_moving_record(void* ptr, std::size_t count, std::size_t size,
+                                             Layout... layout) {
+    return resize_moving_record(ptr, count * size, count == 0 || size == 0, [=] {
+        return (real_crt[crt].*original)(ptr, count, size, layout...);
+    });
 }
 
 template <std::size_t crt>
@@ -581,6 +603,20 @@ void* __cdecl realloc_dbg_moving_record(void* ptr, std::size_t size, int block_t
 template <class Function>
 Function find_export(HMODULE module, const char* name) {
     return reinterpret_cast<Function>(GetProcAddress(module, name));
+}
+
+// The functions of one CRT whose names all start with the same prefix.
+struct CrtExports {
+    HMODULE handle;
+    std::string_view prefix;
+};
+
+template <class Function>
+Function find_export(const CrtExports& module, std::string_view name) {
+    char full_name[64]{};
+    const std::size_t prefix_length = module.prefix.copy(full_name, sizeof(full_name) - 1);
+    name.copy(full_name + prefix_length, sizeof(full_name) - 1 - prefix_length);
+    return find_export<Function>(module.handle, full_name);
 }
 
 // Only original gives the type, which then picks the debug arguments of a hook template.
@@ -615,10 +651,11 @@ bool pin_module(HMODULE module) {
 }
 
 template <std::size_t crt>
-void resolve_crt(HMODULE module) {
-    if (module == nullptr || crt_claimed[crt].exchange(true) || !pin_module(module)) {
+void resolve_crt(HMODULE handle) {
+    if (handle == nullptr || crt_claimed[crt].exchange(true) || !pin_module(handle)) {
         return;
     }
+    const CrtExports module{handle, crt_sources[crt].export_prefix};
     CrtFunctions& real = real_crt[crt];
     real.malloc = find_export<MallocFn>(module, "malloc");
     real.calloc = find_export<CallocFn>(module, "calloc");
@@ -633,10 +670,10 @@ void resolve_crt(HMODULE module) {
         real.msize == nullptr) {
         return;
     }
-    crt_modules[crt] = module;
+    crt_modules[crt] = handle;
     // Debug CRT only; the debug operator delete frees through it.
     real.free_dbg = find_export<FreeDbgFn>(module, "_free_dbg");
-    real.is_valid_pointer = find_export<IsValidPointerFn>(module, "_CrtIsValidHeapPointer");
+    real.is_valid_pointer = find_export<IsValidPointerFn>(handle, "_CrtIsValidHeapPointer");
     real.execute_onexit_table = find_export<ExecuteOnexitFn>(module, "_execute_onexit_table");
     real.exit = find_export<ExitFn>(module, "exit");
     real._exit = find_export<ExitFn>(module, "_exit");
@@ -657,6 +694,13 @@ void resolve_crt(HMODULE module) {
     real.mbsdup = find_export<DupFn<char>>(module, "_mbsdup");
     real.dupenv_s = find_export<DupenvFn<char>>(module, "_dupenv_s");
     real.wdupenv_s = find_export<DupenvFn<wchar_t>>(module, "_wdupenv_s");
+    // Those of the debug CRT return the raw block, without the header of its malloc.
+    if (!module.prefix.empty() && real.is_valid_pointer == nullptr) {
+        real.malloc_base = find_export<MallocFn>(module, "_malloc_base");
+        real.calloc_base = find_export<CallocFn>(module, "_calloc_base");
+        real.realloc_base = find_export<ReallocFn>(module, "_realloc_base");
+        real.free_base = find_export<FreeFn>(module, "_free_base");
+    }
     real.malloc_dbg = find_export<MallocDbgFn>(module, "_malloc_dbg");
     real.calloc_dbg = find_export<CallocDbgFn>(module, "_calloc_dbg");
     real.realloc_dbg = find_export<ReallocDbgFn>(module, "_realloc_dbg");
@@ -724,6 +768,12 @@ void resolve_crt(HMODULE module) {
                          CrtHook::malloc),
         make_replacement(real.wdupenv_s, &hooked_dupenv<crt, &CrtFunctions::wdupenv_s>,
                          CrtHook::malloc),
+        // The release CRT does the same in malloc and _malloc_base, so they share a hook.
+        make_replacement(real.malloc_base, &hooked_malloc<crt>, CrtHook::malloc),
+        make_replacement(real.calloc_base, &hooked_calloc<crt>, CrtHook::calloc),
+        make_replacement(real.realloc_base, &hooked_realloc<crt, &CrtFunctions::realloc_base>,
+                         CrtHook::realloc),
+        make_replacement(real.free_base, &hooked_free<crt>, CrtHook::free),
         make_replacement(real.malloc_dbg, &hooked_malloc_dbg<crt>, CrtHook::malloc),
         make_replacement(real.calloc_dbg, &hooked_calloc_dbg<crt>, CrtHook::calloc),
         make_replacement(real.realloc_dbg, &hooked_realloc<crt, &CrtFunctions::realloc_dbg>,
@@ -775,8 +825,21 @@ void resolve_crt(HMODULE module) {
         make_replacement(real.free_dbg, &free_dbg_dropping_record<crt>, CrtHook::free_dbg),
         make_replacement(real.recalloc, &recalloc_moving_record<crt>, CrtHook::realloc),
         make_replacement(real.expand, &expand_resizing_record<crt>, CrtHook::realloc),
-        make_replacement(real.aligned_realloc, &aligned_realloc_moving_record<crt>,
+        make_replacement(real.aligned_realloc,
+                         &aligned_realloc_moving_record<crt, &CrtFunctions::aligned_realloc>,
                          CrtHook::realloc),
+        make_replacement(real.aligned_recalloc,
+                         &aligned_recalloc_moving_record<crt, &CrtFunctions::aligned_recalloc>,
+                         CrtHook::realloc),
+        make_replacement(real.aligned_offset_realloc,
+                         &aligned_realloc_moving_record<crt, &CrtFunctions::aligned_offset_realloc>,
+                         CrtHook::realloc),
+        make_replacement(
+            real.aligned_offset_recalloc,
+            &aligned_recalloc_moving_record<crt, &CrtFunctions::aligned_offset_recalloc>,
+            CrtHook::realloc),
+        make_replacement(real.realloc_base, &realloc_moving_record<crt>, CrtHook::realloc),
+        make_replacement(real.free_base, &free_dropping_record<crt>, CrtHook::free),
         make_replacement(real.realloc_dbg, &realloc_dbg_moving_record<crt>, CrtHook::realloc),
     };
     static_assert(std::extent_v<decltype(crt_record_drops)> == record_drops_per_crt);
@@ -785,7 +848,7 @@ void resolve_crt(HMODULE module) {
 
 template <std::size_t... crt>
 void resolve_loaded_crts(std::index_sequence<crt...>) {
-    (resolve_crt<crt>(GetModuleHandleW(crt_module_names[crt])), ...);
+    (resolve_crt<crt>(GetModuleHandleW(crt_sources[crt].module_name)), ...);
 }
 
 bool is_same_name(std::wstring_view left, std::wstring_view right) {
@@ -795,7 +858,7 @@ bool is_same_name(std::wstring_view left, std::wstring_view right) {
 
 template <std::size_t... crt>
 void resolve_late_crt(HMODULE module, std::wstring_view name, std::index_sequence<crt...>) {
-    (resolve_crt<crt>(is_same_name(name, crt_module_names[crt]) ? module : nullptr), ...);
+    (resolve_crt<crt>(is_same_name(name, crt_sources[crt].module_name) ? module : nullptr), ...);
 }
 
 void add_heap_replacements() {

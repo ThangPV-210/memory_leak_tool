@@ -54,9 +54,10 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
   Để báo cáo đủ, hãy dừng hoặc join các thread còn cấp phát trước khi gọi `mlt_report()` và trước khi thoát.
 - **`_aligned_realloc` trong module `/MT` có thể hiện thành hai khối** nếu báo cáo in ra đúng lúc một thread đang gọi nó: khối
   mới đã cấp mà khối cũ chưa free, nên lúc đó cả hai đều đang sống.
-- **DLL của Windows free hoặc đổi cỡ khối của chương trình bằng `_o_free`, `_o_realloc` và các tên `_o_*` khác thì khối đó
-  bị báo leak giả.** Đây là các hàm riêng của `ucrtbase.dll` mà mlt chưa hook. Nhiều DLL của Windows gọi các tên
-  này. Khối do chính DLL đó cấp thì không sao, vì mlt không theo dõi.
+- **DLL ngoài `C:\Windows` gọi các tên `_o_*` của CRT (`_o_malloc`, `_o_free`...) được theo dõi như DLL gọi `malloc` và
+  `free`.** Đây là các hàm bọc của `ucrtbase.dll` mà hầu hết DLL của Windows dùng. Vài DLL của Microsoft đi kèm chương trình
+  cũng dùng, ví dụ Windows App SDK, nên leak của chúng có thể có trong báo cáo. mlt không hook `_o__malloc_base`,
+  `_o__calloc_base`, `_o__realloc_base` và `_o__free_base` của CRT Debug (`ucrtbased.dll`).
 - **Bản Debug: khối cấp với kiểu `_CRT_BLOCK` không được báo leak**, ví dụ `_malloc_dbg(n, _CRT_BLOCK, ...)`. STL dùng kiểu
   này cho dữ liệu locale (cả `std::locale::facet` của chương trình), và `_CrtDumpMemoryLeaks` cũng bỏ qua nó.
 - **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
@@ -229,8 +230,8 @@ Giới hạn:
   3.000 lần nạp cho 6 địa chỉ khác nhau). DLL được build lại, đổi tên hoặc nằm ở địa chỉ khác thì tốn ô mới.
 - Khi danh sách đầy, DLL nạp thêm không được theo dõi: leak của nó không được báo, khung của nó trong stack chỉ có địa chỉ
   trần, và `MLT003` bị tắt một phần. Mỗi báo cáo có dòng `[mlt] not tracked: N DLL load(s) at run time, because mlt
-  already lists ... modules, and the limit is 16,384`. mlt vẫn thấy DLL đó free khối của chương trình, trừ các hàm hiếm
-  như `_aligned_recalloc`, `_aligned_offset_realloc` và các bản `_dbg` khác `_free_dbg`, `_realloc_dbg`. Nếu DLL đó lấy
+  already lists ... modules, and the limit is 16,384`. mlt vẫn thấy DLL đó free khối của chương trình, trừ các
+  bản `_dbg` khác `_free_dbg`, `_realloc_dbg`. Nếu DLL đó lấy
   `free` hay `HeapFree` bằng `GetProcAddress` rồi trả khối của chương trình qua con trỏ ấy thì mlt không thấy, và khối bị
   báo leak giả.
 - Leak của DLL đã gỡ được báo bằng `module+0xOFFSET`, trừ khi một báo cáo trước đó đã tra ra dòng của nó. Muốn có
@@ -443,8 +444,8 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   này. Chuyển fiber ở chỗ khác thì không sao.
 - DLL nằm dưới `C:\Windows` chỉ được gỡ hoặc cập nhật bản ghi khi nó free hay realloc khối của chương trình. Khối do nó
   tự cấp và lỗi free của nó không được báo, và nó không tính vào `hooked N modules`. mlt thấy `free`, `realloc`,
-  `_recalloc`, `_expand`, `_aligned_free`, `_aligned_realloc`, `_free_dbg`, `_realloc_dbg`, `HeapFree`, `HeapReAlloc` và
-  `HeapDestroy` của nó; không thấy các hàm hiếm hơn như `_aligned_recalloc` và `_aligned_offset_realloc`.
+  `_recalloc`, `_expand`, `_aligned_free`, các hàm `_aligned_*` đổi cỡ, tên `_o_*` của các hàm này, `_free_dbg`,
+  `_realloc_dbg`, `HeapFree`, `HeapReAlloc` và `HeapDestroy` của nó; không thấy các bản `_dbg` khác.
 - Cửa chặn không giữ thread đang ở trong DLL của Windows hoặc trong module `/MT`, vì thread đó có thể cầm khoá mà
   process cần để thoát (CRT tĩnh gọi `HeapFree` khi đang cầm khoá locale chẳng hạn). Sau khi cửa đóng, khối do module
   `/MT` cấp thêm không được ghi nhận, và mỗi lần thread đó free, realloc hoặc huỷ heap được ghi vào một bảng 65.536 ô,

@@ -483,6 +483,13 @@ TEST(IatPatch, FindsHeapImportsTheLoaderHasNotFilledIn) {
     EXPECT_TRUE(has_unknown_heap_import(image.base(), table));
     image.set_dll("UCRTBASED.dll");
     EXPECT_TRUE(has_unknown_heap_import(image.base(), table));
+    NamedImportImage wrappers({"_o_free", "_o_puts"});
+    wrappers.set_dll("api-ms-win-crt-private-l1-1-0.dll");
+    wrappers.slot(0) = hook_of(CrtHook::free);
+    wrappers.slot(1) = &unrelated_export;
+    EXPECT_FALSE(has_unknown_heap_import(wrappers.base(), table));
+    wrappers.slot(0) = &unrelated_export;
+    EXPECT_TRUE(has_unknown_heap_import(wrappers.base(), table));
     // mlt does not track these CRTs, and the README says so.
     image.set_dll("msvcrt.dll");
     EXPECT_FALSE(has_unknown_heap_import(image.base(), table));

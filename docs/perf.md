@@ -108,6 +108,10 @@ trả về đầu tiên. Số là trung vị (tứ phân vị 1 đến 3) của 
   so với develop `9275c60`, khối 16 B, 1 thread, 40 lượt xen kẽ, mỗi lượt là trung vị của 15 vòng: một stack 206,8 ns
   thành 205,7 ns (-0,51%), 256 stack 288,8 ns thành 288,2 ns (-0,19%). Lần đo ngày 26/12 so với `b47d373` cho +0,42% và
   +0,41%, khi đó hai bản giống hệt nhau đã lệch tới 0,76%. Các chênh lệch này đều nằm trong mức nhiễu.
+- Hook các tên `_o_*` (`_o_free`, `_o_realloc`...) mà hầu hết DLL của Windows gọi, đo ngày 29/12/2026 bằng bản Release,
+  xen kẽ với develop `c7d00d4`. Một lần free trong DLL của Windows, khối 48 B do chính DLL đó cấp, 1 thread: 37 ns thành
+  77 ns (5 lượt, mỗi lượt là trung vị của 3.000 vòng). Chương trình nạp thêm 85 DLL của Windows lúc chạy: phần nạp mất
+  81,6 ms thành 85,1 ms (trung vị 40 lượt), khi tắt mlt là 74,3 ms.
 - Không có build hay test nào chạy cùng lúc. CPU nền đo ngay trước và sau từng lượt là 1% đến 11%.
 
 ```bash

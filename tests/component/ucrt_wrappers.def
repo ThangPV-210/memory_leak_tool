@@ -1,0 +1,14 @@
+EXPORTS
+    _o__aligned_free
+    _o__aligned_offset_realloc
+    _o__aligned_offset_recalloc
+    _o__aligned_realloc
+    _o__aligned_recalloc
+    _o__execute_onexit_table
+    _o__expand
+    _o__free_base
+    _o__realloc_base
+    _o__recalloc
+    _o_free
+    _o_malloc
+    _o_realloc

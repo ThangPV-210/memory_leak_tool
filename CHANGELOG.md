@@ -33,6 +33,10 @@
 - In a process with more than 1,024 modules, mlt skipped the modules past that number without a warning. It now looks at
   every module that is loaded when `mlt.dll` starts
 - A block of the program that a DLL freed was a false leak when that DLL, also one of Windows, loaded after `mlt.dll`
+- A block of the program that a Windows DLL freed or resized with `_o_free`, `_o_realloc` or another `_o_` function of the
+  UCRT was a false leak. Most Windows DLLs call these names. mlt now also tracks the blocks that `_o_malloc` and the like
+  give to a DLL outside the Windows directory, or to any DLL with `hook_system_modules=1`
+- The same false leak after `_aligned_recalloc`, `_aligned_offset_realloc` or `_aligned_offset_recalloc` in a Windows DLL
 - `mlt_watch` could name a DLL for a leak of an unloaded one that had the same address
 - The report at exit could miss a block that another thread was resizing with `realloc`, `_recalloc`, `HeapReAlloc` or a
   resizing `_aligned_*` function. mlt now waits for those calls, for one second at most, also in a program without DLLs
