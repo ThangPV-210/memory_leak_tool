@@ -101,6 +101,10 @@ bool insert_record(const void* ptr, std::size_t size, std::uint32_t stack_id, co
 bool erase_record(const void* ptr, core::AllocRecord* removed,
                   const std::uint32_t* free_stack_id = nullptr);
 
+// Updates the record of a block that was resized without moving, in one step, so no report misses
+// the block. The stack is that of the new call, or invalid_stack_id to keep the old one.
+void update_resized(const void* ptr, std::size_t size, std::uint32_t stack_id);
+
 using BlockFilter = bool (*)(const core::AllocRecord& record, void* context);
 // Untracks every matching block; holds one shard lock at a time.
 void untrack_blocks(BlockFilter matches, void* context);

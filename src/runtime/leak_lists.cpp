@@ -10,6 +10,7 @@
 #include "core/module_list.h"
 #include "core/stack_depot.h"
 #include "runtime/capture.h"
+#include "runtime/exit_gate.h"
 #include "runtime/record_drop.h"
 #include "runtime/registry.h"
 #include "runtime/static_modules.h"
@@ -22,6 +23,7 @@ namespace mlt::runtime {
 namespace {
 
 std::atomic<std::uint64_t> last_seq{UINT64_MAX};
+std::atomic<bool> had_missed_drop{false};
 
 // The shard lock keeps hooked frees out, but the memory can still go in an unhooked call.
 bool read_debug_block(const void* ptr, std::size_t size, core::DebugBlock& parsed) {
@@ -211,10 +213,22 @@ LeakLists::LeakLists()
       before_start(heap_allocator()),
       crt(heap_allocator()) {}
 
+void close_gate_early(bool caller_in_hook) {
+    // Changes that threads log from here on are not applied: a moved block would lose its old
+    // record, and its new one is never made.
+    apply_late_drops();
+    had_missed_drop = has_missed_drop();
+    close_exit_gate_for_scan(caller_in_hook);
+}
+
 void ignore_blocks_after(std::uint64_t seq) { last_seq = seq; }
 
-bool collect_leaks(LeakLists& lists, SymbolSession* symbols) {
-    apply_late_drops();
+bool collect_leaks(LeakLists& lists, SymbolSession* symbols, ScanGate gate) {
+    if (gate == ScanGate::leave) {
+        apply_late_drops();
+    } else if (gate != ScanGate::closed) {
+        close_gate_early(gate == ScanGate::close_in_hook);
+    }
     // Blocks whose stack is newer than this count were allocated during the report; skip them.
     const std::uint32_t limit = stack_count();
     if (!lists.leaks.reset(limit)) {
@@ -226,6 +240,7 @@ bool collect_leaks(LeakLists& lists, SymbolSession* symbols) {
         return false;
     }
     for_each_block(&add_block, &lists);
+    lists.has_missed_drop = gate == ScanGate::leave ? has_missed_drop() : had_missed_drop.load();
     sort_out(lists, lists.unsure, symbols);
     sort_out(lists, lists.before_start, symbols);
     for (core::Aggregator* const list :

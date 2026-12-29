@@ -943,7 +943,17 @@ set(expanded_block_header "==== mlt: 1 leak groups, 1 blocks, ")
 add_mlt_scenario(expand_during_report SOURCES expand_during_report.cpp
   PASS_REGEX "${expanded_block_header}[23]00 bytes ====${location}expand_during_report.cpp[(][0-9]+[)]: warning MLT001: .*SCENARIO OK"
   FAIL_REGEX "mlt: 0 leak groups" "MLT00[2-9]")
-set_tests_properties(component.expand_during_report PROPERTIES TIMEOUT 60)
+add_mlt_scenario(expand_during_report_static_crt SOURCES expand_during_report.cpp STATIC_CRT
+  PASS_REGEX "${expanded_block_header}[23]00 bytes ====${location}expand_during_report.cpp[(][0-9]+[)]: warning MLT001: .*SCENARIO OK"
+  FAIL_REGEX "mlt: 0 leak groups" "MLT00[2-9]")
+add_mlt_scenario(heap_resize_during_report_windows_dll SOURCES expand_during_report.cpp
+  LIBRARIES windows_plugin
+  PASS_REGEX "${expanded_block_header}[23]00 bytes ====${location}expand_during_report.cpp[(][0-9]+[)]: warning MLT001: .*SCENARIO OK"
+  FAIL_REGEX "mlt: 0 leak groups" "MLT00[2-9]")
+target_compile_definitions(scenario_heap_resize_during_report_windows_dll PRIVATE
+  WITH_WINDOWS_PLUGIN)
+set_tests_properties(component.expand_during_report component.expand_during_report_static_crt
+  component.heap_resize_during_report_windows_dll PROPERTIES TIMEOUT 60)
 
 # A text for each build type; the commas would split the generator expression.
 function(by_config out debug_text release_text)
@@ -1016,6 +1026,10 @@ starts_first_notice(first_notice static_crt_plugin.dll)
 set(false_leak "${location}global_plugin.cpp[(]17[)]: warning MLT001: 48 bytes in 1 blocks [^\n]*\n[^\n]*")
 add_mlt_scenario(static_dll_starts_first SOURCES dll_global_exit.cpp LIBRARIES static_crt_plugin
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 2 modules\n${first_notice}==== mlt: 3 leak groups, 3 blocks, 112 bytes ====${false_leak}${plugin_leak}${exe_leak}\n(${crt_line})?Summary: [^\n]* allocations\n$")
+add_mlt_scenario(static_dll_starts_first_static_crt SOURCES dll_global_exit.cpp
+  LIBRARIES static_crt_plugin STATIC_CRT
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked 2 modules\n${first_notice}==== mlt: 3 leak groups, 3 blocks, 112 bytes ====${false_leak}${plugin_leak}${exe_leak}\n(${crt_line})?Summary: [^\n]* allocations\n$")
+set_tests_properties(component.static_dll_starts_first_static_crt PROPERTIES TIMEOUT 60)
 # Another /MT DLL, without a PDB; the option makes an exe import it without calling it.
 add_library(static_crt_leak_plugin SHARED static_crt_leak_plugin.cpp)
 target_link_libraries(static_crt_leak_plugin PRIVATE mlt_compile_options)
@@ -1359,19 +1373,27 @@ foreach(kind late start)
   add_executable(${target} ending_destructor.cpp)
   target_link_libraries(${target} PRIVATE mlt::mlt mlt_compile_options)
   keep_pdb(${target})
+  # A DLL from the start detaches after mlt.dll or, as here, before it without a notice.
+  set(first_line "provisional exit report")
+  if(kind STREQUAL late)
+    set(first_line "exit report waits for 1 DLL")
+  endif()
   foreach(way exit _exit ExitProcess TerminateProcess crash)
-    set(expected_code 7)
-    if(way STREQUAL crash)
+    # Windows keeps the code of the first exit, with or without mlt.
+    set(expected_code 0)
+    if(way STREQUAL TerminateProcess)
+      set(expected_code 7)
+    elseif(way STREQUAL crash)
       set(expected_code "Access violation")
     endif()
     set(test component.${kind}_ending_${way})
     add_test(NAME ${test}
       COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:${target}> -Dscenario_argument=${way}
-              "-Dexpected_exit_code=${expected_code}" "-Dexit_message=exit report waits for 1 DLL"
+              "-Dexpected_exit_code=${expected_code}" "-Dexit_message=${first_line}"
               -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
     set_tests_properties(${test} PROPERTIES TIMEOUT 60
       PASS_REGULAR_EXPRESSION "\n[[]mlt[]] provisional exit report, [^\n]*[;] the process ends before they have finished\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}ending_destructor.cpp[(]21[)]: warning MLT001: "
-      FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report waits.*exit report waits;Summary: .*Summary: ")
+      FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;exit report waits.*exit report waits;provisional.*provisional;Summary: .*Summary: ")
   endforeach()
 endforeach()
 add_dependencies(scenario_late_ending ending_plugin)
@@ -1594,8 +1616,10 @@ foreach(entry "31;40;HeapAlloc;HeapFree"
   expect_error(wrong_heap_regex heap_wrong_heap.cpp ${line}
     "MLT003: mismatched free of ${address} [(]${size} B from ${kind} at heap_wrong_heap.cpp[(]${alloc_line}[)], freed with ${form} on a heap that does not own it[)]")
 endforeach()
+expect_error(wrong_heap_regex heap_wrong_heap.cpp 60
+  "MLT003: mismatched free of ${address} [(]88 B from HeapAlloc at heap_wrong_heap.cpp[(]57[)], freed with HeapReAlloc on a heap that does not own it[)]")
 add_mlt_scenario(heap_wrong_heap SOURCES heap_wrong_heap.cpp
-  PASS_REGEX "${wrong_heap_regex}\nSummary: [^\n]* 7 errors\nSCENARIO OK")
+  PASS_REGEX "${wrong_heap_regex}\nSummary: [^\n]* 8 errors\nSCENARIO OK")
 # The debug CRT puts a header in front of its blocks, so there these pairs are real errors.
 add_mlt_scenario(heap_crt_mix SOURCES heap_crt_mix.cpp CONFIGURATIONS Release
   PASS_REGEX "${clean_header}\nSummary: [^\n]*\nSCENARIO OK" FAIL_REGEX "MLT00")
@@ -1667,7 +1691,7 @@ set(loader_lock_exit_report "[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 
 set(loader_lock_raw_report "[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n40 bytes in 1 blocks [(]40 B each[)]\n    scenario_loader_lock_exit.exe[+]0x[^\n]*\nSummary: [^\n]*\n")
 set(late_dll_notice "[[]mlt[]] exit report does not wait for 1 DLL[(]s[)] loaded at run time, so blocks their destructors free may be listed\n")
 add_mlt_scenario(loader_lock_exit SOURCES loader_lock_exit.cpp
-  PASS_REGEX "^SCENARIO OK\n([[]mlt[]] exit report waits for 1 DLL[^\n]*\n)?${loader_lock_exit_report}$")
+  PASS_REGEX "^([[]mlt[]] exit report waits for 1 DLL[^\n]*\n)?SCENARIO OK\n${loader_lock_exit_report}$")
 # Every way to exit, with a plugin that the report waits for and with one it does not wait for.
 function(add_loader_lock_test name modes report)
   add_checked_test(${name} scenario_loader_lock_exit ${modes})
@@ -1677,7 +1701,7 @@ endfunction()
 add_loader_lock_test(loader_lock_exit_unawaited unawaited "${loader_lock_exit_report}SCENARIO OK\n")
 # CRT frames below exit do not mean that the CRT holds its exit lock.
 add_loader_lock_test(exit_in_crt_callback crt_callbacks
-  "SCENARIO OK\n([[]mlt[]] exit report waits for 1 DLL[^\n]*\n)?${loader_lock_exit_report}")
+  "([[]mlt[]] exit report waits for 1 DLL[^\n]*\n)?SCENARIO OK\n${loader_lock_exit_report}")
 add_loader_lock_test(exit_in_crt_callback_unawaited "crt_callbacks;unawaited"
   "${loader_lock_exit_report}SCENARIO OK\n")
 # From here on the CRT may hang before the plugin detaches, so the report cannot wait for it.
@@ -1709,7 +1733,7 @@ add_mlt_scenario(unload_loop_exit SOURCES unload_loop_exit.cpp
 add_mlt_scenario(dll_main_alloc_exit SOURCES dll_main_alloc_exit.cpp
   PASS_REGEX "SCENARIO OK\n.*${location}dll_main_alloc_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: .*\nSummary: ")
 add_mlt_scenario(dll_main_exit SOURCES dll_main_exit.cpp
-  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] exit was called from DllMain during mlt_report${no_symbols_end}[[]mlt[]] active: .*\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_main_exit.exe[+]0x.*\nSummary: ")
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] exit was called from DllMain during mlt_report${no_symbols_end}[[]mlt[]] active: .*\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_main_exit.exe[+]0x.*\nSummary: ")
 add_mlt_scenario(double_exit SOURCES double_exit.cpp
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}double_exit.cpp[(][0-9]+[)]: warning MLT001: [^\n]*\n[^\n]*\nSummary: [^\n]*\n$")
 # Windows can fail to list the modules while another thread loads a DLL, so mlt tries 20 times.
@@ -1939,8 +1963,9 @@ keep_pdb(late_exit_plugin)
 add_dependencies(scenario_trapped_exit late_exit_plugin)
 add_trapped_exit_test(looked_up_exit trapped_exit "exit$<SEMICOLON>looked_up"
   "${waits_notice}" "${three_leaks}${with_symbols}")
+string(REPLACE "1 DLL" "2 DLL" two_dlls_notice "${waits_notice}")
 add_trapped_exit_test(late_dll_exit trapped_exit "exit$<SEMICOLON>late_dll"
-  "${waits_notice}" "${three_leaks}${with_symbols}")
+  "${two_dlls_notice}" "${three_leaks}${with_symbols}")
 foreach(end _exit _Exit quick_exit)
   add_trapped_exit_test(looked_up_${end} trapped_exit "${end}$<SEMICOLON>looked_up"
     "${no_atexit_notice}${waits_notice}" "${three_leaks}${without_symbols}")
@@ -2057,7 +2082,7 @@ target_link_options(scenario_held_locale_exit_static_crt PRIVATE
 # In a directory of its own, since the DLL names would mislead the other scenarios.
 set(own_dbghelp_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/own_dbghelp")
 add_mlt_scenario(own_dbghelp_exit SOURCES own_dbghelp_exit.cpp
-  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: .*${location}own_dbghelp_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks ")
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] exit report waits for 2 DLL[^\n]*\n[[]mlt[]] active: .*${location}own_dbghelp_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks ")
 foreach(file dbghelp dbgcore)
   add_library(own_${file} SHARED own_dbghelp.cpp)
   target_link_libraries(own_${file} PRIVATE mlt_compile_options)
@@ -2140,20 +2165,71 @@ set_tests_properties(component.expand_during_exit PROPERTIES TIMEOUT 90
 add_executable(scenario_resize_during_exit resize_during_exit.cpp)
 target_link_libraries(scenario_resize_during_exit PRIVATE mlt::mlt mlt_compile_options)
 keep_pdb(scenario_resize_during_exit)
+add_executable(scenario_resize_during_exit_static_crt resize_during_exit.cpp)
+target_link_libraries(scenario_resize_during_exit_static_crt PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_resize_during_exit_static_crt)
+use_static_crt(scenario_resize_during_exit_static_crt)
+add_executable(scenario_resize_during_exit_windows_dll resize_during_exit.cpp)
+target_compile_definitions(scenario_resize_during_exit_windows_dll PRIVATE WITH_WINDOWS_PLUGIN)
+target_link_libraries(scenario_resize_during_exit_windows_dll PRIVATE windows_plugin mlt::mlt
+  mlt_compile_options)
+keep_pdb(scenario_resize_during_exit_windows_dll)
+function(add_resize_test name target expected runs)
+  set(longest_ms 15000)
+  if("stuck" IN_LIST ARGN)
+    set(longest_ms 5000)
+  endif()
+  add_exe_test(NAME component.${name}
+    COMMAND repeat_exit ${runs} ${longest_ms} "${expected}" $<TARGET_FILE:${target}> ${ARGN})
+  set_tests_properties(component.${name} PROPERTIES TIMEOUT 90
+    ENVIRONMENT "REPEAT_EXIT_REJECTED=some leaks listed here may be false"
+    PASS_REGULAR_EXPRESSION "REPEAT OK"
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
+endfunction()
 foreach(function realloc _aligned_realloc HeapReAlloc)
-  add_exe_test(NAME component.resize_during_exit_${function}
-    COMMAND repeat_exit 10 15000 "${expanded_block_header}"
-            $<TARGET_FILE:scenario_resize_during_exit> ${function})
+  add_resize_test(resize_during_exit_${function} scenario_resize_during_exit
+    "${expanded_block_header}" 10 ${function})
+endforeach()
+foreach(function realloc _recalloc _aligned_realloc _expand HeapReAlloc)
+  set(expected "${expanded_block_header}")
+  if(function STREQUAL "_aligned_realloc")
+    # A static CRT copies into a new block, so both may be alive, in one group or in two.
+    set(expected "==== mlt: ")
+  endif()
+  add_resize_test(resize_during_exit_static_crt_${function} scenario_resize_during_exit_static_crt
+    "${expected}" 10 ${function})
+endforeach()
+set_tests_properties(component.resize_during_exit_static_crt__aligned_realloc PROPERTIES
+  ENVIRONMENT "REPEAT_EXIT_REJECTED===== mlt: 0 leak groups")
+# The debug CRT may crash or hang on a thread inside _expand when it closes its heap, mlt or not.
+set_property(TEST component.resize_during_exit_static_crt__expand APPEND PROPERTY
+  ENVIRONMENT "$<$<CONFIG:Debug>:REPEAT_EXIT_CRT_CRASHES=1>")
+foreach(function realloc _recalloc _aligned_realloc _expand HeapReAlloc)
+  add_resize_test(resize_during_exit_windows_dll_${function}
+    scenario_resize_during_exit_windows_dll "${expanded_block_header}" 10 ${function})
 endforeach()
 # A thread stuck in the CRT delays the report by one second, but must not stop it.
-add_exe_test(NAME component.resize_during_exit_stuck
-  COMMAND repeat_exit 3 5000 "${expanded_block_header}"
-          $<TARGET_FILE:scenario_resize_during_exit> realloc stuck)
-set_tests_properties(component.resize_during_exit_realloc
-  component.resize_during_exit__aligned_realloc component.resize_during_exit_HeapReAlloc
-  component.resize_during_exit_stuck PROPERTIES TIMEOUT 90
-  PASS_REGULAR_EXPRESSION "REPEAT OK"
-  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[2-9]")
+add_resize_test(resize_during_exit_stuck scenario_resize_during_exit "${expanded_block_header}" 3
+  realloc stuck)
+add_resize_test(resize_during_exit_static_crt_stuck scenario_resize_during_exit_static_crt
+  "${expanded_block_header}" 3 realloc stuck)
+add_executable(scenario_clean_exit_static_crt clean_exit.cpp)
+target_link_libraries(scenario_clean_exit_static_crt PRIVATE mlt::mlt mlt_compile_options)
+keep_pdb(scenario_clean_exit_static_crt)
+use_static_crt(scenario_clean_exit_static_crt)
+add_resize_test(clean_exit_static_crt scenario_clean_exit_static_crt
+  "==== mlt: 0 leak groups, 0 blocks, 0 bytes ====" 10)
+# The gate has closed, so mlt_report must say that it does not know the new block.
+set(late_report "Summary: [^\n]*\n[[]mlt[]] active: [^\n]*\n${clean_header}\n")
+set(late_note "[[]mlt[]] the process is exiting[;] this report may miss blocks that other threads allocated since then\n")
+add_mlt_scenario(report_after_exit SOURCES report_after_exit.cpp STATIC_CRT
+  PASS_REGEX "${late_report}(${crt_line})?Summary: " FAIL_REGEX "this report may miss")
+add_exe_test(NAME component.report_after_exit_leak COMMAND scenario_report_after_exit leak)
+set_tests_properties(component.report_after_exit_leak PROPERTIES
+  PASS_REGULAR_EXPRESSION "${late_report}${late_note}(${crt_line})?Summary: "
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+set_tests_properties(component.report_after_exit component.report_after_exit_leak PROPERTIES
+  TIMEOUT 30)
 # Without the exit object the exe tells mlt of its end only through its own import of ExitProcess.
 # A call that is still counted there would cost one second.
 foreach(scenario static_crt_busy_exit windows_dll_end_process)

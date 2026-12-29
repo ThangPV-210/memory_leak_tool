@@ -36,6 +36,8 @@ std::size_t unlisted_dll_count();
 std::size_t pending_dll_count();
 // The same without the DLLs loaded while the program ran.
 std::size_t pending_start_dll_count();
+// Whether a user DLL has loaded while the program ran, even one that is gone.
+bool has_late_dlls();
 // Returns false when the module at the address was not pending.
 bool finish_pending_dll(const void* address);
 

@@ -233,13 +233,18 @@ ReleaseCheck finish_tracked(void* block, const core::AllocRecord& record, core::
     return {action_for(core::is_aligned(record.kind)), block, true, record};
 }
 
+void log_refused(const void* ptr, const core::AllocRecord& record, core::ReleaseForm form,
+                 const void* caller, std::uint32_t stack_id) {
+    log_error({core::ErrorCode::mismatched_free, record.kind, form, ptr, record.size, caller,
+               stack_id, record.stack_id, core::invalid_stack_id, 1});
+}
+
 // Logs a call that would corrupt the heap; the block is still alive, so its record goes back.
 ReleaseCheck refuse_release(void* ptr, const core::AllocRecord& record, core::ReleaseForm form,
                             const void* caller, std::uint32_t stack_id) {
     forget_freed_block(ptr);
     track_block(ptr, record.size, record.stack_id, record.kind, record.heap_id);
-    log_error({core::ErrorCode::mismatched_free, record.kind, form, ptr, record.size, caller,
-               stack_id, record.stack_id, core::invalid_stack_id, 1});
+    log_refused(ptr, record, form, caller, stack_id);
     return {ReleaseAction::skip, ptr, false, record};
 }
 
@@ -347,6 +352,17 @@ ReleaseCheck check_heap_release(void* ptr, core::ReleaseForm form, HANDLE heap, 
         return refuse_release(ptr, record, form, caller, core::invalid_stack_id);
     }
     return finish_tracked(ptr, record, form, caller, core::invalid_stack_id, false);
+}
+
+bool check_heap_resize(const void* ptr, HANDLE heap, DWORD flags, const void* caller) {
+    apply_late_drops();
+    core::AllocRecord record{};
+    if (!find_block(ptr, record) || is_from_heap(record, heap) ||
+        is_valid_in_heap(heap, flags, ptr)) {
+        return true;
+    }
+    log_refused(ptr, record, core::ReleaseForm::heap_realloc_call, caller, core::invalid_stack_id);
+    return false;
 }
 
 void release_block(void* ptr, core::ReleaseForm form, const CrtHeap& heap, const void* caller) {

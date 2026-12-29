@@ -15,13 +15,17 @@ struct alignas(cache_line_size) HookSlot {
     std::atomic<int> active_calls{0};
     // Calls between try_enter_hook and leave_record_hook.
     std::atomic<int> active_record_calls{0};
-    char padding[cache_line_size - 2 * sizeof(std::atomic<int>)] = {};
+    // Resizes in Windows DLLs whose block has no record meanwhile. They may run for any time.
+    std::atomic<int> active_resizes{0};
+    char padding[cache_line_size - 3 * sizeof(std::atomic<int>)] = {};
 };
 
 extern HookSlot hook_slots[hook_slot_count];
 extern std::atomic<DWORD> exiting_thread_id;
 // Set with exiting_thread_id, or alone by close_record_gate.
 extern std::atomic<DWORD> record_gate_thread_id;
+// Set by close_exit_gate_for_scan, before the gate closes.
+extern std::atomic<bool> scan_waits_for_resizes;
 
 inline HookSlot& current_hook_slot() {
     // Windows thread ids are multiples of 4.
@@ -74,6 +78,8 @@ bool is_holding_up_exit();
 
 // False when threads other than the caller are still inside a hook after one second.
 bool close_exit_gate(bool caller_in_hook);
+// The same right before the blocks are read: also waits for the active resizes, in the same second.
+void close_exit_gate_for_scan(bool caller_in_hook);
 
 // Turns away only the hooks that try_enter_hook opens, so no thread is held. ExitProcess then kills
 // none of them inside a registry lock. False when a call is still running at the deadline.

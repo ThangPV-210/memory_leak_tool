@@ -36,7 +36,13 @@
 - `mlt_watch` could name a DLL for a leak of an unloaded one that had the same address
 - The report at exit could miss a block that another thread was resizing with `realloc`, `_recalloc`, `HeapReAlloc` or a
   resizing `_aligned_*` function. mlt now waits for those calls, for one second at most, also in a program without DLLs
-  of its own. A program with a `/MT` module can still miss such a block; see `docs/limitations.md`
+  of its own
+- In a program with a `/MT` module, the report at exit could miss a block that another thread was resizing, also with
+  `_expand`. With DLLs of its own, a `/MT` program can still miss a block during `_aligned_realloc`; see
+  `docs/limitations.md`
+- A report could miss a block that a Windows DLL was resizing with `_expand`. The report at exit now also waits for the
+  other resizing functions in Windows DLLs
+- `mlt_report` called after the report at exit now says so when it cannot list new blocks of a `/MT` module
 - Without a debugger, a program could stand still for up to 10 seconds per report line, at exit or in `mlt_report`, when
   another program held the mutex of `OutputDebugString` or a listener such as DebugView did not read. The whole report
   now goes to stderr first, and mlt then waits half a second at most to send it on. A listener that misses lines is

@@ -7,6 +7,7 @@
 #include <new>
 
 #include "core/hash.h"
+#include "core/stack_depot.h"
 #include "core/thread_locals.h"
 #include "runtime/exit_gate.h"
 #include "runtime/record_drop.h"
@@ -220,6 +221,16 @@ bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id, core
 bool untrack_block(const void* ptr, core::AllocRecord* removed) {
     apply_late_drops();
     return erase_record(ptr, removed);
+}
+
+void update_resized(const void* ptr, std::size_t size, std::uint32_t stack_id) {
+    // Or the record of a block that a Windows DLL freed late could pass for this one.
+    apply_late_drops();
+    core::AllocRecord record{};
+    if (find_block(ptr, record)) {
+        track_block(ptr, size, stack_id != core::invalid_stack_id ? stack_id : record.stack_id,
+                    record.kind, record.heap_id);
+    }
 }
 
 bool untrack_freed_block(const void* ptr, std::uint32_t free_stack_id, core::AllocRecord& removed) {

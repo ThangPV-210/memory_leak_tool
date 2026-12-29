@@ -25,6 +25,7 @@ int main() {
     // Its owner may free it unseen, so resizing it here must not start tracking it.
     const auto unseen_alloc = mlt::test::raw_export<HeapAllocFn>(L"kernel32.dll", "HeapAlloc");
     mlt::test::keep(HeapReAlloc(heap, 0, unseen_alloc(heap, 0, 16), 5000));
+    mlt::test::keep(HeapReAlloc(heap, HEAP_REALLOC_IN_PLACE_ONLY, unseen_alloc(heap, 0, 640), 80));
     mlt_report();
     return mlt::test::finish();
 }

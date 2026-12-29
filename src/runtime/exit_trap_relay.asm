@@ -4,8 +4,10 @@ extern mlt_on_process_end : proc
 
 .code
 mlt_terminate_relay proc
-    cmp rcx, -1
-    je mlt_on_process_end
+    ; -1 is the current process, and 0 all its other threads.
+    lea rax, [rcx + 1]
+    cmp rax, 1
+    jbe mlt_on_process_end
     jmp mlt_terminate_process
 mlt_terminate_relay endp
 

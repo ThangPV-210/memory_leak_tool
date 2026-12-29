@@ -8,7 +8,9 @@
 #include "busy_report.h"
 
 // Usage: ROUNDS LONGEST_MS EXPECTED PROGRAM [ARGUMENT]. Every run ends in time, with one report and
-// exit code 0. Set REPEAT_EXIT_CRT_CRASHES for a program that its CRT crashes without mlt too.
+// exit code 0. Set REPEAT_EXIT_CRT_CRASHES for a program that its CRT crashes or hangs without mlt
+// too; it must still print its report.
+// Set REPEAT_EXIT_REJECTED to a text that no run may print.
 // Give "busy" for EXPECTED to check the report of static_crt_busy_exit; see busy_report.h.
 // With "busy_rate" few runs may list blocks of the killed thread.
 namespace {
@@ -43,6 +45,8 @@ int main(int argc, char** argv) {
     const bool crt_crashes = GetEnvironmentVariableA("REPEAT_EXIT_CRT_CRASHES", nullptr, 0) != 0;
     // Error reporting delays a crash, which can hide it or save the report; CMake turns it off.
     SetErrorMode(crt_crashes ? 0 : SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    char rejected[256] = "";
+    GetEnvironmentVariableA("REPEAT_EXIT_REJECTED", rejected, sizeof(rejected));
     int slow_runs = 0;
     int bad_exits = 0;
     int wrong_runs = 0;
@@ -70,7 +74,8 @@ int main(int argc, char** argv) {
         std::string output;
         std::thread reader([&] { output = read_all(read_end); });
         constexpr DWORD hang_ms = 15000;
-        if (WaitForSingleObject(process.hProcess, hang_ms) == WAIT_TIMEOUT) {
+        const bool hangs = WaitForSingleObject(process.hProcess, hang_ms) == WAIT_TIMEOUT;
+        if (hangs) {
             TerminateProcess(process.hProcess, 1);
         }
         const ULONGLONG elapsed_ms = GetTickCount64() - start;
@@ -85,7 +90,7 @@ int main(int argc, char** argv) {
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
         slowest_ms = elapsed_ms > slowest_ms ? elapsed_ms : slowest_ms;
-        slow_runs += elapsed_ms > longest_ms ? 1 : 0;
+        slow_runs += elapsed_ms > longest_ms && !(hangs && crt_crashes) ? 1 : 0;
         bool is_expected = count(output, expected) == 1;
         if (expected == "busy" || checks_rate) {
             const mlt::test::BusyReport report = busy_report.check(output);
@@ -93,7 +98,8 @@ int main(int argc, char** argv) {
             held_runs += report == mlt::test::BusyReport::with_held_blocks ? 1 : 0;
         }
         if (count(output, "\nSummary: ") != 1 || !is_expected ||
-            output.find("SCENARIO FAIL") != std::string::npos) {
+            output.find("SCENARIO FAIL") != std::string::npos ||
+            (rejected[0] != '\0' && output.find(rejected) != std::string::npos)) {
             ++wrong_runs;
             std::printf("%s\n", output.c_str());
         }

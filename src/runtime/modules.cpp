@@ -106,6 +106,12 @@ std::size_t pending_start_dll_count() {
         [](const core::ModuleEntry& entry) { return !entry.is_late && is_still_pending(entry); });
 }
 
+bool has_late_dlls() {
+    return count_modules([](const core::ModuleEntry& entry) {
+               return entry.is_late && !entry.is_system;
+           }) != 0;
+}
+
 bool finish_pending_dll(const void* address) {
     core::ModuleEntry* const entry = modules.find_loaded(reinterpret_cast<std::uintptr_t>(address));
     return entry != nullptr && entry->is_pending.exchange(false);

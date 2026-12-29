@@ -46,20 +46,23 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
   `_aligned_offset_realloc`, `_aligned_offset_recalloc`, các hàm free tương ứng, và bản `_dbg` của tất cả các hàm này.
 - **Báo cáo in ra đúng lúc một thread khác đang đổi cỡ khối có thể thiếu khối đó**: mlt gỡ bản ghi trước khi gọi hàm
   thật và chỉ ghi lại sau khi hàm trả về. Điều này đúng với `realloc`, `_recalloc`, các hàm `_aligned_*` đổi cỡ và
-  `HeapReAlloc`. Báo cáo lúc thoát của chương trình chỉ có module `/MD` không bị: mlt chờ các lời gọi đó xong rồi mới
-  in, tối đa 1 giây. Các báo cáo sau vẫn có thể thiếu khối:
+  `HeapReAlloc`. Báo cáo lúc thoát của chương trình không có DLL người dùng không bị: mlt chờ các lời gọi đó xong, tối đa
+  1 giây, rồi mới đọc danh sách khối, kể cả khi DLL dưới `C:\Windows` là bên đổi cỡ.
+  `_expand` cũng không bị, vì khối không đổi địa chỉ. Các báo cáo sau vẫn có thể thiếu khối:
   - `mlt_report()` gọi giữa chừng;
-  - báo cáo lúc thoát khi chương trình có module `/MT`. Khi một thread gọi `realloc` liên tục trên một khối trong exe
-    `/MT`, 41 đến 50 trên 60 lượt thoát thiếu khối đó;
   - báo cáo lúc thoát khi chương trình thoát bằng `ExitProcess`, `_exit`, `quick_exit`, khi exe không có object thoát, và
     khi báo cáo không có ký hiệu vì một trong các lý do ở mục
-    [Theo dõi, báo cáo và lúc thoát](#theo-dõi-báo-cáo-và-lúc-thoát).
+    [Theo dõi, báo cáo và lúc thoát](#theo-dõi-báo-cáo-và-lúc-thoát);
+  - báo cáo lúc thoát khi exe `/MT` có DLL người dùng và một thread đang gọi `_aligned_realloc`. CRT tĩnh cấp khối mới rồi
+    free khối cũ, mà khối cấp sau khi cửa chặn đóng thì không được ghi. Khi gọi liên tục trên một khối, 7 trên 60 lượt
+    thoát (Release) và 60 trên 60 lượt (Debug) thiếu khối đó.
 
-  `_expand` của CRT dùng chung không bị, trừ hai trường hợp:
-  - `_expand` của CRT tĩnh (`/MT`, `/MTd`), vì nó đổi cỡ bằng `HeapReAlloc`. Khi một thread gọi `_expand` liên tục trên
-    một khối (exe `/MT`, bản Release), 26 trong 30 lượt thoát có báo cáo thiếu khối đó. Chương trình thường gọi thưa hơn
-    nhiều, nên hiếm gặp hơn;
-  - `_expand` do DLL dưới `C:\Windows` gọi. Trường hợp này chỉ mới thấy qua đọc code, chưa đo.
+  Để báo cáo đủ, hãy dừng hoặc join các thread còn cấp phát trước khi gọi `mlt_report()` và trước khi thoát.
+- **`_aligned_realloc` trong module `/MT` có thể hiện thành hai khối** nếu báo cáo in ra đúng lúc một thread đang gọi nó: khối
+  mới đã cấp mà khối cũ chưa free, nên lúc đó cả hai đều đang sống.
+- **DLL của Windows free hoặc đổi cỡ khối của chương trình bằng `_o_free`, `_o_realloc` và các tên `_o_*` khác thì khối đó
+  bị báo leak giả.** Đây là các hàm riêng của `ucrtbase.dll` mà mlt chưa hook. Nhiều DLL của Windows gọi các tên
+  này. Khối do chính DLL đó cấp thì không sao, vì mlt không theo dõi.
 - **Bản Debug: khối cấp với kiểu `_CRT_BLOCK` không được báo leak**, ví dụ `_malloc_dbg(n, _CRT_BLOCK, ...)`. STL dùng kiểu
   này cho dữ liệu locale (cả `std::locale::facet` của chương trình), và `_CrtDumpMemoryLeaks` cũng bỏ qua nó.
 - **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
@@ -338,19 +341,23 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   handle lấy từ `OpenProcess`, khi process bị kết thúc từ bên ngoài hoặc bằng `__fastfail`, và khi mlt không sửa được
   `NtTerminateProcess`.
 - Nếu một thread vẫn đang nạp DLL lúc chương trình thoát, báo cáo lúc thoát bỏ qua mọi khối cấp sau khi cửa chặn đóng, vì
-  DLL đó sẽ tự trả chúng. Khối cũ mà thread đó đổi cỡ đúng lúc này cũng bị bỏ qua. Khi chương trình có module `/MT`, hoặc
-  khi báo cáo không có ký hiệu, mlt không bỏ qua như vậy, nên khối của DLL đang nạp có thể bị báo leak giả.
+  DLL đó sẽ tự trả chúng. Khối cũ mà thread đó đổi cỡ đúng lúc này cũng bị bỏ qua. Khi chương trình có module `/MT`, khi
+  báo cáo không có ký hiệu, hoặc khi đó là DLL đầu tiên chương trình nạp trong lúc chạy, mlt không bỏ qua như vậy, nên khối
+  của DLL đang nạp có thể bị báo leak giả.
 - Nếu `FreeLibrary` gỡ DLL cuối cùng đang được chờ đúng lúc thread khác đang trong `mlt_report()`, báo cáo lúc
   thoát bị hoãn tới khi process kết thúc. Khi đó DLL đã được gỡ, nên khối cấp trong destructor của nó chỉ có
   `module+0xOFFSET`.
 - Chỉ chờ DLL dùng phần khởi động DLL của CRT (có import `_initterm`). DLL có phần đó nhưng đặt
   entry point riêng không gọi nó sẽ chặn báo cáo lúc thoát, chỉ còn dòng `exit report waits`.
-- Có DLL người dùng, hoặc chương trình chỉ có module `/MD`, mà còn thread chạy lúc thoát: mlt giữ các
-  thread khác ở cửa hook (tối đa 2 giây) và chờ tối đa 1 giây cho các lời gọi CRT đang dở xong, để `ExitProcess` không giết thread đang giữ
-  lock của CRT hay của mlt. Thread đang giữ loader lock (đang kết thúc, đang nạp hoặc gỡ DLL) được đi
+- Còn thread chạy lúc thoát: mlt đóng cửa chặn, giữ các thread khác ở cửa hook (tối đa 2 giây) và chờ tối đa 1 giây cho
+  các lời gọi CRT đang dở xong, để `ExitProcess` không giết thread đang giữ lock của CRT hay của mlt. Có DLL người dùng thì
+  cửa đóng trước khi destructor của DLL chạy, không có thì đóng ngay trước khi mlt đọc danh sách khối. Thread của module
+  `/MT` không bị giữ (xem bên dưới). Thread đang giữ loader lock (đang kết thúc, đang nạp hoặc gỡ DLL) được đi
   qua, vì `ExitProcess` cũng cần lock đó. Nếu code thoát phải chờ một thread đang bị giữ, process
   thoát chậm thêm tối đa 2 giây. Không có DLL người dùng, một thread `realloc` liên tục làm lúc thoát chậm thêm trung
-  bình 6 đến 12 ms, và một thread kẹt trong CRT làm chậm thêm 1 giây. Không có thread nào đang chạy thì không chậm thêm.
+  bình 6 đến 12 ms, ở exe `/MT` là khoảng 20 ms (Release) và 40 ms (Debug). Một thread kẹt trong CRT làm chậm thêm 1
+  giây; ở exe `/MT` thì chỉ khi thread kẹt ngay trong hàm heap của Windows. Không có thread nào đang chạy thì không
+  chậm thêm.
 - Vẫn có lock của mlt bị thread đã chết giữ, hoặc với debug CRT (`/MDd`) hết 1 giây mà còn thread kẹt
   trong CRT, thì báo cáo được thay bằng ảnh chụp lấy trước khi destructor của DLL chạy, có dòng
   `printing a snapshot ...` ở đầu. Ảnh chụp liệt kê cả khối mà destructor của DLL hoặc thread khác
@@ -389,8 +396,7 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   - code thoát chờ một thread khác, mà thread đó đang chờ lock của mlt. Thread giữ loader lock cũng vậy nếu nó đã chờ từ
     trước khi cửa chặn đóng;
   - thread bị treo sau khi `exit` bắt đầu nhưng trước khi cửa chặn đóng (ví dụ do một handler `atexit` treo nó), rồi
-    một handler hay destructor chạy trước cửa chặn lại cấp phát hoặc free. Cửa chỉ đóng khi chương trình có DLL người dùng
-    hoặc chỉ có module `/MD`;
+    một handler hay destructor chạy trước cửa chặn lại cấp phát hoặc free;
   - `HeapCreate` và `HeapDestroy` dùng một lock riêng của mlt. Lock đó chưa có hạn chờ khi cửa chặn chưa đóng và mlt chưa
     thôi theo dõi, ví dụ khi thread bị treo chỉ giữ đúng lock này;
   - thread bị treo đúng trong khoảng rất ngắn giữa lúc mlt thử các lock và lúc mlt đọc bảng khối. Phần ký hiệu cũng có khe
@@ -446,6 +452,9 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   `/MT` cấp thêm không được ghi nhận, và mỗi lần thread đó free, realloc hoặc huỷ heap được ghi vào một bảng 65.536 ô,
   không khoá và không chờ. mlt làm theo bảng này trước khi ghi hay gỡ bản ghi khác và trước khi in báo cáo, nên khối đã
   free không thành leak giả. Khối cấp thêm rồi free ngay trong lúc thoát không tốn ô.
+  Không có DLL người dùng thì báo cáo lúc thoát đã đọc xong danh sách khối ngay khi cửa đóng, nên không cần bảng này. Nếu một
+  destructor chạy sau đó gọi `mlt_report()`, báo cáo ấy có thể thiếu các khối mới của module `/MT` và có dòng
+  `[mlt] the process is exiting; this report may miss blocks ...`.
   Mỗi ô chỉ dùng một lần và tốn 64 byte RAM khi được ghi tới, nhưng cả 4 MiB của bảng được tính vào bộ nhớ đã cam kết
   (commit) của chương trình ngay từ lúc khởi động. Bảng đầy thì báo cáo có dòng `[mlt] other threads freed more
   than 65,536 blocks ...`: vài leak trong đó có thể là giả, và `MLT003` bị tắt một phần như khi có DLL chưa được hook.

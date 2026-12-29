@@ -38,7 +38,9 @@ PatchState set_exit_trap(void (*handler)(LONG status)) {
 }  // namespace mlt::runtime
 
 extern "C" LONG NTAPI mlt_on_process_end(HANDLE process, LONG status) {
-    // Cleared first, so a second hit inside the handler goes straight through.
+    // The first call of ExitProcess comes before this holds. A nested one, in a DLL destructor,
+    // ends the process right there. Cleared first, so a second hit inside the handler goes straight
+    // through.
     if (mlt::runtime::process_is_exiting()) {
         void (*const handler)(LONG) = mlt::runtime::trap_handler.exchange(nullptr);
         if (handler != nullptr) {

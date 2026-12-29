@@ -6,6 +6,7 @@
 
 #include "core/late_drops.h"
 #include "core/ptr_table.h"
+#include "runtime/exit_gate.h"
 
 namespace mlt::runtime {
 
@@ -19,8 +20,9 @@ constexpr std::size_t late_drop_capacity = 65536;
 extern core::LateDropLog late_drops;
 
 struct ResizedBlock {
-    bool was_tracked;
     core::AllocRecord record;
+    // Set when the block lost its record; counts the call in active_resizes until end_resize.
+    HookSlot* slot;
     // Set when the gate was closed.
     core::LateDrop* late;
 };
@@ -30,10 +32,13 @@ void init_late_drops();
 
 // Call before the real release: once the block is freed, another thread may reuse its address.
 void drop_record(const void* ptr);
-// Call around the real resize; a null moved leaves the old block tracked, with its old size.
+// Call around the real resize, also when it raises; a null moved leaves the old block tracked, with
+// its old size.
 ResizedBlock begin_resize(const void* ptr);
 void end_resize(const ResizedBlock& old_block, const void* ptr, const void* moved,
                 std::size_t size);
+// Call after a resize that kept the address.
+void note_resized_in_place(const void* ptr, std::size_t size);
 
 // Makes the logged changes; tracked_ptr is the address about to get a new record, or null.
 void apply_open_late_drops(const void* tracked_ptr);
