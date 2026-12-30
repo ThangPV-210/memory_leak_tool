@@ -2557,6 +2557,10 @@ foreach(lock shard depot)
     PASS_REGULAR_EXPRESSION "^[[]mlt[]] report skipped: a thread did not release an mlt lock in time\nSCENARIO OK\n${held_lock_snapshot}"
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;Summary: .*Summary: ")
 endforeach()
+# An incremental link keeps imports that are no longer used, so this needs the release build.
+add_mlt_scenario(unwind_free_hooks SOURCES unwind_free_hooks.cpp LIBRARIES mlt_iat_patch
+  CONFIGURATIONS Release
+  PASS_REGEX "SCENARIO OK")
 # The lock is held since before the exit gate closed, so there is no snapshot either: since before
 # main returned, or since an early atexit handler. Without a user DLL no gate closes at all.
 add_executable(scenario_suspended_lock_no_dll suspended_lock_exit.cpp)
