@@ -93,6 +93,38 @@ bool is_live_block(const void* ptr, bool aligned, const CrtHeap& heap) {
     }
 }
 
+// Call only for a live aligned block. True when its header is left over from a freed block, as mlt
+// has a record of another block in the same memory.
+bool has_new_owner(const void* ptr, const CrtHeap& heap) {
+    core::FreedBlock freed{};
+    // A valid block that mlt never saw may lie where a stale record is.
+    if (!find_freed_block(ptr, freed)) {
+        return false;
+    }
+    const bool is_debug_crt = heap.is_valid_pointer != nullptr;
+    const auto* const header = reinterpret_cast<const std::uintptr_t*>(
+        reinterpret_cast<std::uintptr_t>(ptr) & ~std::uintptr_t{7});
+    const std::uintptr_t base = is_debug_crt ? header[-2] : header[-1];
+    core::AllocRecord record{};
+    if (find_block(reinterpret_cast<const void*>(base), record)) {
+        // A static CRT gets the memory of its valid aligned blocks from HeapAlloc.
+        return record.kind != core::BlockKind::heap_block;
+    }
+    // The record of an aligned block has its own address, which depends on the alignment.
+    const std::uintptr_t first_address = base + (is_debug_crt ? 2 : 1) * sizeof(void*);
+    const std::uintptr_t end = base + heap.size_of(reinterpret_cast<void*>(base));
+    for (std::uintptr_t alignment = sizeof(void*);; alignment *= 2) {
+        const std::uintptr_t address = (first_address + alignment - 1) & ~(alignment - 1);
+        if (address >= end) {
+            return false;
+        }
+        if (find_block(reinterpret_cast<const void*>(address), record) &&
+            core::is_aligned(record.kind)) {
+            return true;
+        }
+    }
+}
+
 // Old heap headers inside an aligned block can make it look plain, so its own header decides.
 bool fits_alignment(const void* ptr, bool aligned, const CrtHeap& heap) {
     const bool has_aligned_header = is_live_block(ptr, true, heap);
@@ -317,7 +349,8 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
         // Certain even with a stale record: no live block that fits the call starts at ptr.
         return finish_tracked(cookie_block, record, form, caller, stack_id, true);
     }
-    if (aligned && !is_inside_array && is_live_block(ptr, true, heap)) {
+    if (aligned && !is_inside_array && is_live_block(ptr, true, heap) &&
+        !has_new_owner(ptr, heap)) {
         return {ReleaseAction::aligned_free, ptr, false, record};
     }
     core::MemoryError error{core::ErrorCode::invalid_free,
