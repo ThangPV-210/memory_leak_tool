@@ -2017,7 +2017,8 @@ use_static_crt(static_aligned_plugin)
 # The debug CRTs cannot free each other's blocks.
 add_mlt_scenario(aligned_free_static_crt SOURCES aligned_free_static_crt.cpp CONFIGURATIONS Release
   LIBRARIES static_aligned_plugin
-  PASS_REGEX "SCENARIO OK" FAIL_REGEX "SCENARIO FAIL;error MLT00")
+  PASS_REGEX "SCENARIO OK\n.*==== mlt: 1 leak groups, 1 blocks, 3[0-9][0-9] bytes ====\n"
+  FAIL_REGEX "SCENARIO FAIL;error MLT00")
 # The second one lies in the directory of the program, so mlt tracks its blocks too.
 foreach(plugin wrapper_windows_plugin wrapper_user_plugin)
   add_library(${plugin} SHARED windows_plugin.cpp)

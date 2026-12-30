@@ -39,6 +39,8 @@
 - The same false leak after `_aligned_recalloc`, `_aligned_offset_realloc` or `_aligned_offset_recalloc` in a Windows DLL
 - A second `_aligned_free` or `_aligned_realloc` of a block could free another block that had got the same memory. mlt now
   reports `MLT002` and leaves that block alone. `docs/limitations.md` lists the cases it still cannot tell
+- An aligned block of a `/MT` DLL that a `/MD` module gave to `_aligned_free` or `_aligned_realloc` was a false leak in
+  release builds
 - `mlt_watch` could name a DLL for a leak of an unloaded one that had the same address
 - The report at exit could miss a block that another thread was resizing with `realloc`, `_recalloc`, `HeapReAlloc` or a
   resizing `_aligned_*` function. mlt now waits for those calls, for one second at most, also in a program without DLLs
