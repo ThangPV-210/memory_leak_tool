@@ -2123,6 +2123,17 @@ add_mlt_scenario(windows_dll_late_full SOURCES windows_dll_late_full.cpp
   PASS_REGEX "${late_header}3 leak groups, 17 blocks, 3,000,112 bytes ====${location}windows_dll_late_full.cpp[(]59[)]: warning MLT001: 3,000,000 bytes in 15 blocks [^\n]*\n[^\n]*${location}windows_dll_late_full.cpp[(]57[)]: warning MLT001: 72 bytes in 1 blocks [^\n]*\n[^\n]*${plugin_leak}[[]mlt[]] other threads freed more than 65,536 blocks while the process was exiting[;] some leaks listed here may be false\nSummary: "
   FAIL_REGEX ${late_errors})
 set_tests_properties(component.windows_dll_late_full PROPERTIES TIMEOUT 60)
+# The report says how many blocks it lacks. A block that is allocated and freed late takes no entry.
+set(late_blocks_notice "[[]mlt[]] about 3 blocks that other threads allocated while the process was exiting are not listed\n")
+add_mlt_scenario(static_crt_late_blocks SOURCES static_crt_late_blocks.cpp STATIC_CRT
+  LIBRARIES global_plugin
+  PASS_REGEX "${late_header}1 leak groups, 1 blocks, 40 bytes ====${plugin_leak}${late_blocks_notice}"
+  FAIL_REGEX ${late_errors} "other threads freed")
+add_exe_test(NAME component.static_crt_late_blocks_msbuild COMMAND scenario_static_crt_late_blocks)
+set_tests_properties(component.static_crt_late_blocks_msbuild PROPERTIES
+  ENVIRONMENT "MLT_OPTIONS=report=msbuild"
+  PASS_REGULAR_EXPRESSION "warning MLT001: 40 bytes in 1 blocks [^\n]*\n${late_blocks_notice}"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;other threads freed")
 # A thread is suspended while it holds the lock of the log: the exiting thread goes on without it.
 set(late_lock_notice "[[]mlt[]] a stopped thread held an mlt lock, so mlt missed some frees while the process was exiting[;] some leaks listed here may be false\n")
 add_mlt_scenario(windows_dll_late_lock SOURCES windows_dll_late_lock.cpp

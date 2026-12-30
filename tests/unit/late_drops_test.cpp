@@ -326,3 +326,15 @@ TEST(LateDropLog, AppliesWhileThreadsKeepAdding) {
     EXPECT_FALSE(log.has_open());
     EXPECT_FALSE(log.is_full());
 }
+
+TEST_F(LateDropLogTest, CountsTheBlocksWithoutARecord) {
+    EXPECT_EQ(log.alloc_count(), 0u);
+    log.add_alloc(fake_ptr(1));
+    log.add_alloc(fake_ptr(2));
+    log.add_alloc(fake_ptr(3));
+    EXPECT_EQ(log.alloc_count(), 3u);
+    log.add_free(fake_ptr(2));
+    EXPECT_TRUE(log.take_alloc(fake_ptr(3)));
+    EXPECT_EQ(log.alloc_count(), 1u);
+    EXPECT_FALSE(log.has_open());
+}

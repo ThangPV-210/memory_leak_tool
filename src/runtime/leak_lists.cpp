@@ -241,7 +241,13 @@ bool collect_leaks(LeakLists& lists, SymbolSession* symbols, ScanGate gate) {
         return false;
     }
     for_each_block(&add_block, &lists);
-    lists.has_missed_drop = gate == ScanGate::leave ? has_missed_drop() : had_missed_drop.load();
+    if (gate == ScanGate::leave) {
+        lists.has_missed_drop = has_missed_drop();
+        lists.missed_alloc_count = late_drops.alloc_count();
+    } else {
+        // The report shows the blocks as they were when the gate closed.
+        lists.has_missed_drop = had_missed_drop;
+    }
     sort_out(lists, lists.unsure, symbols);
     sort_out(lists, lists.before_start, symbols);
     for (core::Aggregator* const list :

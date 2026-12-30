@@ -49,6 +49,8 @@ public:
         return has_allocs_.load(std::memory_order_relaxed) && take_known_alloc(ptr);
     }
 
+    // The blocks of add_alloc that are still known; one pushed out by another is not counted.
+    std::size_t alloc_count() const;
     // True once a block got no record.
     bool has_allocs() const { return has_allocs_.load(std::memory_order_relaxed); }
 

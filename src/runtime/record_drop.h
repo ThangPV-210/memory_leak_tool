@@ -31,7 +31,8 @@ struct ResizedBlock {
 void init_late_drops();
 
 // Call before the real release: once the block is freed, another thread may reuse its address.
-void drop_record(const void* ptr);
+// True when the gate was closed, so the drop went to the log.
+bool drop_record(const void* ptr);
 // Call around the real resize, also when it raises; a null moved leaves the old block tracked, with
 // its old size.
 ResizedBlock begin_resize(const void* ptr);
@@ -46,6 +47,13 @@ inline void apply_late_drops(const void* tracked_ptr = nullptr) {
     late_drops.take_alloc(tracked_ptr);
     if (late_drops.has_open()) {
         apply_open_late_drops(tracked_ptr);
+    }
+}
+// For a block about to be freed.
+inline void apply_late_drops_before_erase(const void* ptr) {
+    late_drops.take_alloc(ptr);
+    if (late_drops.has_open()) {
+        apply_open_late_drops(nullptr);
     }
 }
 // See reclaim_lock.

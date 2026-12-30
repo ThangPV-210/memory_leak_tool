@@ -67,17 +67,18 @@ void init_late_drops() {
                     late_drop_capacity);
 }
 
-void drop_record(const void* ptr) {
+bool drop_record(const void* ptr) {
     if (ptr == nullptr) {
-        return;
+        return false;
     }
     HookSlot* const slot = try_enter_hook();
     if (slot == nullptr) {
         late_drops.add_free(ptr);
-        return;
+        return true;
     }
     untrack_block(ptr);
     leave_record_hook(*slot);
+    return false;
 }
 
 ResizedBlock begin_resize(const void* ptr) {

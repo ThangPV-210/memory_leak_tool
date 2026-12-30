@@ -719,16 +719,23 @@ void write_missed_drops(const ReportOutput& output, const LeakLists& lists) {
     emit_line(output, line, notice);
 }
 
-// Without this line, mlt_report during the exit could look clean.
-void write_missed_allocs(const ReportOutput& output) {
-    if (!output.is_requested || !late_drops.has_allocs()) {
+// Without this line, a report during the exit could look clean.
+void write_missed_allocs(const ReportOutput& output, const LeakLists& lists) {
+    if (output.is_requested ? !late_drops.has_allocs() : lists.missed_alloc_count == 0) {
         return;
     }
     char line[line_capacity];
     core::Formatter notice(line, text_capacity);
-    notice.put(
-        "[mlt] the process is exiting; this report may miss blocks that other threads allocated "
-        "since then");
+    if (output.is_requested) {
+        notice.put(
+            "[mlt] the process is exiting; this report may miss blocks that other threads "
+            "allocated since then");
+    } else {
+        notice.put("[mlt] about ");
+        notice.put_thousands(lists.missed_alloc_count);
+        notice.put(
+            " blocks that other threads allocated while the process was exiting are not listed");
+    }
     emit_line(output, line, notice);
 }
 
@@ -768,7 +775,7 @@ void write_lists(const ReportOutput& output, SymbolSession* symbols, const LeakL
         write_hidden_groups(output, note_quota);
     }
     write_missed_drops(output, lists);
-    write_missed_allocs(output);
+    write_missed_allocs(output, lists);
     write_unlisted_blocks(output, lists.crt, "are held by the C runtime", options.crt_blocks);
     write_unlisted_blocks(output, lists.before_start,
                           "come from before the global constructors ran, and without symbols mlt "

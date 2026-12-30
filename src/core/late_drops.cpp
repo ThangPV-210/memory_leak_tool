@@ -12,6 +12,16 @@ void LateDropLog::add_alloc(const void* ptr) {
     has_allocs_.store(true, std::memory_order_relaxed);
 }
 
+std::size_t LateDropLog::alloc_count() const {
+    std::size_t count = 0;
+    if (has_allocs()) {
+        for (const std::atomic<const void*>& slot : allocs_) {
+            count += slot.load(std::memory_order_relaxed) != nullptr ? 1 : 0;
+        }
+    }
+    return count;
+}
+
 void LateDropLog::add_free(const void* ptr) {
     if (take_alloc(ptr)) {
         return;

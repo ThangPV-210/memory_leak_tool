@@ -33,6 +33,8 @@ struct LeakLists {
     core::Aggregator crt;
     // A record may have outlived its block.
     bool has_missed_drop = false;
+    // Known blocks that threads allocated after the gate closed. The lists lack them.
+    std::size_t missed_alloc_count = 0;
     // Without one, every block goes to the first list.
     bool has_static_modules = false;
 };

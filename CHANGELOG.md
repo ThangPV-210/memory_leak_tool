@@ -48,6 +48,10 @@
   `docs/limitations.md`
 - A report could miss a block that a Windows DLL was resizing with `_expand`. The report at exit now also waits for the
   other resizing functions in Windows DLLs
+- In a `/MT` program with DLLs of its own, the report at exit now says how many blocks it lacks because other threads
+  allocated them while the process was exiting, also with `report=msbuild`
+- `malloc` and `free` of other threads while a `/MT` program was exiting could fill the log of mlt, and the report then
+  said that some leaks may be false. A block that is allocated and freed in that time no longer takes an entry
 - `mlt_report` called after the report at exit now says so when it cannot list new blocks of a `/MT` module
 - Without a debugger, a program could stand still for up to 10 seconds per report line, at exit or in `mlt_report`, when
   another program held the mutex of `OutputDebugString` or a listener such as DebugView did not read. The whole report
