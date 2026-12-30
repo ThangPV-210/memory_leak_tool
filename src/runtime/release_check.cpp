@@ -93,6 +93,14 @@ bool is_live_block(const void* ptr, bool aligned, const CrtHeap& heap) {
     }
 }
 
+// The plain block that the CRT frees for this one. Call only for a live aligned block.
+std::uintptr_t plain_block_of(const void* ptr, const CrtHeap& heap) {
+    const auto* const header = reinterpret_cast<const std::uintptr_t*>(
+        reinterpret_cast<std::uintptr_t>(ptr) & ~std::uintptr_t{7});
+    const bool is_debug_crt = heap.is_valid_pointer != nullptr;
+    return is_debug_crt ? header[-2] : header[-1];
+}
+
 // Call only for a live aligned block. True when its header is left over from a freed block, as mlt
 // has a record of another block in the same memory.
 bool has_new_owner(const void* ptr, const CrtHeap& heap) {
@@ -102,9 +110,7 @@ bool has_new_owner(const void* ptr, const CrtHeap& heap) {
         return false;
     }
     const bool is_debug_crt = heap.is_valid_pointer != nullptr;
-    const auto* const header = reinterpret_cast<const std::uintptr_t*>(
-        reinterpret_cast<std::uintptr_t>(ptr) & ~std::uintptr_t{7});
-    const std::uintptr_t base = is_debug_crt ? header[-2] : header[-1];
+    const std::uintptr_t base = plain_block_of(ptr, heap);
     core::AllocRecord record{};
     if (find_block(reinterpret_cast<const void*>(base), record)) {
         // A static CRT gets the memory of its valid aligned blocks from HeapAlloc.
@@ -265,6 +271,15 @@ ReleaseCheck finish_tracked(void* block, const core::AllocRecord& record, core::
     return {action_for(core::is_aligned(record.kind)), block, true, record};
 }
 
+// For a live aligned block without a record of its own. A static CRT gets such blocks from
+// HeapAlloc, so the record is at the plain block.
+ReleaseCheck finish_untracked_aligned(void* ptr, const CrtHeap& heap) {
+    ReleaseCheck check{ReleaseAction::aligned_free, ptr, false, {}};
+    check.plain_block = reinterpret_cast<const void*>(plain_block_of(ptr, heap));
+    check.was_tracked = untrack_block(check.plain_block, &check.record);
+    return check;
+}
+
 void log_refused(const void* ptr, const core::AllocRecord& record, core::ReleaseForm form,
                  const void* caller, std::uint32_t stack_id) {
     log_error({core::ErrorCode::mismatched_free, record.kind, form, ptr, record.size, caller,
@@ -318,14 +333,15 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
             // HeapAlloc never makes an aligned block, so this one reused the address unseen.
             if (aligned) {
                 forget_freed_block(ptr);
-                return {ReleaseAction::aligned_free, ptr, false, {}};
+                return finish_untracked_aligned(ptr, heap);
             }
             return finish_tracked(ptr, record, form, caller, stack_id, false);
         }
         // A block that fits the call but not its record was freed behind our back and reused.
         if (core::is_aligned(record.kind) != aligned && fits_alignment(ptr, aligned, heap)) {
             forget_freed_block(ptr);
-            return {action_for(aligned), ptr, false, {}};
+            return aligned ? finish_untracked_aligned(ptr, heap)
+                           : ReleaseCheck{ReleaseAction::plain_free, ptr, false, {}};
         }
         return finish_tracked(ptr, record, form, caller, stack_id,
                               is_mismatch(record, form, caller));
@@ -335,7 +351,7 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     }
     // The array record below may be stale too, so a block that fits the call goes first.
     if (aligned && may_have_stale_records() && is_live_block(ptr, true, heap)) {
-        return {ReleaseAction::aligned_free, ptr, false, record};
+        return finish_untracked_aligned(ptr, heap);
     }
     // Before the aligned check: a cookie's unused bytes may hold the header of an old block.
     void* const cookie_block = find_cookie_block(ptr, form);
@@ -351,7 +367,7 @@ ReleaseCheck check_release(void* ptr, core::ReleaseForm form, const CrtHeap& hea
     }
     if (aligned && !is_inside_array && is_live_block(ptr, true, heap) &&
         !has_new_owner(ptr, heap)) {
-        return {ReleaseAction::aligned_free, ptr, false, record};
+        return finish_untracked_aligned(ptr, heap);
     }
     core::MemoryError error{core::ErrorCode::invalid_free,
                             record.kind,

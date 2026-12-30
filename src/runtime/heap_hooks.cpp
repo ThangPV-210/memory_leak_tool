@@ -120,11 +120,14 @@ thread_local const void* late_freed_ptr = nullptr;
 template <std::size_t provider>
 BOOL late_heap_free(HANDLE heap, DWORD flags, void* ptr) {
     late_freed_ptr = ptr;
+    BOOL freed = FALSE;
+    // A return in here would unwind, which takes a lock of ntdll that the exit needs.
     __try {
-        return real_heap[provider].free(heap, flags, ptr);
+        freed = real_heap[provider].free(heap, flags, ptr);
     } __finally {
         late_freed_ptr = nullptr;
     }
+    return freed;
 }
 
 template <std::size_t provider>

@@ -1895,8 +1895,9 @@ foreach(way own_table quick_exit cexit)
   set_tests_properties(component.exit_handlers_${way} PROPERTIES TIMEOUT 30
     PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${exit_handlers_notice_${way}}[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [^\n]*\n    scenario_exit_handlers.exe[+]0x[^\n]*\nSummary: [^\n]*\n$")
 endforeach()
+# A thread may have the plugin loaded when the exit looks for it, or load it right after that.
 add_mlt_scenario(unload_loop_exit SOURCES unload_loop_exit.cpp
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*${location}unload_loop_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: ")
+  PASS_REGEX "SCENARIO OK\n([[]mlt[]] exit report (waits|does not wait) for 1 DLL[^\n]*\n)?[[]mlt[]] active: .*${location}unload_loop_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: ")
 add_mlt_scenario(dll_main_alloc_exit SOURCES dll_main_alloc_exit.cpp
   PASS_REGEX "SCENARIO OK\n.*${location}dll_main_alloc_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: .*\nSummary: ")
 add_mlt_scenario(dll_main_exit SOURCES dll_main_exit.cpp
@@ -2017,7 +2018,8 @@ use_static_crt(static_aligned_plugin)
 # The debug CRTs cannot free each other's blocks.
 add_mlt_scenario(aligned_free_static_crt SOURCES aligned_free_static_crt.cpp CONFIGURATIONS Release
   LIBRARIES static_aligned_plugin
-  PASS_REGEX "SCENARIO OK" FAIL_REGEX "SCENARIO FAIL;error MLT00")
+  PASS_REGEX "SCENARIO OK\n.*==== mlt: 1 leak groups, 1 blocks, 3[0-9][0-9] bytes ====\n"
+  FAIL_REGEX "SCENARIO FAIL;error MLT00")
 # The second one lies in the directory of the program, so mlt tracks its blocks too.
 foreach(plugin wrapper_windows_plugin wrapper_user_plugin)
   add_library(${plugin} SHARED windows_plugin.cpp)
@@ -2557,6 +2559,10 @@ foreach(lock shard depot)
     PASS_REGULAR_EXPRESSION "^[[]mlt[]] report skipped: a thread did not release an mlt lock in time\nSCENARIO OK\n${held_lock_snapshot}"
     FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;Summary: .*Summary: ")
 endforeach()
+# An incremental link keeps imports that are no longer used, so this needs the release build.
+add_mlt_scenario(unwind_free_hooks SOURCES unwind_free_hooks.cpp LIBRARIES mlt_iat_patch
+  CONFIGURATIONS Release
+  PASS_REGEX "SCENARIO OK")
 # The lock is held since before the exit gate closed, so there is no snapshot either: since before
 # main returned, or since an early atexit handler. Without a user DLL no gate closes at all.
 add_executable(scenario_suspended_lock_no_dll suspended_lock_exit.cpp)

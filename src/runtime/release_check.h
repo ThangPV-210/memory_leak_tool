@@ -24,6 +24,8 @@ struct ReleaseCheck {
     void* block;
     bool was_tracked;
     core::AllocRecord record;
+    // Set when the record was here instead of at the freed address.
+    const void* plain_block = nullptr;
 };
 
 // Untracks the block and logs a wrong release. Needs an entered ReentryGuard and a non-null ptr.

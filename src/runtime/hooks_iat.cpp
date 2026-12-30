@@ -300,8 +300,8 @@ void* checked_resize(const ResizeCall& call, Resize&& real_resize) {
         }
     } else if (old_block.was_tracked && !(can_resize && call.frees)) {
         // A failed call leaves the old block alive.
-        track_block(call.ptr, old_record.size, old_record.stack_id, old_record.kind,
-                    old_record.heap_id);
+        track_block(old_block.plain_block != nullptr ? old_block.plain_block : call.ptr,
+                    old_record.size, old_record.stack_id, old_record.kind, old_record.heap_id);
     }
     return moved;
 }
