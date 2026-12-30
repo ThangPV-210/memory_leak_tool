@@ -257,7 +257,8 @@ $env:MLT_OPTIONS = "stack_depth=32:max_groups=20"
 
 - Khi chương trình từng nạp một DLL mà mlt không theo dõi được, `MLT003` bị tắt một phần. Báo cáo có dòng
   `MLT003 is partly off`.
-- `_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác, giống khi không có mlt.
+- `_aligned_free` hai lần trên cùng một khối vẫn có thể free nhầm khối khác, nếu khối đó nằm đúng địa chỉ cũ hoặc module link
+  CRT tĩnh (`/MT`).
 
 **Chưa có:** phát hiện ghi tràn khối nhớ và dùng khối nhớ sau khi free. Hãy dùng AddressSanitizer cho hai loại lỗi này.
 
