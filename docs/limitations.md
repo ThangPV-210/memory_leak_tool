@@ -49,7 +49,8 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
     [Theo dõi, báo cáo và lúc thoát](#theo-dõi-báo-cáo-và-lúc-thoát);
   - báo cáo lúc thoát khi exe `/MT` có DLL người dùng và một thread đang gọi `_aligned_realloc`. CRT tĩnh cấp khối mới rồi
     free khối cũ, mà khối cấp sau khi cửa chặn đóng thì không được ghi. Khi gọi liên tục trên một khối, 7 trên 60 lượt
-    thoát (Release) và 60 trên 60 lượt (Debug) thiếu khối đó.
+    thoát (Release) và 60 trên 60 lượt (Debug) thiếu khối đó. Báo cáo thiếu khối như vậy có dòng
+    `[mlt] about N blocks that other threads allocated while the process was exiting are not listed`.
 
   Để báo cáo đủ, hãy dừng hoặc join các thread còn cấp phát trước khi gọi `mlt_report()` và trước khi thoát.
 - **`_aligned_realloc` trong module `/MT` có thể hiện thành hai khối** nếu báo cáo in ra đúng lúc một thread đang gọi nó: khối
@@ -451,6 +452,9 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   `/MT` cấp thêm không được ghi nhận, và mỗi lần thread đó free, realloc hoặc huỷ heap được ghi vào một bảng 65.536 ô,
   không khoá và không chờ. mlt làm theo bảng này trước khi ghi hay gỡ bản ghi khác và trước khi in báo cáo, nên khối đã
   free không thành leak giả. Khối cấp thêm rồi free ngay trong lúc thoát không tốn ô.
+  Khi khối cấp thêm còn sống, báo cáo lúc thoát có dòng `[mlt] about N blocks that other threads allocated while the
+  process was exiting are not listed`, kể cả với `report=msbuild`. mlt chỉ nhớ 8.192 địa chỉ như vậy, nên N có thể ít
+  hơn thực tế. N tính cả khối mà CRT tĩnh tự cấp cho nó.
   Không có DLL người dùng thì báo cáo lúc thoát đã đọc xong danh sách khối ngay khi cửa đóng, nên không cần bảng này. Nếu một
   destructor chạy sau đó gọi `mlt_report()`, báo cáo ấy có thể thiếu các khối mới của module `/MT` và có dòng
   `[mlt] the process is exiting; this report may miss blocks ...`.

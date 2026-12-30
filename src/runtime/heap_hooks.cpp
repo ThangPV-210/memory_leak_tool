@@ -9,6 +9,7 @@
 
 #include "core/block_kind.h"
 #include "core/stack_depot.h"
+#include "core/thread_locals.h"
 #include "runtime/capture.h"
 #include "runtime/heap_ids.h"
 #include "runtime/hook_guard.h"
@@ -113,11 +114,30 @@ bool was_destroyed(std::uintptr_t result) {
 // The _expand of a static CRT makes such calls.
 bool keeps_address(DWORD flags) { return (flags & HEAP_REALLOC_IN_PLACE_ONLY) != 0; }
 
+// The block of a late HeapFree, whose own call of RtlFreeHeap is hooked too.
+thread_local const void* late_freed_ptr = nullptr;
+
+template <std::size_t provider>
+BOOL late_heap_free(HANDLE heap, DWORD flags, void* ptr) {
+    late_freed_ptr = ptr;
+    __try {
+        return real_heap[provider].free(heap, flags, ptr);
+    } __finally {
+        late_freed_ptr = nullptr;
+    }
+}
+
 template <std::size_t provider>
 BOOL WINAPI heap_free_dropping_record(HANDLE heap, DWORD flags, void* ptr) {
     // Checked first: mlt frees its own blocks while it holds its locks.
-    if (!is_private_heap(heap)) {
-        drop_record(ptr);
+    if (is_private_heap(heap)) {
+        return real_heap[provider].free(heap, flags, ptr);
+    }
+    // The gate comes first, so that a call before the exit pays nothing for this.
+    const bool is_logged = record_gate_thread_id != 0 && core::has_thread_locals() &&
+                           ptr != nullptr && late_freed_ptr == ptr;
+    if (!is_logged && drop_record(ptr) && core::has_thread_locals()) {
+        return late_heap_free<provider>(heap, flags, ptr);
     }
     return real_heap[provider].free(heap, flags, ptr);
 }

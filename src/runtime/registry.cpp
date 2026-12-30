@@ -219,7 +219,7 @@ bool track_block(const void* ptr, std::size_t size, std::uint32_t stack_id, core
 }
 
 bool untrack_block(const void* ptr, core::AllocRecord* removed) {
-    apply_late_drops();
+    apply_late_drops_before_erase(ptr);
     return erase_record(ptr, removed);
 }
 
@@ -234,7 +234,7 @@ void update_resized(const void* ptr, std::size_t size, std::uint32_t stack_id) {
 }
 
 bool untrack_freed_block(const void* ptr, std::uint32_t free_stack_id, core::AllocRecord& removed) {
-    apply_late_drops();
+    apply_late_drops_before_erase(ptr);
     return erase_record(ptr, &removed, &free_stack_id);
 }
 
