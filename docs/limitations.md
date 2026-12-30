@@ -459,10 +459,13 @@ Những điều cần biết khi đọc kết quả của `mlt_watch`:
   process cần để thoát (CRT tĩnh gọi `HeapFree` khi đang cầm khoá locale chẳng hạn). Sau khi cửa đóng, khối do module
   `/MT` cấp thêm không được ghi nhận, và mỗi lần thread đó free, realloc hoặc huỷ heap được ghi vào một bảng 65.536 ô,
   không khoá và không chờ. mlt làm theo bảng này trước khi ghi hay gỡ bản ghi khác và trước khi in báo cáo, nên khối đã
-  free không thành leak giả. Khối cấp thêm rồi free ngay trong lúc thoát không tốn ô.
-  Khi khối cấp thêm còn sống, báo cáo lúc thoát có dòng `[mlt] about N blocks that other threads allocated while the
-  process was exiting are not listed`, kể cả với `report=msbuild`. mlt chỉ nhớ 8.192 địa chỉ như vậy, nên N có thể ít
-  hơn thực tế. N tính cả khối mà CRT tĩnh tự cấp cho nó.
+  free không thành leak giả. Khối cấp thêm rồi free ngay trong lúc thoát không tốn ô. Bảng vẫn có thể đầy khi một thread
+  liên tục `realloc` một khối đã cấp từ trước khi cửa đóng, vì mỗi lần đổi cỡ tốn một ô.
+  Khối cấp thêm chỉ được đếm, không được liệt kê: hầu hết thread đó bị Windows dừng giữa chừng khi process kết thúc, nên
+  mlt không biết khối là leak hay thread còn đang dùng. Khi khối cấp thêm còn sống, báo cáo lúc thoát có dòng
+  `[mlt] about N blocks that other threads allocated while the process was exiting are not listed`, kể cả với
+  `report=msbuild`. mlt chỉ nhớ 8.192 địa chỉ như vậy, nên N có thể ít hơn thực tế. N tính cả khối mà CRT tĩnh tự cấp cho
+  nó. Muốn báo cáo có đủ khối, hãy join các thread trước khi thoát.
   Không có DLL người dùng thì báo cáo lúc thoát đã đọc xong danh sách khối ngay khi cửa đóng, nên không cần bảng này. Nếu một
   destructor chạy sau đó gọi `mlt_report()`, báo cáo ấy có thể thiếu các khối mới của module `/MT` và có dòng
   `[mlt] the process is exiting; this report may miss blocks ...`.
