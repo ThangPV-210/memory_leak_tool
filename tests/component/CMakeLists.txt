@@ -815,6 +815,15 @@ expect_error(aligned_header_regex aligned_header.cpp 58
   "MLT003: mismatched free of ${address} [(]96 B from aligned new${array} at aligned_header.cpp[(]54[)], freed with aligned delete[)]")
 add_mlt_scenario(aligned_header SOURCES aligned_header.cpp LIBRARIES mlt::new
   PASS_REGEX "${aligned_header_regex}\nSummary: [^\n]* 4 errors\n.*SCENARIO OK")
+# Unlike double_free, the memory has a new owner, whose block must survive.
+set(aligned_free_twice_regex "${clean_header}")
+foreach(line 93 94 "9[56]")
+  string(APPEND aligned_free_twice_regex
+    "${location}aligned_free_twice.cpp[(]${line}[)]: error MLT002: double free of ${address} [(]300 B, allocated at aligned_free_twice.cpp[(]52[)][)], 20 times\n[^\n]*")
+endforeach()
+add_mlt_scenario(aligned_free_twice SOURCES aligned_free_twice.cpp
+  PASS_REGEX "${aligned_free_twice_regex}\nSummary: [^\n]* 60 errors\n.*SCENARIO OK"
+  FAIL_REGEX "SCENARIO FAIL;MLT00[34]")
 add_mlt_scenario(realloc_aligned SOURCES realloc_aligned.cpp
   PASS_REGEX "==== mlt: 1 leak groups, 1 blocks, 48 bytes ====\n.*error MLT003: mismatched free of ${address} [(]247 B from _aligned_malloc at realloc_aligned.cpp[(]10[)], freed with realloc[)], 200 times\n.* 200 errors\n(crt: [^\n]*\n)?SCENARIO OK.*${clean_header}")
 # Every CRT function that resizes a block, thousands of times each: no record of a freed block may stay
@@ -1996,6 +2005,19 @@ function(use_ucrt_wrappers target)
   target_link_libraries(${target} PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}/ucrtbase$<$<CONFIG:Debug>:d>_wrappers.lib)
 endfunction()
+# Valid _aligned_free calls that must reach the CRT. The plugin starts before mlt.dll.
+add_library(aligned_plugin SHARED aligned_plugin.cpp)
+target_link_libraries(aligned_plugin PRIVATE mlt_compile_options)
+add_mlt_scenario(aligned_free_valid SOURCES aligned_free_valid.cpp
+  LIBRARIES aligned_plugin windows_plugin
+  PASS_REGEX "${clean_header}\n.*${clean_header}\n.*SCENARIO OK" FAIL_REGEX "SCENARIO FAIL;MLT00[1-9]")
+add_library(static_aligned_plugin SHARED aligned_plugin.cpp)
+target_link_libraries(static_aligned_plugin PRIVATE mlt_compile_options)
+use_static_crt(static_aligned_plugin)
+# The debug CRTs cannot free each other's blocks.
+add_mlt_scenario(aligned_free_static_crt SOURCES aligned_free_static_crt.cpp CONFIGURATIONS Release
+  LIBRARIES static_aligned_plugin
+  PASS_REGEX "SCENARIO OK" FAIL_REGEX "SCENARIO FAIL;error MLT00")
 # The second one lies in the directory of the program, so mlt tracks its blocks too.
 foreach(plugin wrapper_windows_plugin wrapper_user_plugin)
   add_library(${plugin} SHARED windows_plugin.cpp)

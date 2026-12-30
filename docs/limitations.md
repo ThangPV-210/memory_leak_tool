@@ -61,8 +61,16 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
   `_o__calloc_base`, `_o__realloc_base` và `_o__free_base` của CRT Debug (`ucrtbased.dll`).
 - **Bản Debug: khối cấp với kiểu `_CRT_BLOCK` không được báo leak**, ví dụ `_malloc_dbg(n, _CRT_BLOCK, ...)`. STL dùng kiểu
   này cho dữ liệu locale (cả `std::locale::facet` của chương trình), và `_CrtDumpMemoryLeaks` cũng bỏ qua nó.
-- **`_aligned_free` hai lần trên cùng một khối có thể free nhầm khối khác.** Nếu bộ nhớ của khối aligned đã được cấp
-  lại cho một khối `malloc` còn sống, mlt không phân biệt được và để CRT free khối đó, giống khi không có mlt.
+- **`_aligned_free` hai lần trên cùng một khối vẫn có thể free nhầm khối khác** trong các ca dưới đây, giống khi không có mlt.
+  Các ca còn lại được báo `MLT002`, kể cả khi bộ nhớ đã được cấp lại cho một khối `malloc`, `new` hoặc aligned khác.
+  - Khối mới nằm đúng địa chỉ cũ: lời gọi thứ hai giống hệt một lời gọi đúng.
+  - Module link CRT tĩnh (`/MT`) gọi `_aligned_free`: CRT đó tự tìm khối gốc rồi gọi `HeapFree`, nên mlt chỉ thấy khối
+    gốc, lúc này thuộc về khối mới.
+  - Bộ nhớ đã được cấp lại bằng `HeapAlloc`, kể cả `malloc` của module `/MT`: mlt không phân biệt được với khối aligned
+    hợp lệ của module `/MT`.
+  - Khối mới đến từ `_aligned_offset_malloc` với offset khác 0.
+  - mlt không còn nhớ lần free đầu, vì sau đó chương trình đã free nhiều khối khác.
+  - Chương trình từng có DLL người dùng mà mlt không theo dõi, xem mục `MLT003` bên dưới.
 - **Hàm `_aligned_*` nhận một địa chỉ nằm giữa khối `malloc` còn sống có thể làm hỏng heap mà mlt không báo.** Bộ nhớ
   mới cấp mà chương trình chưa ghi có thể còn header của một khối aligned đã free. Nếu header đó nằm ngay dưới địa chỉ
   được truyền vào, mlt tưởng đó là khối aligned hợp lệ và để CRT xử lý, giống khi không có mlt. Khi đo bằng một test gọi
