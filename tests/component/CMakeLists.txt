@@ -1895,8 +1895,9 @@ foreach(way own_table quick_exit cexit)
   set_tests_properties(component.exit_handlers_${way} PROPERTIES TIMEOUT 30
     PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${exit_handlers_notice_${way}}[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [^\n]*\n    scenario_exit_handlers.exe[+]0x[^\n]*\nSummary: [^\n]*\n$")
 endforeach()
+# A thread may have the plugin loaded when the exit looks for it, or load it right after that.
 add_mlt_scenario(unload_loop_exit SOURCES unload_loop_exit.cpp
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: .*${location}unload_loop_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: ")
+  PASS_REGEX "SCENARIO OK\n([[]mlt[]] exit report (waits|does not wait) for 1 DLL[^\n]*\n)?[[]mlt[]] active: .*${location}unload_loop_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: ")
 add_mlt_scenario(dll_main_alloc_exit SOURCES dll_main_alloc_exit.cpp
   PASS_REGEX "SCENARIO OK\n.*${location}dll_main_alloc_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: .*\nSummary: ")
 add_mlt_scenario(dll_main_exit SOURCES dll_main_exit.cpp
