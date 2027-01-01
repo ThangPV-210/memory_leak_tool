@@ -314,36 +314,6 @@ void write_chain(const ReportOutput& output, const ResolvedStack& stack) {
     emit_line(output, line, chain);
 }
 
-struct GroupStyle {
-    // A leak is a warning; a block that only crt_blocks=1 lists is a note, which MSBuild ignores.
-    bool is_leak;
-    bool with_stack;
-    std::string_view note;
-};
-
-void write_group(const ReportOutput& output, SymbolSession& symbols, const core::LeakGroup& group,
-                 const GroupStyle& group_style) {
-    ResolvedStack stack;
-    resolve_stack(symbols, group.stack_id, stack);
-    char line[line_capacity];
-    core::Formatter diagnostic(line, text_capacity);
-    put_location(diagnostic, stack);
-    if (group_style.is_leak) {
-        put_style(diagnostic, output, style_warning);
-        diagnostic.put("warning MLT001");
-        put_style(diagnostic, output, style_reset);
-        diagnostic.put(": ");
-    } else {
-        diagnostic.put("note: ");
-    }
-    put_group_size(diagnostic, group);
-    diagnostic.put(group_style.note);
-    emit_line(output, line, diagnostic);
-    if (group_style.with_stack) {
-        write_chain(output, stack);
-    }
-}
-
 void write_raw_chain(const ReportOutput& output, std::uint32_t stack_id) {
     char line[line_capacity];
     const void* frames[core::max_stack_depth];
@@ -362,14 +332,47 @@ void write_raw_chain(const ReportOutput& output, std::uint32_t stack_id) {
     emit_line(output, line, stack_out);
 }
 
-void write_raw_group(const ReportOutput& output, const core::LeakGroup& group,
-                     std::string_view note) {
+// Null symbols print the raw form of the stack instead of the resolved one.
+void write_stack(const ReportOutput& output, const SymbolSession* symbols,
+                 const ResolvedStack& stack, std::uint32_t stack_id) {
+    if (symbols != nullptr) {
+        write_chain(output, stack);
+    } else {
+        write_raw_chain(output, stack_id);
+    }
+}
+
+struct GroupStyle {
+    // A leak is a warning; a block that only crt_blocks=1 lists is a note, which MSBuild ignores.
+    bool is_leak;
+    bool with_stack;
+    std::string_view note;
+};
+
+// Null symbols print the raw form.
+void write_group(const ReportOutput& output, SymbolSession* symbols, const core::LeakGroup& group,
+                 const GroupStyle& group_style) {
+    ResolvedStack stack;
+    if (symbols != nullptr) {
+        resolve_stack(*symbols, group.stack_id, stack);
+    }
     char line[line_capacity];
-    core::Formatter size_out(line, text_capacity);
-    put_group_size(size_out, group);
-    size_out.put(note);
-    emit_line(output, line, size_out);
-    write_raw_chain(output, group.stack_id);
+    core::Formatter diagnostic(line, text_capacity);
+    put_location(diagnostic, stack);
+    if (group_style.is_leak) {
+        put_style(diagnostic, output, style_warning);
+        diagnostic.put("warning MLT001");
+        put_style(diagnostic, output, style_reset);
+        diagnostic.put(": ");
+    } else {
+        diagnostic.put("note: ");
+    }
+    put_group_size(diagnostic, group);
+    diagnostic.put(group_style.note);
+    emit_line(output, line, diagnostic);
+    if (group_style.with_stack) {
+        write_stack(output, symbols, stack, group.stack_id);
+    }
 }
 
 // Puts " at " and the place a stack starts, or nothing for an unknown stack.
@@ -455,8 +458,8 @@ void write_error(const ReportOutput& output, SymbolSession* symbols, const core:
     ResolvedStack stack;
     if (symbols != nullptr) {
         resolve_stack(*symbols, error.stack_id, stack);
-        put_location(diagnostic, stack);
     }
+    put_location(diagnostic, stack);
     put_style(diagnostic, output, style_error);
     diagnostic.put("error ");
     put_error_code(diagnostic, error.code);
@@ -465,13 +468,8 @@ void write_error(const ReportOutput& output, SymbolSession* symbols, const core:
     put_error_title(diagnostic, error);
     put_error_details(diagnostic, symbols, error);
     emit_line(output, line, diagnostic);
-    if (!with_stack) {
-        return;
-    }
-    if (symbols != nullptr) {
-        write_chain(output, stack);
-    } else {
-        write_raw_chain(output, error.stack_id);
+    if (with_stack) {
+        write_stack(output, symbols, stack, error.stack_id);
     }
 }
 
@@ -604,7 +602,8 @@ void write_static_crt_warnings(const ReportOutput& output, const LeakLists& list
         core::Formatter warning(line, text_capacity);
         warning.put("mlt : ");
         put_style(warning, output, style_warning);
-        warning.put("warning MLT005");
+        // Two codes, so turning off the one for missing symbols keeps the one for missing leaks.
+        warning.put(module.is_hooked ? "warning MLT007" : "warning MLT005");
         put_style(warning, output, style_reset);
         warning.put(": ");
         warning.put(module.path);
@@ -641,6 +640,11 @@ void write_detach_order_notices(const ReportOutput& output) {
     }
 }
 
+// Counts every module that mlt knows it does not track, whatever the reason.
+bool has_untracked_module() {
+    return has_seen_unhooked_dll() || unhooked_static_module_count() != 0;
+}
+
 void write_header(const ReportOutput& output, const LeakLists& lists) {
     char line[line_capacity];
     core::Formatter header(line, text_capacity);
@@ -651,7 +655,7 @@ void write_header(const ReportOutput& output, const LeakLists& lists) {
     header.put_thousands(lists.leaks.total_blocks() + lists.unsure.total_blocks());
     header.put(" blocks, ");
     header.put_thousands(lists.leaks.total_bytes() + lists.unsure.total_bytes());
-    header.put(unhooked_static_module_count() == 0 ? " bytes ====" : " bytes (incomplete) ====");
+    header.put(has_untracked_module() ? " bytes (incomplete) ====" : " bytes ====");
     put_style(header, output, style_reset);
     emit_line(output, line, header);
 }
@@ -677,11 +681,7 @@ void write_groups(const ReportOutput& output, SymbolSession* symbols, const core
     const std::size_t shown_count =
         list.group_count() < quota.left ? list.group_count() : quota.left;
     for (std::size_t index = 0; index < shown_count; ++index) {
-        if (symbols != nullptr) {
-            write_group(output, *symbols, list.group(index), group_style);
-        } else {
-            write_raw_group(output, list.group(index), group_style.note);
-        }
+        write_group(output, symbols, list.group(index), group_style);
     }
     quota.left -= shown_count;
     quota.hidden_count += list.group_count() - shown_count;
@@ -814,25 +814,6 @@ void write_summary(const ReportOutput& output, const LeakLists& lists) {
     emit_line(output, line, summary);
 }
 
-// Returns false when the blocks could not be listed.
-bool format_raw_report(const ReportOutput& output) {
-    const RuntimeState& state = runtime_state();
-    write_banner(output, state);
-    write_mismatch_notice(output);
-    write_untracked_dll_notices(output);
-    write_detach_order_notices(output);
-    LeakLists lists;
-    if (!collect_or_warn(lists, nullptr)) {
-        return false;
-    }
-    write_static_crt_warnings(output, lists, nullptr);
-    write_header(output, lists);
-    write_lists(output, nullptr, lists, true);
-    write_errors(output, nullptr, true);
-    write_summary(output, lists);
-    return true;
-}
-
 // A delay-loaded DLL is missing from the exe's import table.
 bool exe_delay_loads_mlt() {
     const auto* const base = reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
@@ -892,39 +873,45 @@ void write_error_notice(const core::MemoryError& error) {
 
 namespace {
 
-// Returns false when the blocks could not be listed.
-bool format_report(const ReportOutput& output, SymbolSession& symbols,
+// Null symbols print the raw form. Returns false when the blocks could not be listed.
+bool format_report(const ReportOutput& output, SymbolSession* symbols,
                    ScanGate gate = ScanGate::leave) {
     const RuntimeState& state = runtime_state();
     const bool is_text = state.options.report == core::ReportFormat::text;
     if (is_text) {
         write_banner(output, state);
     }
-    write_symbol_notice(output, symbols);
+    if (symbols != nullptr) {
+        write_symbol_notice(output, *symbols);
+    }
     write_mismatch_notice(output);
     write_untracked_dll_notices(output);
     write_detach_order_notices(output);
     LeakLists lists;
-    if (!collect_or_warn(lists, &symbols, gate)) {
+    if (!collect_or_warn(lists, symbols, gate)) {
         return false;
     }
-    write_static_crt_warnings(output, lists, &symbols);
+    write_static_crt_warnings(output, lists, symbols);
     if (is_text) {
         write_header(output, lists);
     }
-    write_lists(output, &symbols, lists, is_text);
-    write_errors(output, &symbols, is_text);
-    write_skipped_dll_notice(output, symbols);
+    write_lists(output, symbols, lists, is_text);
+    write_errors(output, symbols, is_text);
+    if (symbols != nullptr) {
+        write_skipped_dll_notice(output, *symbols);
+    }
     if (is_text) {
         write_summary(output, lists);
     }
     return true;
 }
 
+bool format_raw_report(const ReportOutput& output) { return format_report(output, nullptr); }
+
 bool write_symbolized_report(SymbolSession& symbols, ReportSnapshot* snapshot) {
     const RuntimeState& state = runtime_state();
     const ConsoleColor color(state.options.color);
-    return format_report({color.enabled(), state.options.debugger_output, snapshot}, symbols);
+    return format_report({color.enabled(), state.options.debugger_output, snapshot}, &symbols);
 }
 
 template <class Visitor>
@@ -1046,13 +1033,7 @@ void write_late_report(SymbolSession* symbols) {
     const ConsoleColor color(symbols != nullptr ? state.options.color : core::ColorMode::never);
     ReportSnapshot text(heap_allocator(), SIZE_MAX);
     ReportOutput output{color.enabled(), wants_debugger_output(), &text};
-    const auto format = [symbols](const ReportOutput& target) {
-        if (symbols != nullptr) {
-            format_report(target, *symbols);
-        } else {
-            format_raw_report(target);
-        }
-    };
+    const auto format = [symbols](const ReportOutput& target) { format_report(target, symbols); };
     format(output);
     exit_report_state = ExitReportState::printing;
     output.snapshot = nullptr;
@@ -1325,7 +1306,7 @@ void write_live_report(bool is_exit_report, ScanGate gate = ScanGate::leave) {
     ReportOutput output{color.enabled(), options.debugger_output};
     output.is_requested = !is_exit_report;
     print_report(output, is_exit_report, [&symbols, gate](const ReportOutput& target) {
-        format_report(target, symbols, gate);
+        format_report(target, &symbols, gate);
     });
 }
 

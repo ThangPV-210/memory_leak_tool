@@ -104,7 +104,10 @@ Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 - Số khối và số byte leak là số chính xác, tính trên những gì mlt theo dõi. Số `peak` là số gần đúng.
 - Muốn xem giữa chừng thì gọi `mlt_report()`. Báo cáo lúc thoát vẫn in như thường.
 - Chỉ thấy `app.exe+0x28f7` mà không có tên file: thiếu PDB, hoặc chương trình thoát bằng đường không nạp được ký hiệu
-  (ví dụ `ExitProcess`).
+  (ví dụ `ExitProcess`). Leak như vậy bắt đầu bằng `mlt : warning MLT001`; với `report=msbuild` thì không có call stack, nên
+  không biết nó ở đâu.
+- Dòng `==== mlt` có chữ `(incomplete)`: có module mà mlt biết là không theo dõi được, nên báo cáo có thể thiếu leak. Lý do nằm
+  ở dòng `could not hook`, `not tracked`, `MLT003 is partly off` hoặc `MLT005`.
 - Dòng `[mlt] provisional exit report ...` nghĩa là bản tạm: nó có thể liệt kê cả khối mà các DLL sắp free.
 
 | Mã | Mức | Ý nghĩa | mlt làm gì |
@@ -113,8 +116,9 @@ Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
 | `MLT002` | error | Free hai lần | Bỏ qua lần free sau |
 | `MLT003` | error | Free sai kiểu (ví dụ `new[]` với `delete`), hoặc trả khối cho heap khác | Sai kiểu: free đúng kiểu đã cấp. Sai heap: bỏ qua lời gọi. Nếu lỗi nằm ở `realloc` thì trả về null và giữ nguyên khối |
 | `MLT004` | error | Free một địa chỉ không phải khối còn sống | Bỏ qua |
-| `MLT005` | warning | Module `/MT` không theo dõi được, hoặc thiếu PDB để tách khối của CRT | Báo cáo tiếp, có ghi chú |
+| `MLT005` | warning | Module `/MT` không theo dõi được, nên thiếu leak của nó | Báo cáo tiếp, dòng `==== mlt` có `(incomplete)` |
 | `MLT006` | warning | Khối cấp ở đây tăng liên tục trong lúc chạy | Chỉ `mlt_watch` báo, xem [Theo dõi khi đang chạy](#theo-dõi-khi-đang-chạy) |
+| `MLT007` | warning | Module `/MT` thiếu ký hiệu (PDB) để tách khối của CRT | Vẫn liệt kê các khối đó, kèm ghi chú |
 
 ## Kiểm new và delete
 
