@@ -97,6 +97,11 @@ int main(int argument_count, char**) {
     if (plugin_leak != nullptr) {
         plugin_leak();
     }
+#ifdef EXE_LEAK
+    // The report has no symbols, so a static CRT of the exe could own this block as well.
+    static void* volatile kept_block = std::malloc(24);
+    check(kept_block != nullptr, "exe block");
+#endif
     // A skipped plugin may free blocks unseen, so this mismatch is no longer certain.
     check(mlt::test::free_new_as_array(mlt), "new layer exports found");
 

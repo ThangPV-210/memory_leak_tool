@@ -118,7 +118,17 @@ add_mlt_scenario(exit_report SOURCES exit_report.cpp
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}exit_report.cpp[(]13[)]: warning MLT001: 24 bytes in 1 blocks"
   FAIL_REGEX "report has no symbols")
 add_mlt_scenario(exit_fallback SOURCES exit_fallback.cpp
-  PASS_REGEX "SCENARIO OK\n[[]mlt[]] process ended without running atexit[;] report has no symbols\n.*==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_exit_fallback.exe[+]0x")
+  PASS_REGEX "SCENARIO OK\n[[]mlt[]] process ended without running atexit[;] report has no symbols\n.*==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\nmlt : warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]\n    scenario_exit_fallback.exe[+]0x")
+# Without symbols, report=msbuild drops the same lines as with them, and a clean program has none.
+add_exe_test(NAME component.exit_fallback_msbuild COMMAND scenario_exit_fallback)
+add_exe_test(NAME component.exit_fallback_msbuild_clean COMMAND scenario_exit_fallback no_leak)
+set(no_atexit_notice "[[]mlt[]] process ended without running atexit[;] report has no symbols\n")
+set_tests_properties(component.exit_fallback_msbuild PROPERTIES
+  PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${no_atexit_notice}mlt : warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]\n$")
+set_tests_properties(component.exit_fallback_msbuild_clean PROPERTIES
+  PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${no_atexit_notice}$")
+set_tests_properties(component.exit_fallback_msbuild component.exit_fallback_msbuild_clean PROPERTIES
+  ENVIRONMENT "MLT_OPTIONS=report=msbuild" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
 
 # Plugin host that loads mlt.dll at runtime; the wrapper also checks the exit code.
 # Its exe has no exit hook, so mlt prints the raw report at process exit.
@@ -134,14 +144,14 @@ add_test(NAME component.dynamic_unload
 target_include_directories(scenario_dynamic_unload PRIVATE ${PROJECT_SOURCE_DIR}/src)
 # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
 set_tests_properties(component.dynamic_unload PROPERTIES
-  PASS_REGULAR_EXPRESSION "\nerror MLT003: mismatched free of 0x[0-9a-f]+ [(]24 B from new[^\n]*, freed with delete[[][]][)]\n"
+  PASS_REGULAR_EXPRESSION "\nmlt : error MLT003: mismatched free of 0x[0-9a-f]+ [(]24 B from new[^\n]*, freed with delete[[][]][)]\n"
   FAIL_REGULAR_EXPRESSION "CMake Error")
 # A plugin loaded after mlt.dll is hooked too, and its leak keeps the name once it is unloaded.
 add_test(NAME component.dynamic_unload_late
   COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_dynamic_unload> -Dscenario_argument=late
           "-Dexit_message=no exit hook in the exe"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
-set(late_unload_report "[[]mlt[]] active: [^\n]*hooked 2 modules\n==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n40 bytes in 1 blocks [(]40 B each[)]\n    unload_plugin.dll[+]0x[0-9a-f]+ <- [^\n]*\nerror MLT003: mismatched free of 0x[0-9a-f]+ [(]24 B from new[^\n]*, freed with delete[[][]][)]\n")
+set(late_unload_report "[[]mlt[]] active: [^\n]*hooked 2 modules\n==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\nmlt : warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    unload_plugin.dll[+]0x[0-9a-f]+ <- [^\n]*\nmlt : error MLT003: mismatched free of 0x[0-9a-f]+ [(]24 B from new[^\n]*, freed with delete[[][]][)]\n")
 set_tests_properties(component.dynamic_unload_late PROPERTIES
   PASS_REGULAR_EXPRESSION "${late_unload_report}"
   FAIL_REGULAR_EXPRESSION "CMake Error;could not hook;partly off")
@@ -158,7 +168,7 @@ add_test(NAME component.acg_skip
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
 # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
 set_tests_properties(component.acg_skip PROPERTIES
-  PASS_REGULAR_EXPRESSION "\n[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n(.*\n)?[[]mlt[]] Windows does not let mlt patch NtTerminateProcess[;] the exit report can be lost\n[[]mlt[]] no exit hook in the exe[^\n]*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}===="
+  PASS_REGULAR_EXPRESSION "\n[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n(.*\n)?[[]mlt[]] Windows does not let mlt patch NtTerminateProcess[;] the exit report can be lost\n[[]mlt[]] no exit hook in the exe[^\n]*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}==== mlt: [^\n]* bytes [(]incomplete[)] ====\n"
   FAIL_REGULAR_EXPRESSION "CMake Error;(double|mismatched|invalid) free")
 target_include_directories(scenario_acg_skip PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_test(NAME component.acg_skip_late
@@ -187,7 +197,7 @@ add_test(NAME component.dll_global_fallback
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
 # A pass regex makes CTest ignore the exit code, so a wrapper error must fail the test.
 set_tests_properties(component.dll_global_fallback PROPERTIES
-  PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====\n40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.dll[+]0x[0-9a-f]+ <- scenario_dll_global_fallback.exe[+]0x[^\n]*\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_global_fallback.exe[+]0x"
+  PASS_REGULAR_EXPRESSION "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====\nmlt : warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.dll[+]0x[0-9a-f]+ <- scenario_dll_global_fallback.exe[+]0x[^\n]*\nmlt : warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_global_fallback.exe[+]0x"
   FAIL_REGULAR_EXPRESSION "CMake Error;48 bytes")
 
 # A mlt.dll in its own directory, built with one more definition.
@@ -742,7 +752,12 @@ set_tests_properties(component.error_then_crash PROPERTIES
   FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO;====")
 # Without mlt::new, a double free() is still caught; _Exit leads to the report without symbols.
 add_mlt_scenario(error_fallback SOURCES error_fallback.cpp
-  PASS_REGEX "SCENARIO OK\n.*${clean_header}\nerror MLT002: double free of ${address} [(]48 B, allocated at scenario_error_fallback.exe[+]${address}[)]\n    scenario_error_fallback.exe[+]0x[^\n]*\nSummary: [^\n]* 1 errors")
+  PASS_REGEX "SCENARIO OK\n.*${clean_header}\nmlt : error MLT002: double free of ${address} [(]48 B, allocated at scenario_error_fallback.exe[+]${address}[)]\n    scenario_error_fallback.exe[+]0x[^\n]*\nSummary: [^\n]* 1 errors")
+add_exe_test(NAME component.error_fallback_msbuild COMMAND scenario_error_fallback)
+set_tests_properties(component.error_fallback_msbuild PROPERTIES
+  ENVIRONMENT "MLT_OPTIONS=report=msbuild"
+  PASS_REGULAR_EXPRESSION "SCENARIO OK\n${no_atexit_notice}mlt : error MLT002: double free of ${address} [(]48 B, allocated at scenario_error_fallback.exe[+]${address}[)]\n$"
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
 # The plugin does not link mlt::new, so its new and delete must not look like mismatches.
 add_library(boundary_plugin SHARED boundary_plugin.cpp)
 target_link_libraries(boundary_plugin PRIVATE mlt_compile_options)
@@ -988,16 +1003,22 @@ set_tests_properties(component.static_crt_listed PROPERTIES
 # Without symbols, a release CRT cannot be told from the program.
 set(before_start_line "[[]mlt[]] [0-9,]+ blocks, [0-9,]+ bytes come from before the global constructors ran, and without symbols mlt cannot tell whose they are[;] not listed, MLT_OPTIONS=crt_blocks=1 lists them\n")
 function(unsure_warning out module reason)
-  set(${out} "mlt : warning MLT005: [A-Za-z]:[^\n]*[\\/]${module} appears to link the C runtime statically [(]/MT or /MTd[)] and ${reason}[;] [0-9,]+ listed blocks may belong to the C runtime\n" PARENT_SCOPE)
+  set(${out} "mlt : warning MLT007: [A-Za-z]:[^\n]*[\\/]${module} appears to link the C runtime statically [(]/MT or /MTd[)] and ${reason}[;] [0-9,]+ listed blocks may belong to the C runtime\n" PARENT_SCOPE)
 endfunction()
 unsure_warning(warning scenario_static_crt_fallback.exe "this report has no symbols")
-set(fallback_leak "24 bytes in 1 blocks [(]24 B each[)]")
+set(fallback_leak "mlt : warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]")
 set(fallback_frame "\n    scenario_static_crt_fallback.exe[+]0x")
 by_config(fallback_report
   "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n${fallback_leak}${fallback_frame}[^\n]*\n${crt_line}Summary: "
   "${warning}==== [^\n]* ====\n(.*\n)?${fallback_leak}[;] may belong to the C runtime${fallback_frame}.*\n${before_start_line}Summary: ")
 add_mlt_scenario(static_crt_fallback SOURCES exit_fallback.cpp STATIC_CRT
   PASS_REGEX "SCENARIO OK\n[[]mlt[]] process ended without running atexit[;][^\n]*\n[[]mlt[]] active: [^\n]*\n${fallback_report}")
+by_config(fallback_note "held by the C runtime" "from before the global constructors ran")
+add_exe_test(NAME component.static_crt_fallback_listed COMMAND scenario_static_crt_fallback)
+set_tests_properties(component.static_crt_fallback_listed PROPERTIES
+  ENVIRONMENT "MLT_OPTIONS=crt_blocks=1"
+  PASS_REGULAR_EXPRESSION "\n${fallback_leak}[^\n]*\n.*\nmlt : note: [0-9,]+ bytes in [0-9,]+ blocks [(][^\n]*[)][;] ${fallback_note}\n    [^\n]*\n.*[;] listed above as notes\nSummary: "
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT001: [^\n]*${fallback_note}")
 
 # A /MT exe with a /MD DLL. The DLL's global frees 48 B after the exit point.
 set(plugin_leak "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.cpp[(]19[)] plugin_leak_block <- dll_global_exit.cpp[(]9[)] main")
@@ -1085,7 +1106,7 @@ by_config(warning "" "${warning}")
 add_exe_test(NAME component.static_crt_no_pdb_warning COMMAND scenario_static_crt_owners_no_pdb)
 set_tests_properties(component.static_crt_no_pdb_warning PROPERTIES
   PASS_REGULAR_EXPRESSION "active: [^\n]*\n${warning}==== mlt: "
-  FAIL_REGULAR_EXPRESSION "incomplete;$<IF:${is_debug},MLT005,MLT005.*MLT005>")
+  FAIL_REGULAR_EXPRESSION "incomplete;MLT005;$<IF:${is_debug},MLT007,MLT007.*MLT007>")
 
 # free passes the start of the debug heap's block, so mlt misses that it releases one from mlt::new.
 by_config(pairs_report
@@ -1122,7 +1143,26 @@ add_dependencies(scenario_static_crt_acg mlt static_unload_plugin)
 add_exe_test(NAME component.static_crt_acg COMMAND scenario_static_crt_acg)
 set_tests_properties(component.static_crt_acg PROPERTIES
   PASS_REGULAR_EXPRESSION "[[]mlt[]] could not hook [^\n]*static_unload_plugin[.]dll\n.*mlt : warning MLT005: [A-Za-z]:[^\n]*[\\/]static_unload_plugin.dll appears to link the C runtime statically [(]/MT or /MTd[)] and could not be hooked[;] its leaks are missing, so this report is incomplete\n==== mlt: [^\n]* bytes [(]incomplete[)] ====\n.*Summary: [^\n]*[;] incomplete: 1 modules not tracked\n$"
-  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT007")
+# The code for missing leaks and the one for missing symbols come apart, so either can be turned off.
+# A /MD plugin has neither, but the header still says that the report lacks its leaks.
+set(unload_plugin_warning "")
+set(static_unload_plugin_warning "mlt : warning MLT005: [A-Za-z]:[^\n]*[\\/]static_unload_plugin.dll [^\n]* and could not be hooked[;] [^\n]*\n")
+foreach(plugin unload_plugin static_unload_plugin)
+  set(target scenario_static_exe_acg_${plugin})
+  add_executable(${target} acg_skip.cpp)
+  target_compile_definitions(${target} PRIVATE PLUGIN_NAME=L"${plugin}.dll" EXE_LEAK)
+  target_link_libraries(${target} PRIVATE mlt_compile_options)
+  target_include_directories(${target} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  use_static_crt(${target})
+  add_dependencies(${target} mlt ${plugin})
+  unsure_warning(warning ${target}.exe "this report has no symbols")
+  by_config(warning "" "${warning}")
+  add_exe_test(NAME component.static_exe_acg_${plugin} COMMAND ${target})
+  set_tests_properties(component.static_exe_acg_${plugin} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${mismatch_notice}${warning}${${plugin}_warning}==== mlt: [^\n]* bytes [(]incomplete[)] ====\n(.*\n)?mlt : warning MLT001: 24 bytes in 1 blocks "
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT005.*MLT005;MLT007.*MLT007")
+endforeach()
 # A packed module hides its imports, so mlt neither hooks it nor names it.
 add_executable(scenario_hidden_imports hidden_imports.cpp)
 target_link_libraries(scenario_hidden_imports PRIVATE mlt_compile_options)
@@ -1130,7 +1170,7 @@ add_dependencies(scenario_hidden_imports mlt static_crt_leak_plugin)
 add_exe_test(NAME component.static_crt_hidden_imports COMMAND scenario_hidden_imports)
 set_tests_properties(component.static_crt_hidden_imports PROPERTIES
   PASS_REGULAR_EXPRESSION "SCENARIO OK\n.*==== mlt: 0 leak groups, 0 blocks, 0 bytes ====\n"
-  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT005;incomplete")
+  FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[57];incomplete")
 # Only the debug CRT prints the snapshot for a stuck thread; see stuck_thread_exit.
 add_mlt_scenario(static_crt_snapshot SOURCES stuck_thread_exit.cpp
   LIBRARIES global_plugin static_crt_leak_plugin mlt_iat_patch CONFIGURATIONS Debug
@@ -1178,7 +1218,7 @@ foreach(hook_system_modules 0 1)
   set_tests_properties(${test_name} PROPERTIES
     ENVIRONMENT "MLT_OPTIONS=hook_system_modules=${hook_system_modules}"
     PASS_REGULAR_EXPRESSION "SCENARIO OK\n.*==== mlt: [^\n]* bytes ====\n(.*\n)?Summary: [^\n]* allocations\n$"
-    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT005;incomplete;could not hook")
+    FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT00[57];incomplete;could not hook")
 endforeach()
 
 # What reaches a debugger, with stderr thrown away as in a GUI program.
@@ -1196,7 +1236,7 @@ add_debugger_test(static_crt_debugger scenario_static_crt_leak "report=text"
 add_debugger_test(static_crt_msbuild_debugger scenario_static_crt_leak "report=msbuild"
   "${static_crt_leak_lines}.*program exited with 0\n" "====")
 add_debugger_test(shared_crt_debugger scenario_single_leak "report=text"
-  "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====\n.*program exited with 0\n" MLT005 incomplete)
+  "==== mlt: 1 leak groups, 1 blocks, 32 bytes ====\n.*program exited with 0\n" "MLT00[57]" incomplete)
 add_debugger_test(not_hooked_debugger scenario_acg_skip "debugger_output=1"
   "[[]mlt[]] could not hook [A-Za-z]:[^\n]*[\\/]unload_plugin[.]dll\n.*program exited with 0\n"
   "could not hook.*could not hook")
@@ -1294,7 +1334,7 @@ add_dependencies(scenario_twin_dlls first_twin_plugin second_twin_plugin)
 add_library(foreign_free_plugin SHARED foreign_free_plugin.cpp)
 target_link_libraries(foreign_free_plugin PRIVATE mlt_compile_options)
 add_checked_scenario(foreign_free SOURCES foreign_free.cpp LIBRARIES foreign_free_plugin
-  PASS_REGEX "[[]mlt[]] could not hook [^\n]*foreign_free_plugin[.]dll\n[[]mlt[]] active: [^\n]*hooked 1 modules\n[[]mlt[]] MLT003 is partly off: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n.*SCENARIO OK"
+  PASS_REGEX "[[]mlt[]] could not hook [^\n]*foreign_free_plugin[.]dll\n[[]mlt[]] active: [^\n]*hooked 1 modules\n[[]mlt[]] MLT003 is partly off: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes [(]incomplete[)] ====\n.*SCENARIO OK"
   FAIL_REGEX "48 bytes" "could not hook.*could not hook")
 
 # The line printed at once names the DLL that made the mistake, not the one that was there before.
@@ -1511,7 +1551,7 @@ set(two_late_leaks "==== mlt: 2 leak groups, 2 blocks, 84 bytes ====")
 set(four_late_leaks "==== mlt: 4 leak groups, 4 blocks, 168 bytes ====")
 # The code of a release DLL that is gone can no longer tell whose its blocks are. Exactly the two
 # leaks are left, so its CRT gave everything back.
-set(gone_warning "mlt : warning MLT005: [A-Za-z]:[^\n]*[\\/]late_static_plugin.dll appears to link the C runtime statically [(]/MT or /MTd[)] and was unloaded[;] 2 listed blocks may belong to the C runtime\n")
+set(gone_warning "mlt : warning MLT007: [A-Za-z]:[^\n]*[\\/]late_static_plugin.dll appears to link the C runtime statically [(]/MT or /MTd[)] and was unloaded[;] 2 listed blocks may belong to the C runtime\n")
 by_config(late_static_unload_regex
   "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked [12] modules\n${two_late_leaks}${gone_leaks}\nSummary: "
   "SCENARIO OK\n[[]mlt[]] active: [^\n]*, hooked [12] modules\n${gone_warning}${two_late_leaks}${unsure_gone_leaks}\nSummary: ")
@@ -1563,11 +1603,11 @@ add_dependencies(scenario_load_in_report static_version_plugin)
 set(static_load_leak "warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]")
 by_config(static_load_first
   "active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}load_in_report.cpp[(]14[)]: ${static_load_leak}\n"
-  "active: [^\n]*\nmlt : warning MLT005: [^\n]*static_version_plugin.dll [^\n]* and was loaded while mlt read symbols[;] [0-9,]+ listed blocks may belong to the C runtime\n==== .*${location}load_in_report.cpp[(]14[)]: ${static_load_leak}[;] may belong to the C runtime\n")
+  "active: [^\n]*\nmlt : warning MLT007: [^\n]*static_version_plugin.dll [^\n]* and was loaded while mlt read symbols[;] [0-9,]+ listed blocks may belong to the C runtime\n==== .*${location}load_in_report.cpp[(]14[)]: ${static_load_leak}[;] may belong to the C runtime\n")
 add_checked_test(load_in_report_static scenario_load_in_report static_version_plugin.dll)
 set_tests_properties(component.load_in_report_static PROPERTIES
   PASS_REGULAR_EXPRESSION "${static_load_first}.*${swap_notice}.*\nloaded\n[^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}replaced_plugin.cpp[(]14[)]: ${static_load_leak}\n[^\n]*\n${crt_line}Summary: [^\n]*\nSCENARIO OK"
-  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;\nloaded\n.*(MLT005|may belong|while mlt read symbols)")
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;\nloaded\n.*(MLT00[57]|may belong|while mlt read symbols)")
 
 # The exit report waits for the destructors of a late /MT DLL too, or of one loaded on first use.
 add_executable(scenario_late_static_global_exit late_global_exit.cpp)
@@ -1632,7 +1672,7 @@ keep_pdb(scenario_full_list)
 add_dependencies(scenario_full_list mlt_full_list)
 add_checked_test(full_list scenario_full_list $<TARGET_FILE:untracked_shared_plugin> shared)
 add_checked_test(full_list_static scenario_full_list $<TARGET_FILE:late_static_frees_plugin> static)
-set(untracked_report "[[]mlt[]] active: [^\n]*\n[[]mlt[]] MLT003 is partly off: [^\n]*\n[[]mlt[]] not tracked: [4-9] DLL load[(]s[)] at run time, because mlt already lists [0-9]+ modules, and the limit is 1\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}untracked_dll.cpp[(]105[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]* allocations\n")
+set(untracked_report "[[]mlt[]] active: [^\n]*\n[[]mlt[]] MLT003 is partly off: [^\n]*\n[[]mlt[]] not tracked: [4-9] DLL load[(]s[)] at run time, because mlt already lists [0-9]+ modules, and the limit is 1\n==== mlt: 1 leak groups, 1 blocks, 24 bytes [(]incomplete[)] ====${location}untracked_dll.cpp[(]105[)]: warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]* allocations\n")
 set_tests_properties(component.full_list component.full_list_static PROPERTIES
   PASS_REGULAR_EXPRESSION "^${untracked_report}SCENARIO OK\n${untracked_report}"
   FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[24];error MLT003")
@@ -1647,6 +1687,7 @@ add_dependencies(early_loader silent_unload_plugin)
 # Without notices of loads and unloads, mlt asks the loader whether a DLL is still there.
 add_test_mlt(no_dll_notices MLT_DLL_NOTICE_FUNCTION="none")
 set(no_dll_notices_notice "[[]mlt[]] MLT003 is partly off: [^\n]*\n")
+set(no_dll_notices_mark "[(]incomplete[)] ")
 foreach(name unseen_unload no_dll_notices)
   add_executable(scenario_${name} unseen_unload.cpp)
   # In this order, so the early loader starts before mlt.dll.
@@ -1654,7 +1695,7 @@ foreach(name unseen_unload no_dll_notices)
   keep_pdb(scenario_${name})
   add_checked_test(${name} scenario_${name} $<TARGET_FILE:held_block_plugin>)
   set_tests_properties(component.${name} PROPERTIES
-    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n${${name}_notice}==== mlt: 1 leak groups, 1 blocks, 32 bytes ====${location}unseen_unload.cpp[(]12[)]: warning MLT001: 32 bytes in 1 blocks "
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] active: [^\n]*\n${${name}_notice}==== mlt: 1 leak groups, 1 blocks, 32 bytes ${${name}_mark}====${location}unseen_unload.cpp[(]12[)]: warning MLT001: 32 bytes in 1 blocks "
     FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
   add_dependencies(scenario_${name} held_block_plugin)
 endforeach()
@@ -1687,7 +1728,7 @@ target_include_directories(scenario_mixed_layers PRIVATE ${PROJECT_SOURCE_DIR}/s
 add_library(late_plugin SHARED late_plugin.cpp)
 target_link_libraries(late_plugin PRIVATE mlt_compile_options)
 keep_pdb(late_plugin)
-set(certain_errors "active: [^\n]*\n${mismatch_notice}==== mlt: 1 leak groups, 1 blocks, 96 bytes ====\n.*error MLT003: mismatched free of ${address} [(]20 B from new${array}[^\n]*, freed with delete[)]\n.*error MLT003: mismatched free of ${address} [(]48 B from _aligned_malloc[^\n]*, freed with free[)]\n.*error MLT002: double free of .*error MLT004: invalid free of [^\n]*\n[^\n]*\nSummary: [^\n]* 4 errors\nSCENARIO OK")
+set(certain_errors "active: [^\n]*\n${mismatch_notice}==== mlt: 1 leak groups, 1 blocks, 96 bytes [(]incomplete[)] ====\n.*error MLT003: mismatched free of ${address} [(]20 B from new${array}[^\n]*, freed with delete[)]\n.*error MLT003: mismatched free of ${address} [(]48 B from _aligned_malloc[^\n]*, freed with free[)]\n.*error MLT002: double free of .*error MLT004: invalid free of [^\n]*\n[^\n]*\nSummary: [^\n]* 4 errors\nSCENARIO OK")
 # With hooks in the DLL every free is seen, so the leaks are the five of the DLL itself and the last
 # mismatch is certain too.
 set(late_dll_header "hooked 2 modules\n==== mlt: 5 leak groups, 5 blocks, 280 bytes ====")
@@ -1729,7 +1770,7 @@ add_dependencies(scenario_stuck_thread_exit late_plugin)
 target_include_directories(scenario_stuck_thread_exit PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(scenario_stuck_thread_exit PRIVATE mlt_iat_patch)
 set_tests_properties(component.stuck_late_dll PROPERTIES TIMEOUT 30
-  PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] $<IF:${is_debug},a thread is still inside a CRT call after 1 second[;] printing a snapshot,exit report waits for 1 DLL>[^\n]*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}==== mlt: 0 leak groups"
+  PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] $<IF:${is_debug},a thread is still inside a CRT call after 1 second[;] printing a snapshot,exit report waits for 1 DLL>[^\n]*\n[[]mlt[]] active: [^\n]*\n${mismatch_notice}==== mlt: 0 leak groups, 0 blocks, 0 bytes [(]incomplete[)] ===="
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
 # A hooked DLL and a Windows DLL loaded late must not silence any mismatch.
 set(dll_mismatch_regex "hooked 2 modules\n${clean_header}")
@@ -1855,7 +1896,7 @@ set_tests_properties(component.heap_stale_aligned component.heap_destroy_raise
 add_library(dll_main_plugin SHARED dll_main_plugin.cpp)
 target_link_libraries(dll_main_plugin PRIVATE mlt_compile_options)
 set(loader_lock_exit_report "[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 40 bytes ====${location}loader_lock_exit.cpp[(][0-9]+[)]: warning MLT001: 40 bytes in 1 blocks [^\n]*\n[^\n]*\nSummary: [^\n]*\n")
-set(loader_lock_raw_report "[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\n40 bytes in 1 blocks [(]40 B each[)]\n    scenario_loader_lock_exit.exe[+]0x[^\n]*\nSummary: [^\n]*\n")
+set(loader_lock_raw_report "[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 40 bytes ====\nmlt : warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    scenario_loader_lock_exit.exe[+]0x[^\n]*\nSummary: [^\n]*\n")
 set(late_dll_notice "[[]mlt[]] exit report does not wait for 1 DLL[(]s[)] loaded at run time, so blocks their destructors free may be listed\n")
 add_mlt_scenario(loader_lock_exit SOURCES loader_lock_exit.cpp
   PASS_REGEX "^([[]mlt[]] exit report waits for 1 DLL[^\n]*\n)?SCENARIO OK\n${loader_lock_exit_report}$")
@@ -1893,7 +1934,7 @@ set(exit_handlers_notice_cexit "${no_symbols_notice}")
 foreach(way own_table quick_exit cexit)
   add_exe_test(NAME component.exit_handlers_${way} COMMAND scenario_exit_handlers ${way})
   set_tests_properties(component.exit_handlers_${way} PROPERTIES TIMEOUT 30
-    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${exit_handlers_notice_${way}}[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [^\n]*\n    scenario_exit_handlers.exe[+]0x[^\n]*\nSummary: [^\n]*\n$")
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${exit_handlers_notice_${way}}[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\nmlt : warning MLT001: 24 bytes in 1 blocks [^\n]*\n    scenario_exit_handlers.exe[+]0x[^\n]*\nSummary: [^\n]*\n$")
 endforeach()
 # A thread may have the plugin loaded when the exit looks for it, or load it right after that.
 add_mlt_scenario(unload_loop_exit SOURCES unload_loop_exit.cpp
@@ -1901,7 +1942,7 @@ add_mlt_scenario(unload_loop_exit SOURCES unload_loop_exit.cpp
 add_mlt_scenario(dll_main_alloc_exit SOURCES dll_main_alloc_exit.cpp
   PASS_REGEX "SCENARIO OK\n.*${location}dll_main_alloc_exit.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks .*\nSummary: .*\nSummary: ")
 add_mlt_scenario(dll_main_exit SOURCES dll_main_exit.cpp
-  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] exit was called from DllMain during mlt_report${no_symbols_end}[[]mlt[]] active: .*\n24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_main_exit.exe[+]0x.*\nSummary: ")
+  PASS_REGEX "^SCENARIO OK\n[[]mlt[]] exit report waits for 1 DLL[^\n]*\n[[]mlt[]] exit was called from DllMain during mlt_report${no_symbols_end}[[]mlt[]] active: .*\nmlt : warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]\n    scenario_dll_main_exit.exe[+]0x.*\nSummary: ")
 add_mlt_scenario(double_exit SOURCES double_exit.cpp
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}double_exit.cpp[(][0-9]+[)]: warning MLT001: [^\n]*\n[^\n]*\nSummary: [^\n]*\n$")
 # Windows can fail to list the modules while another thread loads a DLL, so mlt tries 20 times.
@@ -2075,7 +2116,7 @@ target_compile_definitions(locked_windows_plugin PRIVATE LOCKED_IMPORTS)
 target_link_libraries(locked_windows_plugin PRIVATE mlt_compile_options)
 add_mlt_scenario(windows_dll_locked SOURCES windows_dll_locked.cpp
   LIBRARIES locked_windows_plugin mlt::new
-  PASS_REGEX "[[]mlt[]] could not hook [^\n]*System32.windows_plugin[.]dll\n(.*\n)?SCENARIO OK\n(.*\n)?[[]mlt[]] MLT003 is partly off: "
+  PASS_REGEX "[[]mlt[]] could not hook [^\n]*System32.windows_plugin[.]dll\n(.*\n)?SCENARIO OK\n(.*\n)?[[]mlt[]] MLT003 is partly off: [^\n]*\n==== mlt: [^\n]* bytes [(]incomplete[)] ===="
   FAIL_REGEX "MLT00[2-9]: " "could not hook.*could not hook")
 # The threads inside the DLL run on past the exit gate, and cost neither time nor a false MLT003.
 add_mlt_scenario(windows_dll_exit SOURCES windows_dll_exit.cpp
@@ -2215,10 +2256,9 @@ set(three_leaks "==== mlt: 3 leak groups, 3 blocks, 112 bytes ====")
 unsure_warning(warning scenario_trapped_exit_static_crt.exe "this report has no symbols")
 by_config(static_crt_leaks "${three_leaks}" "${warning}==== mlt: [^\n]* bytes ====")
 # The 24 B of the exe are there too, with a note when the header of the debug heap cannot name them.
-set(static_crt_leak_note "\n(.*\n)?24 bytes in 1 blocks [(]24 B each[)]$<IF:${is_debug},,[;] may belong to the C runtime>\n")
+set(static_crt_leak_note "\n(.*\n)?mlt : warning MLT001: 24 bytes in 1 blocks [(]24 B each[)]$<IF:${is_debug},,[;] may belong to the C runtime>\n")
 set(with_symbols "${location}${plugin_file}48 bytes in 1 blocks ")
-set(without_symbols "\n48 bytes in 1 blocks [(]48 B each[)]\n    lock_waiting_plugin.dll[+]0x")
-set(no_atexit_notice "[[]mlt[]] process ended without running atexit[;] report has no symbols\n")
+set(without_symbols "\nmlt : warning MLT001: 48 bytes in 1 blocks [(]48 B each[)]\n    lock_waiting_plugin.dll[+]0x")
 foreach(end return exit thread_local)
   add_trapped_exit_test(${end} trapped_exit ${end}
     "${waits_notice}" "${three_leaks}${with_symbols}")
@@ -2272,6 +2312,15 @@ add_trapped_exit_test(unhooked_exit trapped_exit unhooked_exit
   "${no_symbols_notice}${waits_notice}" "${three_leaks}${without_symbols}")
 add_trapped_exit_test(child trapped_exit "return$<SEMICOLON>child"
   "${waits_notice}child ended\n" "${three_leaks}${with_symbols}")
+# The provisional report follows report=msbuild as well.
+add_test(NAME component.trapped_ExitProcess_msbuild
+  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_trapped_exit>
+          -Dscenario_argument=ExitProcess -Dexpected_exit_code=7 -Dany_output=1
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+set_tests_properties(component.trapped_ExitProcess_msbuild PROPERTIES TIMEOUT 30
+  ENVIRONMENT "MLT_OPTIONS=report=msbuild"
+  PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${no_atexit_notice}${waits_notice}${provisional_notice}mlt : warning MLT001: 48 bytes [^\n]*\nmlt : warning MLT001: 40 bytes [^\n]*\nmlt : warning MLT001: 24 bytes [^\n]*\n+$"
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
 # With no lock to wait for, the DLL still detaches and only the usual report is printed.
 foreach(end return ExitProcess)
   add_test(NAME component.untrapped_${end}
@@ -2633,7 +2682,7 @@ foreach(suffix "" _dll)
     endif()
     add_exe_test(NAME ${name} COMMAND scenario_stuck_report_exit${suffix} ${argument})
     set_tests_properties(${name} PROPERTIES TIMEOUT 60
-      PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] another thread did not finish mlt_report in time${no_symbols_end}([[]mlt[]] exit report waits for 1 DLL[^\n]*\n)?[[]mlt[]] active: .*\n24,000 bytes in 1 blocks [^\n]*\n    scenario_stuck_report_exit${suffix}.exe[+]0x.*\nSummary: "
+      PASS_REGULAR_EXPRESSION "SCENARIO OK\n[[]mlt[]] another thread did not finish mlt_report in time${no_symbols_end}([[]mlt[]] exit report waits for 1 DLL[^\n]*\n)?[[]mlt[]] active: .*\nmlt : warning MLT001: 24,000 bytes in 1 blocks [^\n]*\n    scenario_stuck_report_exit${suffix}.exe[+]0x.*\nSummary: "
       FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;exit report skipped;printing a snapshot;Summary: .*Summary: ")
   endforeach()
 endforeach()
@@ -2663,7 +2712,7 @@ function(add_last_thread_tests name report)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
   set_tests_properties(component.last_thread_${name} PROPERTIES
     PASS_REGULAR_EXPRESSION "${report}"
-    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[^5];${last_FAIL_REGEX}")
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[2-6];${last_FAIL_REGEX}")
   add_test(NAME component.last_thread_${name}_disabled
     COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:${target}> -Dexpected_exit_code=7
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
@@ -2672,7 +2721,7 @@ function(add_last_thread_tests name report)
     PASS_REGULAR_EXPRESSION "^SCENARIO OK\n+$" FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
 endfunction()
 add_last_thread_tests(exe
-  "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n24 bytes in 1 blocks [^\n]*\n    scenario_last_thread_exe.exe[+]0x[^\n]*\nSummary: "
+  "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\nmlt : warning MLT001: 24 bytes in 1 blocks [^\n]*\n    scenario_last_thread_exe.exe[+]0x[^\n]*\nSummary: "
   LIBRARIES mlt::mlt)
 foreach(order before after)
   foreach(plugin global_plugin dll_main_free_plugin)
@@ -2682,17 +2731,17 @@ foreach(order before after)
       set(libraries ${plugin} mlt::mlt)
     endif()
     add_last_thread_tests(${name}
-      "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====\n40 bytes in 1 blocks [^\n]*\n    ${plugin}.dll[+]0x[^\n]*\n24 bytes in 1 blocks [^\n]*\n    scenario_last_thread_${name}.exe[+]0x[^\n]*\nSummary: "
-      LIBRARIES ${libraries} FAIL_REGEX MLT005)
+      "==== mlt: 2 leak groups, 2 blocks, 64 bytes ====\nmlt : warning MLT001: 40 bytes in 1 blocks [^\n]*\n    ${plugin}.dll[+]0x[^\n]*\nmlt : warning MLT001: 24 bytes in 1 blocks [^\n]*\n    scenario_last_thread_${name}.exe[+]0x[^\n]*\nSummary: "
+      LIBRARIES ${libraries} FAIL_REGEX MLT007)
   endforeach()
   # Without symbols the release CRT's own blocks are listed too, each marked.
   foreach(plugin static_crt_plugin static_dll_main_free_plugin)
     set(name ${plugin}_${order})
     set(plugin_block "in 1 blocks [^\n]*\n    ${plugin}.dll[+]0x[^\n]*\n")
-    set(exe_block "24 bytes in 1 blocks [^\n]*\n    scenario_last_thread_${name}.exe[+]0x[^\n]*\n")
+    set(exe_block "mlt : warning MLT001: 24 bytes in 1 blocks [^\n]*\n    scenario_last_thread_${name}.exe[+]0x[^\n]*\n")
     set(libraries mlt::mlt ${plugin})
     set(notice "")
-    set(freed_block FAIL_REGEX "\n48 bytes ${plugin_block}")
+    set(freed_block FAIL_REGEX "mlt : warning MLT001: 48 bytes ${plugin_block}")
     if(order STREQUAL "before")
       set(libraries ${plugin} mlt::mlt)
       # As in static_dll_starts_first, mlt only names a /MT DLL that detaches after it.
@@ -2700,7 +2749,7 @@ foreach(order before after)
       set(freed_block "")
     endif()
     add_last_thread_tests(${name}
-      "${notice}.*====\n(${exe_block}(.*\n)?40 bytes ${plugin_block}|(.*\n)?40 bytes ${plugin_block}${exe_block}).*Summary: "
+      "${notice}.*====\n(${exe_block}(.*\n)?mlt : warning MLT001: 40 bytes ${plugin_block}|(.*\n)?mlt : warning MLT001: 40 bytes ${plugin_block}${exe_block}).*Summary: "
       LIBRARIES ${libraries} ${freed_block})
   endforeach()
 endforeach()
@@ -2711,7 +2760,7 @@ keep_pdb(last_thread_work_plugin)
 set(last_thread_work_regex "==== mlt: 5 leak groups, 5 blocks, 256 bytes ====\n")
 foreach(size 72 64 56 40)
   string(APPEND last_thread_work_regex
-    "${size} bytes in 1 blocks [^\n]*\n    last_thread_work_plugin.dll[+]0x[^\n]*\n")
+    "mlt : warning MLT001: ${size} bytes in 1 blocks [^\n]*\n    last_thread_work_plugin.dll[+]0x[^\n]*\n")
 endforeach()
 foreach(order before after)
   set(target scenario_last_thread_work_${order})
@@ -2727,7 +2776,7 @@ foreach(order before after)
     COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:${target}> -Dexpected_exit_code=7
             "-Dexit_message=" -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
   set_tests_properties(component.last_thread_work_${order} PROPERTIES
-    PASS_REGULAR_EXPRESSION "${last_thread_work_regex}24 bytes in 1 blocks [^\n]*\n[^\n]*\nerror MLT002: double free of ${address} [(]96 B, allocated at last_thread_work_plugin.dll[+]0x[^\n]*\n[^\n]*\nSummary: [^\n]* 1 errors\n"
+    PASS_REGULAR_EXPRESSION "${last_thread_work_regex}mlt : warning MLT001: 24 bytes in 1 blocks [^\n]*\n[^\n]*\nmlt : error MLT002: double free of ${address} [(]96 B, allocated at last_thread_work_plugin.dll[+]0x[^\n]*\n[^\n]*\nSummary: [^\n]* 1 errors\n"
     FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
 endforeach()
 add_test(NAME component.last_thread_in_hook
@@ -2737,7 +2786,7 @@ add_test(NAME component.last_thread_in_hook
           -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
 set_tests_properties(component.last_thread_in_hook PROPERTIES
   PASS_REGULAR_EXPRESSION "==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n"
-  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00")
+  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL;MLT00[2-9]")
 # Such a thread can also run beside others. Its blocks are not tracked, its frees are.
 add_mlt_scenario(thread_without_locals SOURCES thread_without_locals.cpp
   PASS_REGEX "^SCENARIO OK\n[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====${location}thread_without_locals.cpp[(][0-9]+[)]: warning MLT001: 24 bytes in 1 blocks ")

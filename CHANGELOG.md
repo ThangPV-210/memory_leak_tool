@@ -5,7 +5,7 @@
 ### Known limitations
 
 - The leaks of a `/MT` DLL that was unloaded before the report are noted `may belong to the C runtime`, also with its PDB,
-  and `MLT005` names the DLL. `/MTd` DLLs are not affected
+  and `MLT007` names the DLL. `/MTd` DLLs are not affected
 - mlt keeps at most 16,384 modules, counting unloaded ones. A DLL that loads after that is not tracked, and every report says
   so. The same DLL at the same address counts once, however often it loads
 
@@ -23,6 +23,15 @@
 
 ### Changed
 
+- A report without symbols, for example after `ExitProcess` or `_exit`, now has the format of every other report. A leak is
+  `mlt : warning MLT001: ...`, before it had no code, and an error is `mlt : error MLT002: ...`. It also follows
+  `report=msbuild`, which leaves no call stack there. MSBuild now counts these leaks as warnings, so a build with
+  `-warnaserror` can fail
+- `MLT005` now only means that mlt could not track a `/MT` module, so its leaks are missing. A `/MT` module without the
+  symbols to tell the blocks of its C runtime apart is `MLT007`. Filters for the second case need the new code
+- The header of a text report says `(incomplete)` whenever mlt knows of a module that it does not track: also after
+  `could not hook`, after `not tracked: N DLL load(s)` and when Windows did not let mlt watch for new DLLs. Before, only a
+  `/MT` module did that
 - A tracked `malloc`/`free` pair of 16 bytes takes 30% to 55% less time. It is now 3.9 to 5.3 times as slow as without
   mlt, before 6.6 to 8.9 times, with 1 to 16 threads. These are medians for call stacks that repeat. Where many call
   stacks differ only in their outer frames, or hardly ever repeat, the pair takes about 6% to 15% more time than before.
