@@ -108,6 +108,8 @@ Summary: 32 bytes leaked; peak about 32 B (usually within 1.0 MB); 1 allocations
   không biết nó ở đâu.
 - Dòng `==== mlt` có chữ `(incomplete)`: có module mà mlt biết là không theo dõi được, nên báo cáo có thể thiếu leak. Lý do nằm
   ở dòng `could not hook`, `not tracked`, `MLT003 is partly off` hoặc `MLT005`.
+- Dòng `... N more leak groups (...) below min_bytes not shown`: tùy chọn `min_bytes` đã ẩn N nhóm leak nhỏ. Chúng vẫn được
+  tính ở dòng `==== mlt` và `Summary`.
 - Dòng `[mlt] provisional exit report ...` nghĩa là bản tạm: nó có thể liệt kê cả khối mà các DLL sắp free.
 
 | Mã | Mức | Ý nghĩa | mlt làm gì |
@@ -222,13 +224,16 @@ $env:MLT_OPTIONS = "stack_depth=32:max_groups=20"
 | `enabled` | `1` | `0` tắt mlt |
 | `stack_depth` | `16` | Số khung hàm lưu cho mỗi lần cấp phát, từ 0 đến 64 |
 | `max_groups` | `50` | Số nhóm tối đa được in, `0` là in hết |
+| `min_bytes` | `0` | Không in các nhóm leak có tổng số byte nhỏ hơn số này. Báo cáo vẫn đếm chúng, và có một dòng ghi đã ẩn bao nhiêu |
 | `report` | `text` | `msbuild` chỉ in các dòng leak, lỗi và cảnh báo, không có call stack và dòng tổng kết |
 | `color` | `auto` | `auto`, `1` hoặc `0`. Chế độ `auto` tôn trọng biến `NO_COLOR` |
 | `debugger_output` | `1` | `0` không gửi báo cáo tới debugger |
 | `crt_blocks` | `0` | `1` liệt kê cả khối của CRT trong module `/MT` |
 | `hook_system_modules` | `0` | `1` theo dõi cả `malloc` của các DLL nằm dưới `C:\Windows` |
 
-`min_bytes`, `exitcode`, `break_on_alloc` và `quiet` được nhận nhưng chưa có tác dụng.
+Đừng nhầm `min_bytes` với `--min-bytes` của `mlt_watch`, vốn là mức tăng tối thiểu trong lúc chạy.
+
+`exitcode`, `break_on_alloc` và `quiet` được nhận nhưng chưa có tác dụng.
 
 ## Hạn chế
 

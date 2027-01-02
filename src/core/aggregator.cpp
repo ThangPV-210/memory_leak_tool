@@ -90,6 +90,12 @@ void Aggregator::move_group(std::size_t index, Aggregator& target) {
     }
 }
 
+std::size_t Aggregator::count_at_least(std::uint64_t min_bytes) const {
+    return static_cast<std::size_t>(
+        std::count_if(groups_, groups_ + group_count_,
+                      [min_bytes](const LeakGroup& group) { return group.bytes >= min_bytes; }));
+}
+
 void Aggregator::sort_by_bytes() {
     std::sort(groups_, groups_ + group_count_, [](const LeakGroup& lhs, const LeakGroup& rhs) {
         if (lhs.bytes != rhs.bytes) {

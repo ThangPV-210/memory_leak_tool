@@ -54,10 +54,13 @@ void* volatile leaked_block = nullptr;
 }  // namespace
 
 extern "C" __declspec(dllexport) void plugin_prepare(CRITICAL_SECTION* lock, HANDLE child) {
-    state.block = std::malloc(48);
-    leaked_block = std::malloc(40);
     state.lock = lock;
     state.child = child;
+}
+
+extern "C" __declspec(dllexport) void plugin_allocate() {
+    state.block = std::malloc(48);
+    leaked_block = std::malloc(40);
 }
 
 // The destructor checks the code once more, after mlt has tried to set its exit trap.

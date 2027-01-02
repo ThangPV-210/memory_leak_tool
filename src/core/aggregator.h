@@ -37,6 +37,8 @@ public:
 
     std::size_t group_count() const { return group_count_; }
     const LeakGroup& group(std::size_t index) const { return groups_[index]; }
+    // Counts the groups that min_bytes keeps; after sort_by_bytes they come first.
+    std::size_t count_at_least(std::uint64_t min_bytes) const;
     std::uint64_t total_blocks() const { return total_blocks_; }
     std::uint64_t total_bytes() const { return total_bytes_; }
 
