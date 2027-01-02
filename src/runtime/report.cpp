@@ -660,46 +660,65 @@ void write_header(const ReportOutput& output, const LeakLists& lists) {
     emit_line(output, line, header);
 }
 
-std::uint64_t bytes_from(const core::Aggregator& list, std::size_t first_index) {
+struct GroupTotals {
+    std::size_t groups = 0;
+    std::uint64_t blocks = 0;
     std::uint64_t bytes = 0;
-    for (std::size_t index = first_index; index < list.group_count(); ++index) {
-        bytes += list.group(index).bytes;
+};
+
+void add_groups(GroupTotals& totals, const core::Aggregator& list, std::size_t first_index,
+                std::size_t end_index) {
+    for (std::size_t index = first_index; index < end_index; ++index) {
+        ++totals.groups;
+        totals.blocks += list.group(index).blocks;
+        totals.bytes += list.group(index).bytes;
     }
-    return bytes;
 }
 
-// Counts the groups that max_groups leaves out.
+// Counts the groups that max_groups and min_bytes leave out.
 struct GroupQuota {
     std::size_t left;
-    std::size_t hidden_count = 0;
-    std::uint64_t hidden_bytes = 0;
+    std::uint64_t min_bytes = 0;
+    GroupTotals over_max{};
+    GroupTotals below_min{};
 };
 
 // Null symbols print the raw form.
 void write_groups(const ReportOutput& output, SymbolSession* symbols, const core::Aggregator& list,
                   const GroupStyle& group_style, GroupQuota& quota) {
-    const std::size_t shown_count =
-        list.group_count() < quota.left ? list.group_count() : quota.left;
+    const std::size_t kept_count = list.count_at_least(quota.min_bytes);
+    const std::size_t shown_count = kept_count < quota.left ? kept_count : quota.left;
     for (std::size_t index = 0; index < shown_count; ++index) {
         write_group(output, symbols, list.group(index), group_style);
     }
     quota.left -= shown_count;
-    quota.hidden_count += list.group_count() - shown_count;
-    quota.hidden_bytes += bytes_from(list, shown_count);
+    add_groups(quota.over_max, list, shown_count, kept_count);
+    add_groups(quota.below_min, list, kept_count, list.group_count());
 }
 
 void write_hidden_groups(const ReportOutput& output, const GroupQuota& quota) {
-    if (quota.hidden_count == 0) {
-        return;
-    }
     char line[line_capacity];
-    core::Formatter hidden(line, text_capacity);
-    hidden.put("... ");
-    hidden.put_thousands(quota.hidden_count);
-    hidden.put(" more leak groups (");
-    hidden.put_thousands(quota.hidden_bytes);
-    hidden.put(" bytes) not shown; raise max_groups to list them");
-    emit_line(output, line, hidden);
+    if (quota.over_max.groups != 0) {
+        core::Formatter hidden(line, text_capacity);
+        hidden.put("... ");
+        hidden.put_thousands(quota.over_max.groups);
+        hidden.put(" more leak groups (");
+        hidden.put_thousands(quota.over_max.bytes);
+        hidden.put(" bytes) not shown; raise max_groups to list them");
+        emit_line(output, line, hidden);
+    }
+    // Without this line, a report that min_bytes empties could look clean.
+    if (quota.below_min.groups != 0) {
+        core::Formatter hidden(line, text_capacity);
+        hidden.put("... ");
+        hidden.put_thousands(quota.below_min.groups);
+        hidden.put(" more leak groups (");
+        hidden.put_thousands(quota.below_min.blocks);
+        hidden.put(" blocks, ");
+        hidden.put_thousands(quota.below_min.bytes);
+        hidden.put(" bytes) below min_bytes not shown");
+        emit_line(output, line, hidden);
+    }
 }
 
 void write_missed_drops(const ReportOutput& output, const LeakLists& lists) {
@@ -763,7 +782,7 @@ void write_lists(const ReportOutput& output, SymbolSession* symbols, const LeakL
     const core::Options& options = runtime_state().options;
     // max_groups=0 lists every group.
     const std::size_t max_groups = options.max_groups == 0 ? SIZE_MAX : options.max_groups;
-    GroupQuota leak_quota{max_groups};
+    GroupQuota leak_quota{max_groups, options.min_bytes};
     write_groups(output, symbols, lists.leaks, {true, with_stack, {}}, leak_quota);
     write_groups(output, symbols, lists.unsure, {true, with_stack, unsure_note}, leak_quota);
     write_hidden_groups(output, leak_quota);

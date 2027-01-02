@@ -51,6 +51,21 @@ TEST(Aggregator, TieBreaksByBlocksThenStackId) {
     EXPECT_EQ(aggregator.group(2).stack_id, 4u);
 }
 
+TEST(Aggregator, CountsGroupsByTotalBytes) {
+    Aggregator aggregator;
+    EXPECT_EQ(aggregator.count_at_least(0), 0u);
+    ASSERT_TRUE(aggregator.reset(3));
+    ASSERT_TRUE(aggregator.add(fake_ptr(1), {16, 1, 1}));
+    ASSERT_TRUE(aggregator.add(fake_ptr(2), {20, 2, 2}));
+    ASSERT_TRUE(aggregator.add(fake_ptr(3), {20, 3, 2}));
+    ASSERT_TRUE(aggregator.add(fake_ptr(4), {64, 4, 3}));
+    EXPECT_EQ(aggregator.count_at_least(0), 3u);
+    EXPECT_EQ(aggregator.count_at_least(16), 3u);
+    EXPECT_EQ(aggregator.count_at_least(40), 2u);
+    EXPECT_EQ(aggregator.count_at_least(41), 1u);
+    EXPECT_EQ(aggregator.count_at_least(65), 0u);
+}
+
 TEST(Aggregator, TracksSizeRangeAndOldestSample) {
     Aggregator aggregator;
     ASSERT_TRUE(aggregator.reset(1));

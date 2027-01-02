@@ -13,6 +13,7 @@
 #endif
 
 extern "C" __declspec(dllimport) void plugin_prepare(CRITICAL_SECTION* lock, HANDLE child);
+extern "C" __declspec(dllimport) void plugin_allocate();
 extern "C" __declspec(dllimport) void plugin_watch_code(const unsigned char* code);
 extern "C" __declspec(dllimport) void plugin_end_process(UINT exit_code);
 extern "C" __declspec(dllimport) bool plugin_has_detached();
@@ -145,7 +146,7 @@ void end_process_in_late_dll(const char* name) {
 }  // namespace
 
 // Usage: END [looked_up] [late_dll] [no_lock] [child] [in_report] [changed_code] [many_leaks]
-// [self_end]. END is a way to end the process.
+// [self_end] [no_leak]. END is a way to end the process.
 int main(int argc, char** argv) {
     const auto has_argument = [&](const char* name) {
         for (int index = 1; index < argc; ++index) {
@@ -162,7 +163,10 @@ int main(int argc, char** argv) {
     WaitForSingleObject(lock_held, INFINITE);
     plugin_prepare(has_argument("no_lock") ? nullptr : &lock,
                    has_argument("child") ? start_child() : nullptr);
-    kept_block = std::malloc(24);
+    if (!has_argument("no_leak")) {
+        plugin_allocate();
+        kept_block = std::malloc(24);
+    }
     if (has_argument("many_leaks")) {
         mlt::test::leak_at_every_path();
     }

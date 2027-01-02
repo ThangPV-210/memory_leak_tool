@@ -109,6 +109,37 @@ add_mlt_scenario(nested_leak SOURCES nested_leak.cpp
   PASS_REGEX "${location}nested_leak.cpp[(]5[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    nested_leak.cpp[(]5[)] make_values <- nested_leak.cpp[(]8[)] main\n.*SCENARIO OK")
 add_mlt_scenario(max_groups SOURCES multi_leak.cpp ENVIRONMENT "MLT_OPTIONS=max_groups=2"
   PASS_REGEX "==== mlt: 3 leak groups, 3 blocks, 112 bytes ====${location}multi_leak.cpp[(]5[)]: warning MLT001: 64 bytes[^\n]*\n    [^\n]*${location}multi_leak.cpp[(]6[)]: warning MLT001: 32 bytes[^\n]*\n    [^\n]*\n[.][.][.] 1 more leak groups [(]16 bytes[)] not shown[;] raise max_groups to list them\nSummary: .*SCENARIO OK")
+# min_bytes hides the groups with a smaller total from the list, but not from the totals.
+function(hidden_by_min_bytes out groups blocks bytes)
+  set(${out} "[.][.][.] ${groups} more leak groups [(]${blocks} blocks, ${bytes} bytes[)] below min_bytes not shown\n" PARENT_SCOPE)
+endfunction()
+function(add_min_bytes_test name scenario options pass_regex)
+  add_exe_test(NAME component.${name} COMMAND scenario_${scenario})
+  set_tests_properties(component.${name} PROPERTIES ENVIRONMENT "MLT_OPTIONS=${options}"
+    PASS_REGULAR_EXPRESSION "${pass_regex}" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;${ARGN}")
+endfunction()
+set(multi_leak_header "==== mlt: 3 leak groups, 3 blocks, 112 bytes ====")
+set(multi_leak_64 "${location}multi_leak.cpp[(]5[)]: warning MLT001: 64 bytes in 1 blocks [(]64 B each[)]")
+set(multi_leak_32 "${location}multi_leak.cpp[(]6[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]")
+hidden_by_min_bytes(smallest_hidden 1 1 16)
+hidden_by_min_bytes(all_hidden 3 3 112)
+add_min_bytes_test(min_bytes max_groups "min_bytes=32"
+  "${multi_leak_header}${multi_leak_64}\n    [^\n]*${multi_leak_32}\n    [^\n]*\n${smallest_hidden}Summary: 112 bytes leaked")
+add_min_bytes_test(min_bytes_hides_all max_groups "min_bytes=65"
+  "${multi_leak_header}\n${all_hidden}Summary: 112 bytes leaked" "MLT001")
+add_min_bytes_test(min_bytes_max_groups max_groups "min_bytes=32:max_groups=1"
+  "${multi_leak_header}${multi_leak_64}\n    [^\n]*\n[.][.][.] 1 more leak groups [(]32 bytes[)] not shown[;] raise max_groups to list them\n${smallest_hidden}Summary: 112 bytes leaked")
+# The exit report comes second, in the same form.
+string(REPLACE "\n[A-Za-z]" "[A-Za-z]" multi_leak_first "${multi_leak_64}")
+set(multi_leak_lines "${multi_leak_first}${multi_leak_32}\n${smallest_hidden}")
+add_min_bytes_test(min_bytes_msbuild max_groups "min_bytes=32:report=msbuild"
+  "^${multi_leak_lines}(crt: [^\n]*\n)?SCENARIO OK\n${multi_leak_lines}$")
+# The limit is for the whole group: five blocks of 16 bytes.
+hidden_by_min_bytes(loop_hidden 1 5 80)
+add_min_bytes_test(min_bytes_group_total loop_leak "min_bytes=80"
+  "${location}loop_leak.cpp[(]5[)]: warning MLT001: 80 bytes in 5 blocks " "below min_bytes")
+add_min_bytes_test(min_bytes_hides_group loop_leak "min_bytes=81"
+  "==== mlt: 1 leak groups, 5 blocks, 80 bytes ====\n${loop_hidden}Summary: 80 bytes leaked" "MLT001")
 add_mlt_scenario(msbuild_report SOURCES single_leak.cpp ENVIRONMENT "MLT_OPTIONS=report=msbuild"
   PASS_REGEX "^[A-Za-z]:[^\n]*single_leak.cpp[(]5[)]: warning MLT001: 32 bytes in 1 blocks [(]32 B each[)]\n(crt: [^\n]*\n)?SCENARIO OK\n"
   FAIL_REGEX "====" "Summary:" "single_leak.cpp[(]5[)] main")
@@ -129,6 +160,11 @@ set_tests_properties(component.exit_fallback_msbuild_clean PROPERTIES
   PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${no_atexit_notice}$")
 set_tests_properties(component.exit_fallback_msbuild component.exit_fallback_msbuild_clean PROPERTIES
   ENVIRONMENT "MLT_OPTIONS=report=msbuild" FAIL_REGULAR_EXPRESSION "SCENARIO FAIL")
+hidden_by_min_bytes(fallback_hidden 1 1 24)
+add_min_bytes_test(exit_fallback_min_bytes exit_fallback "min_bytes=25"
+  "${no_atexit_notice}[[]mlt[]] active: [^\n]*\n==== mlt: 1 leak groups, 1 blocks, 24 bytes ====\n${fallback_hidden}Summary: 24 bytes leaked" "MLT001")
+add_min_bytes_test(exit_fallback_min_bytes_msbuild exit_fallback "min_bytes=25:report=msbuild"
+  "^SCENARIO OK\n${no_atexit_notice}${fallback_hidden}$")
 
 # Plugin host that loads mlt.dll at runtime; the wrapper also checks the exit code.
 # Its exe has no exit hook, so mlt prints the raw report at process exit.
@@ -1019,6 +1055,13 @@ set_tests_properties(component.static_crt_fallback_listed PROPERTIES
   ENVIRONMENT "MLT_OPTIONS=crt_blocks=1"
   PASS_REGULAR_EXPRESSION "\n${fallback_leak}[^\n]*\n.*\nmlt : note: [0-9,]+ bytes in [0-9,]+ blocks [(][^\n]*[)][;] ${fallback_note}\n    [^\n]*\n.*[;] listed above as notes\nSummary: "
   FAIL_REGULAR_EXPRESSION "SCENARIO FAIL;MLT001: [^\n]*${fallback_note}")
+
+# min_bytes also hides unsure leaks, but not the notes, which are no leaks.
+hidden_by_min_bytes(static_crt_hidden "[0-9,]+" "[0-9,]+" "[0-9,]+")
+add_min_bytes_test(static_crt_fallback_min_bytes static_crt_fallback
+  "crt_blocks=1:min_bytes=1000000"
+  "\n==== mlt: [1-9][^\n]* ====\n${static_crt_hidden}mlt : note: [0-9,]+ bytes in [0-9,]+ blocks [(][^\n]*[)][;] ${fallback_note}\n"
+  "MLT001")
 
 # A /MT exe with a /MD DLL. The DLL's global frees 48 B after the exit point.
 set(plugin_leak "${location}global_plugin.cpp[(]19[)]: warning MLT001: 40 bytes in 1 blocks [(]40 B each[)]\n    global_plugin.cpp[(]19[)] plugin_leak_block <- dll_global_exit.cpp[(]9[)] main")
@@ -2312,15 +2355,27 @@ add_trapped_exit_test(unhooked_exit trapped_exit unhooked_exit
   "${no_symbols_notice}${waits_notice}" "${three_leaks}${without_symbols}")
 add_trapped_exit_test(child trapped_exit "return$<SEMICOLON>child"
   "${waits_notice}child ended\n" "${three_leaks}${with_symbols}")
-# The provisional report follows report=msbuild as well.
-add_test(NAME component.trapped_ExitProcess_msbuild
-  COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_trapped_exit>
-          -Dscenario_argument=ExitProcess -Dexpected_exit_code=7 -Dany_output=1
-          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
-set_tests_properties(component.trapped_ExitProcess_msbuild PROPERTIES TIMEOUT 30
-  ENVIRONMENT "MLT_OPTIONS=report=msbuild"
-  PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${no_atexit_notice}${waits_notice}${provisional_notice}mlt : warning MLT001: 48 bytes [^\n]*\nmlt : warning MLT001: 40 bytes [^\n]*\nmlt : warning MLT001: 24 bytes [^\n]*\n+$"
-  FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
+# The provisional report follows report=msbuild as well, and an empty one says so.
+function(add_trapped_msbuild_test name arguments options report)
+  add_test(NAME component.trapped_ExitProcess_${name}
+    COMMAND ${CMAKE_COMMAND} -Dscenario=$<TARGET_FILE:scenario_trapped_exit>
+            "-Dscenario_argument=${arguments}" -Dexpected_exit_code=7 -Dany_output=1
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_scenario.cmake)
+  set_tests_properties(component.trapped_ExitProcess_${name} PROPERTIES TIMEOUT 30
+    ENVIRONMENT "MLT_OPTIONS=${options}"
+    PASS_REGULAR_EXPRESSION "^SCENARIO OK\n${no_atexit_notice}${waits_notice}${provisional_notice}${report}\n+$"
+    FAIL_REGULAR_EXPRESSION "CMake Error;SCENARIO FAIL")
+endfunction()
+add_trapped_msbuild_test(msbuild ExitProcess "report=msbuild"
+  "mlt : warning MLT001: 48 bytes [^\n]*\nmlt : warning MLT001: 40 bytes [^\n]*\nmlt : warning MLT001: 24 bytes [^\n]*")
+add_trapped_msbuild_test(msbuild_clean "ExitProcess$<SEMICOLON>no_leak" "report=msbuild"
+  "[[]mlt[]] no leaks")
+# A report that min_bytes empties must not say that there are no leaks.
+hidden_by_min_bytes(trapped_two_hidden 2 2 64)
+add_trapped_msbuild_test(min_bytes ExitProcess "report=msbuild:min_bytes=41"
+  "mlt : warning MLT001: 48 bytes [^\n]*\n${trapped_two_hidden}")
+add_trapped_msbuild_test(min_bytes_hides_all ExitProcess "report=msbuild:min_bytes=49"
+  "${all_hidden}")
 # With no lock to wait for, the DLL still detaches and only the usual report is printed.
 foreach(end return ExitProcess)
   add_test(NAME component.untrapped_${end}

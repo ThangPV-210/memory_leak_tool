@@ -87,11 +87,15 @@ Trang này dành cho bản 0.0.3 Beta. Phần tóm tắt nằm ở [README](../R
   chờ khóa đó. Bản tạm có thể liệt kê khối mà DLL sắp trả. Vài đường thoát vẫn mất cả báo cáo, ví dụ
   `RtlExitUserProcess` gọi thẳng; xem mục
   [Theo dõi, báo cáo và lúc thoát](#theo-dõi-báo-cáo-và-lúc-thoát). Cách tránh: join mọi thread trước khi thoát.
+- **`min_bytes` có thể che một leak nhỏ nhưng lặp lại chậm.** Ngưỡng tính trên tổng số byte của cả nhóm trong lần chạy đó,
+  nên leak như vậy chỉ hiện ra khi chương trình chạy đủ lâu. Mỗi báo cáo, kể cả với `report=msbuild`, có dòng
+  `... N more leak groups (X blocks, Y bytes) below min_bytes not shown` khi có nhóm bị ẩn. Ngưỡng không áp dụng cho lỗi free
+  (`MLT002` đến `MLT004`) và các dòng `note` của `crt_blocks=1`. Số khối ghi ở `MLT007` tính cả khối bị ẩn.
 
 ## Chưa có
 
 - Phát hiện ghi tràn khối nhớ và dùng khối nhớ sau khi free. Hãy dùng AddressSanitizer cho hai loại lỗi này.
-- Các option `min_bytes`, `exitcode`, `break_on_alloc`, `quiet`: `MLT_OPTIONS` nhận nhưng chưa có tác dụng.
+- Các option `exitcode`, `break_on_alloc`, `quiet`: `MLT_OPTIONS` nhận nhưng chưa có tác dụng.
 - Các hàm `mlt_set_option`, `mlt_checkpoint`, `mlt_report_since`, `mlt_ignore`, `mlt_enable`, và việc lọc báo giả theo
   module hệ thống.
 - Target `mlt::new` trong gói cài đặt cho `find_package`. Muốn kiểm `new`/`delete` thì lấy mlt bằng `FetchContent`.

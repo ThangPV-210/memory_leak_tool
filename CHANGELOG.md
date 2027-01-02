@@ -11,6 +11,9 @@
 
 ### Added
 
+- `min_bytes=N` in `MLT_OPTIONS` now works: leak groups with fewer than N bytes in total are not listed. The header and the
+  summary still count them, and `... 3 more leak groups (5 blocks, 120 bytes) below min_bytes not shown` tells how much is
+  hidden, also with `report=msbuild`. Before, mlt read the option but ignored it
 - Tracks DLLs that load while the program runs (`LoadLibrary`, plugins, delay-load), before any of their code runs, whether
   they are built with `/MD` or `/MT`. Their leaks keep `file(line)` while the DLL is loaded and the name of the DLL
   afterwards, also when another DLL has taken its address
